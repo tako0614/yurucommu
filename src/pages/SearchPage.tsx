@@ -80,6 +80,14 @@ const SEARCH_PAGE_SIZE = 20;
 const USER_SORTS = ["relevance", "followers", "recent"] as const;
 const POST_SORTS = ["recent", "popular"] as const;
 
+function requestPostPage(query: string, sort: string, offset: number) {
+  const options = { sort, offset, limit: SEARCH_PAGE_SIZE };
+  // The hashtag endpoint matches a whole tag instead of a body substring.
+  return query.startsWith("#")
+    ? searchHashtag(query.slice(1), options)
+    : searchPosts(query, options);
+}
+
 // These locks only prevent a duplicate local send while the original request
 // is pending. They are scoped to the Provider and do not represent a receipt.
 type SearchLikeStore = ReturnType<typeof useStore>;
@@ -812,27 +820,13 @@ export function SearchPage() {
       // Inward-first: only the owner's own instance (local actors / posts /
       // joined communities). Remote servers are reached only when the owner
       // explicitly toggles "search other servers".
-      // A "#tag" query is a hashtag lookup: route it to the dedicated endpoint
-      // so it matches the WHOLE tag (#deploy must not return #deployed), not a
-      // substring of the post body. Plain text still uses the content search.
-      const isHashtagQuery = trimmedQuery.startsWith("#");
       const [usersRes, postsRes] = await Promise.all([
         searchActors(trimmedQuery, {
           sort: usersSort(),
           offset: 0,
           limit: SEARCH_PAGE_SIZE,
         }),
-        isHashtagQuery
-          ? searchHashtag(trimmedQuery.slice(1), {
-              sort: postsSort(),
-              offset: 0,
-              limit: SEARCH_PAGE_SIZE,
-            })
-          : searchPosts(trimmedQuery, {
-              sort: postsSort(),
-              offset: 0,
-              limit: SEARCH_PAGE_SIZE,
-            }),
+        requestPostPage(trimmedQuery, postsSort(), 0),
       ]);
 
       if (gen !== searchGen) return; // a newer search / clear superseded this
@@ -947,20 +941,9 @@ export function SearchPage() {
     const query = lastQuery();
     if (!query) return;
     const gen = searchGen;
-    const isHashtagQuery = query.startsWith("#");
     setLoadingMore(true);
     try {
-      const res = isHashtagQuery
-        ? await searchHashtag(query.slice(1), {
-            sort: postsSort(),
-            offset: postsOffset(),
-            limit: SEARCH_PAGE_SIZE,
-          })
-        : await searchPosts(query, {
-            sort: postsSort(),
-            offset: postsOffset(),
-            limit: SEARCH_PAGE_SIZE,
-          });
+      const res = await requestPostPage(query, postsSort(), postsOffset());
       if (gen !== searchGen) return;
       setSearchPostsResult((prev) => {
         const seen = new Set(prev.map((p) => p.ap_id));
@@ -1022,18 +1005,7 @@ export function SearchPage() {
     setSearching(true);
     setSearchError(null);
     try {
-      const isHashtagQuery = trimmedQuery.startsWith("#");
-      const res = isHashtagQuery
-        ? await searchHashtag(trimmedQuery.slice(1), {
-            sort: postsSort(),
-            offset: 0,
-            limit: SEARCH_PAGE_SIZE,
-          })
-        : await searchPosts(trimmedQuery, {
-            sort: postsSort(),
-            offset: 0,
-            limit: SEARCH_PAGE_SIZE,
-          });
+      const res = await requestPostPage(trimmedQuery, postsSort(), 0);
       if (gen !== searchGen) return;
       setSearchPostsResult(res.items);
       setPostsOffset(res.items.length);
