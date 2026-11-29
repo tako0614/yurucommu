@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Transform, type Readable } from "node:stream";
@@ -15,11 +15,14 @@ import { runSupervisedCommand } from "./native-smoke-supervisor.mjs";
 const repo = new URL("../", import.meta.url).pathname;
 const temporaryDirectories: string[] = [];
 
-async function buildGeneratedFixture(transform = (source: string) => source) {
+async function buildGeneratedFixture(
+  transform?: (source: string) => string,
+  target: "runtime" | "manifest" = "runtime",
+) {
   const directory = await mkdtemp(join(tmpdir(), "yurucommu-event-smoke-"));
   temporaryDirectories.push(directory);
   const artifactPath = join(directory, "worker.js");
-  const source = createEntrySource({
+  const generatedSource = createEntrySource({
     "index.html": {
       contentType: "text/html; charset=utf-8",
       body: btoa('<title>Yurucommu</title><div id="root"></div>'),
@@ -36,10 +39,23 @@ async function buildGeneratedFixture(transform = (source: string) => source) {
       ]),
     ),
   });
+  let replacements = 0;
+  const replaceExactly = (source: string) => {
+    const changed = transform!(source);
+    if (changed === source) {
+      throw new Error(`Fault injection did not replace ${target} source`);
+    }
+    replacements += 1;
+    return changed;
+  };
+  const source =
+    transform && target === "manifest"
+      ? replaceExactly(generatedSource)
+      : generatedSource;
   try {
     await build({
       stdin: {
-        contents: transform(source),
+        contents: source,
         resolveDir: join(repo, "scripts"),
         loader: "ts",
       },
@@ -50,7 +66,31 @@ async function buildGeneratedFixture(transform = (source: string) => source) {
       target: "es2022",
       conditions: ["workerd", "worker", "browser"],
       external: ["cloudflare:*", "node:*"],
+      plugins:
+        transform && target === "runtime"
+          ? [
+              {
+                name: "fault-inject-authored-worker-entry",
+                setup(build) {
+                  build.onLoad(
+                    { filter: /yurucommu-worker-entry\.ts$/ },
+                    async (args) => ({
+                      contents: replaceExactly(
+                        await readFile(args.path, "utf8"),
+                      ),
+                      loader: "ts",
+                    }),
+                  );
+                },
+              },
+            ]
+          : [],
     });
+    if (transform && replacements !== 1) {
+      throw new Error(
+        `Fault injection expected one ${target} replacement, got ${replacements}`,
+      );
+    }
   } finally {
     stop();
   }
@@ -1157,7 +1197,7 @@ describe("release Worker smoke", () => {
     );
   }
 
-  for (const [name, transform, error] of [
+  for (const [name, transform, error, target] of [
     [
       "acknowledged queue without an outbox effect",
       (source: string) =>
@@ -1207,10 +1247,13 @@ describe("release Worker smoke", () => {
         );
       },
       "embedded web app manifest was not served",
+      "manifest",
     ],
   ] as const) {
     test(`rejects ${name}`, async () => {
-      const result = runSmoke(await buildGeneratedFixture(transform));
+      const result = runSmoke(
+        await buildGeneratedFixture(transform, target ?? "runtime"),
+      );
       expect(result.exitCode).not.toBe(0);
       expect(result.stdout.toString()).toBe("");
       expect(result.stderr.toString()).toContain(error);

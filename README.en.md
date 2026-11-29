@@ -484,6 +484,7 @@ documentation.
 - [`src/`](src/) — web app
 - [`scripts/dev-mock-server.ts`](scripts/dev-mock-server.ts) — local mock API
 - [`scripts/build-yurucommu-worker.ts`](scripts/build-yurucommu-worker.ts) — Worker build
+- [`scripts/yurucommu-worker-entry.ts`](scripts/yurucommu-worker-entry.ts) — Worker runtime entry
 - [`deploy/takoform/`](deploy/takoform/) — definition for Takosumi and other managed hosts
 - [`deploy/cloudflare/`](deploy/cloudflare/) — direct Cloudflare install through a Takosumi Cloudflare connection
 - [`main.tf`](main.tf) — OpenTofu module for Cloudflare self-hosting

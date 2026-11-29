@@ -14,7 +14,11 @@ import {
   resolveWorkerEntryProfile,
 } from "./build-yurucommu-worker.ts";
 
-const entrySource = createEntrySource({});
+const generatedEntry = createEntrySource({});
+const runtimeSource = await readFile(
+  new URL("./yurucommu-worker-entry.ts", import.meta.url),
+  "utf8",
+);
 
 const wranglerConfig = await readFile(
   new URL("../wrangler.jsonc", import.meta.url),
@@ -32,10 +36,14 @@ const takoformModuleSource = await readFile(
 
 describe("generated worker entry", () => {
   test("keeps the default entry on the published non-Actor contract", () => {
-    expect(entrySource).toContain('from "@takosjp/yurucommu-core/server";');
-    expect(entrySource).not.toContain("RealtimeStreamActor");
-    expect(entrySource).not.toContain("CallSignalingActor");
-    expect(entrySource).not.toContain('Pick<Env, "REALTIME_STREAM"');
+    expect(runtimeSource).toContain('from "@takosjp/yurucommu-core/server";');
+    expect(generatedEntry).toContain("createYurucommuWorkerEntry(");
+    expect(generatedEntry).not.toContain("RealtimeStreamActor");
+    expect(generatedEntry).not.toContain("CallSignalingActor");
+    expect(generatedEntry).not.toContain('Pick<Env, "REALTIME_STREAM"');
+    expect(generatedEntry).not.toContain("async fetch(");
+    expect(generatedEntry).not.toContain("async queue(");
+    expect(generatedEntry).not.toContain("async scheduled(");
   });
 
   test("Actor exports and namespace bindings require the explicit candidate profile", () => {
@@ -69,9 +77,9 @@ describe("generated worker entry", () => {
   // builds its own default object rather than re-exporting the core one, so a
   // missing scheduled() here means the retention sweep never runs anywhere.
   test("exports a scheduled handler that forwards to the core retention sweep", () => {
-    expect(entrySource).toContain("async scheduled(");
-    expect(entrySource).toContain("runYurucommuRetention");
-    expect(entrySource).toContain(
+    expect(runtimeSource).toContain("async scheduled(");
+    expect(runtimeSource).toContain("runYurucommuRetention");
+    expect(runtimeSource).toContain(
       "await runYurucommuRetention(runtimeEnv as Env)",
     );
   });
@@ -83,12 +91,12 @@ describe("generated worker entry", () => {
   // custom domain the account holds, so that copy let the first hostname to
   // arrive name the instance for good.
   test("owns no public-origin rule of its own", () => {
-    expect(entrySource).not.toContain("__yurucommu/runtime/canonical-origin");
-    expect(entrySource).not.toContain("CANONICAL_ORIGIN_KV_KEY");
-    expect(entrySource).not.toContain("withRequestAppUrl");
-    expect(entrySource).not.toContain("withRequiredQueueAppUrl");
-    expect(entrySource).not.toContain("function canonicalPublicOrigin");
-    expect(entrySource).not.toContain("worker_endpoint");
+    expect(runtimeSource).not.toContain("__yurucommu/runtime/canonical-origin");
+    expect(runtimeSource).not.toContain("CANONICAL_ORIGIN_KV_KEY");
+    expect(runtimeSource).not.toContain("withRequestAppUrl");
+    expect(runtimeSource).not.toContain("withRequiredQueueAppUrl");
+    expect(runtimeSource).not.toContain("function canonicalPublicOrigin");
+    expect(runtimeSource).not.toContain("worker_endpoint");
   });
 
   // The request path calls nothing: `createYurucommuBackendApp` registers the
@@ -96,22 +104,22 @@ describe("generated worker entry", () => {
   // the discovery documents. A call here would run after it and could only
   // disagree with it.
   test("delegates the request path to the core's middleware and the queue path to its background helper", () => {
-    expect(entrySource).toContain("prepareYurucommuDeliveryEnv");
-    const queueHandler = entrySource.slice(
-      entrySource.indexOf("  async queue("),
-      entrySource.indexOf("  async scheduled("),
+    expect(runtimeSource).toContain("prepareYurucommuDeliveryEnv");
+    const queueHandler = runtimeSource.slice(
+      runtimeSource.indexOf("  async queue("),
+      runtimeSource.indexOf("  async scheduled("),
     );
     expect(queueHandler).toContain(
       "const bindings = wrapYurucommuWorkerBindings(env);",
     );
-    expect(queueHandler).toContain(
-      "await prepareYurucommuDeliveryEnv(queueBatch, bindings)",
+    expect(queueHandler).toMatch(
+      /await prepareYurucommuDeliveryEnv\(\s*queueBatch,\s*bindings,\s*\)/,
     );
-    expect(entrySource).not.toContain("establishRequestPublicOrigin");
-    const fetchHandler = entrySource
+    expect(runtimeSource).not.toContain("establishRequestPublicOrigin");
+    const fetchHandler = runtimeSource
       .slice(
-        entrySource.indexOf("export default {"),
-        entrySource.indexOf("  async queue("),
+        runtimeSource.indexOf("  return {"),
+        runtimeSource.indexOf("  async queue("),
       )
       .split("\n")
       .filter((line) => !line.trim().startsWith("//"))
@@ -131,33 +139,33 @@ describe("generated worker entry", () => {
   // and the batch. Wrapping only the bindings would hand a facade batch
   // (acknowledgeAll) to code that calls ackAll.
   test("resolves the declared lane once and adapts both bindings and batch with it", () => {
-    expect(entrySource).toContain("resolveYurucommuRuntimeLane");
-    expect(entrySource).toContain(
+    expect(runtimeSource).toContain("resolveYurucommuRuntimeLane");
+    expect(runtimeSource).toContain(
       "const lane = resolveYurucommuRuntimeLane(env);",
     );
-    expect(entrySource).toContain(
+    expect(runtimeSource).toContain(
       "wrapRuntimeMessageBatch<DeliveryMessage>(batch, lane)",
     );
-    expect(entrySource).toContain(
+    expect(runtimeSource).toContain(
       "return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env)",
     );
     // fetch, queue, and scheduled all compose through the same call.
     expect(
-      entrySource.match(/wrapYurucommuWorkerBindings\(env\)/g),
+      runtimeSource.match(/wrapYurucommuWorkerBindings\(env\)/g),
     ).toHaveLength(3);
     // Retired composition: an external S3 seam and a lane value the core
     // refuses outright.
-    expect(entrySource).not.toContain("adaptSealedS3ObjectStore");
-    expect(entrySource).not.toContain("takoform-v1");
+    expect(runtimeSource).not.toContain("adaptSealedS3ObjectStore");
+    expect(runtimeSource).not.toContain("takoform-v1");
   });
 
   test("uses only stable native event handlers in the Provider lane", () => {
-    expect(entrySource).toContain("handleYurucommuQueueBatch");
-    expect(entrySource).not.toContain(
+    expect(runtimeSource).toContain("handleYurucommuQueueBatch");
+    expect(runtimeSource).not.toContain(
       "handleTakosumiBackgroundEventInvocation",
     );
-    expect(entrySource).not.toContain("background-events");
-    expect(entrySource).not.toContain("TAKOSUMI_MANAGED_RUNTIME");
+    expect(runtimeSource).not.toContain("background-events");
+    expect(runtimeSource).not.toContain("TAKOSUMI_MANAGED_RUNTIME");
   });
 
   test("built Worker keeps namespace-compatible OIDC owner pin matching", async () => {
@@ -237,9 +245,8 @@ describe("managed bootstrap authentication", () => {
 
 describe("product browser media policy", () => {
   test("allows the QR camera without granting an unused microphone", () => {
-    expect(entrySource).toContain('"camera": true');
-    expect(entrySource).toContain('"microphone": false');
-    expect(entrySource).toContain(
+    expect(runtimeSource).toContain("camera: true, microphone: false");
+    expect(runtimeSource).toContain(
       '"camera=(self), microphone=(), geolocation=()"',
     );
   });

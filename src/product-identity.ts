@@ -4,7 +4,7 @@
  * alias).
  *
  * WHY this file exists: the tokens used to be literals inside
- * `scripts/build-yurucommu-worker.ts` and, separately, inside
+ * `scripts/yurucommu-worker-entry.ts` and, separately, inside
  * `scripts/dev-mock-server.ts`. The sibling product (Yurumeet) had the same
  * two-copy arrangement and the copies disagreed — the mock advertised what the
  * mobile shells expect and the deployed Worker did not, so every mobile
