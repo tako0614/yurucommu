@@ -5,9 +5,9 @@ import { Portal } from "solid-js/web";
 // of being bundled with this modal's chunk.
 import type { Html5Qrcode } from "html5-qrcode";
 import { Actor } from "../types/index.ts";
-import { fetchActor, follow, searchRemote } from "../lib/api.ts";
 import { UserAvatar } from "./UserAvatar.tsx";
 import { QrSvg } from "./QrSvg.tsx";
+import { useProfileQrActions } from "./qr/useProfileQrActions.ts";
 import { useDialog } from "../lib/useDialog.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
@@ -53,19 +53,8 @@ const ShareIcon = () => (
 
 export function QRCodeModal(props: QRCodeModalProps) {
   const { t } = useI18n();
-  const [copyStatus, setCopyStatus] = createSignal<string | null>(null);
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
   const [tab, setTab] = createSignal<"myqr" | "scan">("myqr");
   const [scanning, setScanning] = createSignal(false);
-  const [lookingUp, setLookingUp] = createSignal(false);
-  const [scanResult, setScanResult] = createSignal<Actor | null>(null);
-  const [scanError, setScanError] = createSignal<string | null>(null);
-  const [following, setFollowing] = createSignal(false);
-  const [followSuccess, setFollowSuccess] = createSignal(false);
-  // A follow of a PRIVATE local account or ANY remote account lands as a pending
-  // REQUEST (awaiting approval), not an established follow — show that honestly
-  // instead of a green "Followed!", matching ProfilePage/SearchPage.
-  const [followPending, setFollowPending] = createSignal(false);
   let scannerRef: Html5Qrcode | null = null;
   let scannerContainerRef!: HTMLDivElement;
   let dialogRef: HTMLDivElement | undefined;
@@ -91,16 +80,24 @@ export function QRCodeModal(props: QRCodeModalProps) {
     }
   };
 
-  // Generate QR URL - include username for ActivityPub lookup
-  const currentDomain = window.location.host;
-  const qrUrl = () =>
-    `${window.location.origin}/profile/${encodeURIComponent(
-      props.actor.ap_id,
-    )}#${props.actor.preferred_username}`;
+  const {
+    copyStatus,
+    lookingUp,
+    scanResult,
+    scanError,
+    setScanError,
+    following,
+    followSuccess,
+    followPending,
+    qrUrl,
+    resolveDecodedText,
+    handleFollow,
+    handleShare,
+    resetScanState,
+  } = useProfileQrActions({ actor: () => props.actor, t });
 
-  // Stop scanner and copy timer when component unmounts
+  // Stop the camera when the modal unmounts.
   onCleanup(() => {
-    clearTimeout(copyTimer);
     void stopScannerSafely();
   });
 
@@ -140,58 +137,7 @@ export function QRCodeModal(props: QRCodeModalProps) {
           // Stop scanning on success
           await html5QrCode.stop();
           setScanning(false);
-          setLookingUp(true);
-
-          try {
-            // Parse the QR code URL
-            const url = new URL(decodedText);
-            const scannedDomain = url.host;
-            const pathMatch = url.pathname.match(/\/profile\/([^\/\?]+)/);
-            const username = url.hash
-              ? decodeURIComponent(url.hash.slice(1))
-              : null;
-
-            if (!pathMatch) {
-              setScanError(t("qr.invalidCode"));
-              setLookingUp(false);
-              return;
-            }
-
-            const identifier = decodeURIComponent(pathMatch[1]);
-
-            // Check if same domain (local user) or different domain (remote user)
-            if (scannedDomain === currentDomain) {
-              // Local user - fetch directly
-              try {
-                const actorData = await fetchActor(identifier);
-                setScanResult(actorData);
-              } catch (localErr: unknown) {
-                console.error("QR local user fetch failed", localErr);
-                setScanError(t("qr.lookupFailed"));
-              }
-            } else if (username) {
-              // Remote user - search via ActivityPub WebFinger
-              const webfingerAddress = `@${username}@${scannedDomain}`;
-              try {
-                const results = await searchRemote(webfingerAddress);
-                if (results.length > 0) {
-                  setScanResult(results[0]);
-                } else {
-                  setScanError(t("qr.userNotFound"));
-                }
-              } catch (remoteErr: unknown) {
-                console.error("QR remote search failed", remoteErr);
-                setScanError(t("qr.lookupFailed"));
-              }
-            } else {
-              setScanError(t("qr.invalidCode"));
-            }
-          } catch (err: unknown) {
-            console.error("QR parse error", err);
-            setScanError(t("qr.invalidCode"));
-          } finally {
-            setLookingUp(false);
-          }
+          await resolveDecodedText(decodedText);
         },
         () => {}, // ignore errors during scanning
       );
@@ -202,62 +148,8 @@ export function QRCodeModal(props: QRCodeModalProps) {
     }
   };
 
-  const handleFollow = async () => {
-    const result = scanResult();
-    if (!result || following()) return;
-
-    setFollowing(true);
-    try {
-      const { status } = await follow(result.ap_id);
-      if (status === "pending") setFollowPending(true);
-      else setFollowSuccess(true);
-    } catch (err) {
-      console.error("Failed to follow:", err);
-      setScanError(t("qr.followFailed"));
-    } finally {
-      setFollowing(false);
-    }
-  };
-
-  const announceCopy = (message: string) => {
-    clearTimeout(copyTimer);
-    setCopyStatus(null);
-    queueMicrotask(() => setCopyStatus(message));
-    copyTimer = setTimeout(() => setCopyStatus(null), 1800);
-  };
-
-  const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${
-            props.actor.name || props.actor.preferred_username
-          }'s profile`,
-          url: qrUrl(),
-        });
-      } catch {
-        // User cancelled sharing
-      }
-    } else {
-      // Fallback: copy to clipboard and only report success when the write succeeds.
-      try {
-        if (!navigator.clipboard?.writeText) {
-          throw new Error("Clipboard unavailable");
-        }
-        await navigator.clipboard.writeText(qrUrl());
-        announceCopy(t("settings.linkCopied"));
-      } catch {
-        announceCopy(t("common.error"));
-      }
-    }
-  };
-
   const resetScan = () => {
-    setScanResult(null);
-    setScanError(null);
-    setFollowSuccess(false);
-    setFollowPending(false);
-    setLookingUp(false);
+    resetScanState();
     if (tab() === "scan") {
       startScanner();
     }
