@@ -10,7 +10,6 @@ import {
 import type { Actor } from "../../types/index.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { CloseIcon, CloseIconLarge, ImageIcon } from "./TimelineIcons.tsx";
-import type { UploadedMedia } from "./types.ts";
 import type { PostVisibility } from "../../atoms/timeline.ts";
 import type { InhabitedScope } from "../../atoms/scope.ts";
 import { EmojiPicker } from "../story/EmojiPicker.tsx";
@@ -19,7 +18,10 @@ import { isComposingKey } from "../ime.ts";
 import { submitShortcutLabel } from "../../lib/shortcuts.ts";
 import { useDialog } from "../../lib/useDialog.ts";
 import { useI18n } from "../../lib/i18n.tsx";
-import { mediaNeedsReupload } from "../../lib/staged-media.ts";
+import {
+  mediaNeedsReupload,
+  type UploadedMedia,
+} from "../../lib/staged-media.ts";
 
 // Mirrors the backend MAX_POST_CONTENT_LENGTH (posts/transformers.ts). The
 // server stays the authority; this only powers the counter + a local submit
