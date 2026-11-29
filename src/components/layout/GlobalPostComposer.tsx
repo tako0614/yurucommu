@@ -8,7 +8,11 @@ import {
   selectedInstanceIdAtom,
 } from "../../atoms/auth.ts";
 import { tAtom } from "../../atoms/i18n.ts";
-import { createScopeOpenAtom } from "../../atoms/shell.ts";
+import {
+  createScopeOpenAtom,
+  showPostModalAtom,
+  showScopeSwitcherAtom,
+} from "../../atoms/shell.ts";
 import { PERSONAL_SCOPE } from "../../atoms/scope.ts";
 import {
   canEditPostDraftAtom,
@@ -32,8 +36,6 @@ import {
   removeMediaAtom,
   reuploadMediaAtom,
   setMediaAltAtom,
-  showPostModalAtom,
-  showScopeSwitcherAtom,
   uploadedMediaAtom,
   uploadErrorAtom,
   uploadingAtom,

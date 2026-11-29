@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import { postDraftNamespace } from "./post-draft.ts";
+import { showPostModalAtom } from "./shell.ts";
 import type { Actor, Post } from "../types/index.ts";
 import type { UploadedMedia } from "../lib/staged-media.ts";
 
@@ -237,7 +238,7 @@ function stageDraft(
   store.set(timeline.postSummaryAtom, draft.summary);
   store.set(timeline.postVisibilityAtom, draft.visibility);
   store.set(timeline.uploadedMediaAtom, media);
-  store.set(timeline.showPostModalAtom, true);
+  store.set(showPostModalAtom, true);
 }
 
 test("a fresh store retains the warning after a post response is lost", async () => {
@@ -269,7 +270,7 @@ test("a fresh store retains the warning after a post response is lost", async ()
       expect(reloaded.get(timeline.postSubmitErrorAtom)).toBe(
         reloaded.get(tAtom)("feedback.postUnconfirmed"),
       );
-      reloaded.set(timeline.showPostModalAtom, true);
+      reloaded.set(showPostModalAtom, true);
       reloaded.set(timeline.closePostModalAtom);
       expect(reloaded.get(timeline.postSubmitErrorAtom)).toBeNull();
       expect(reloaded.get(timeline.postContentAtom)).toBe("");
@@ -533,12 +534,12 @@ test("unreadable raw draft after ACK blocks resend and close until explicit reco
       store.set(timeline.closePostModalAtom);
       expect(requestBodies).toHaveLength(1);
       expect(storage.writeAttempts).toBe(writesBeforeBlockedActions);
-      expect(store.get(timeline.showPostModalAtom)).toBe(true);
+      expect(store.get(showPostModalAtom)).toBe(true);
       store.set(timeline.hideRetainedPostModalAtom);
-      expect(store.get(timeline.showPostModalAtom)).toBe(false);
+      expect(store.get(showPostModalAtom)).toBe(false);
       expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
       expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
-      store.set(timeline.showPostModalAtom, true);
+      store.set(showPostModalAtom, true);
 
       store.set(timeline.recoverPostDraftAtom);
       expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
@@ -631,7 +632,7 @@ test("closing an acknowledged composer does not overwrite a newer draft", async 
       );
 
       expect(await store.set(timeline.createPostAtom, submitted)).toBe(true);
-      expect(store.get(timeline.showPostModalAtom)).toBe(true);
+      expect(store.get(showPostModalAtom)).toBe(true);
       store.set(timeline.postContentAtom, newer.content);
       store.set(timeline.postSummaryAtom, newer.summary);
       store.set(timeline.postVisibilityAtom, newer.visibility);
@@ -640,7 +641,7 @@ test("closing an acknowledged composer does not overwrite a newer draft", async 
 
       store.set(timeline.closeSubmittedPostModalAtom);
 
-      expect(store.get(timeline.showPostModalAtom)).toBe(false);
+      expect(store.get(showPostModalAtom)).toBe(false);
       expect(storage.writeAttempts).toBe(writesBeforeClose);
       expect(storage.draftBytes()).toEqual(rawBeforeClose);
       expect(storage.draftBytes()).toEqual(jsonForDraft(newer));
@@ -887,7 +888,7 @@ test("a current unconfirmed post keeps its draft and allows explicit close and d
       expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
       expect(storage.draftBytes()).toEqual(originalBytes);
       store.set(timeline.closePostModalAtom);
-      expect(store.get(timeline.showPostModalAtom)).toBe(false);
+      expect(store.get(showPostModalAtom)).toBe(false);
       expect(store.get(timeline.postContentAtom)).toBe("");
       expect(requestBodies).toHaveLength(1);
     },

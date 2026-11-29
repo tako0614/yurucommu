@@ -5,8 +5,11 @@ import { useRequiredActor } from "../../hooks/useRequiredActor.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import { notificationUnreadAtom } from "../../atoms/notifications.ts";
 import { dmUnreadCountAtom } from "../../atoms/dm-unread.ts";
-import { showPostModalAtom } from "../../atoms/timeline.ts";
-import { appMenuOpenAtom, createScopeOpenAtom } from "../../atoms/shell.ts";
+import {
+  appMenuOpenAtom,
+  createScopeOpenAtom,
+  showPostModalAtom,
+} from "../../atoms/shell.ts";
 import { NavBadge } from "./NavBadge.tsx";
 import { NAV_ITEMS, type NavItem } from "./navItems.ts";
 

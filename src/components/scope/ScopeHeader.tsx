@@ -2,8 +2,7 @@ import { createMemo, Show } from "solid-js";
 import { useAtomValue, useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { actorAtom } from "../../atoms/auth.ts";
-import { appMenuOpenAtom } from "../../atoms/shell.ts";
-import { showPostModalAtom } from "../../atoms/timeline.ts";
+import { appMenuOpenAtom, showPostModalAtom } from "../../atoms/shell.ts";
 import { inhabitedScopeAtom, scopeCommunitiesAtom } from "../../atoms/scope.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 
