@@ -7,8 +7,7 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../../../atoms/auth.ts";
-import type { StoryCanvas, TextLayer } from "../../../lib/story-canvas.ts";
-import type { StoryOverlay } from "../../../types/index.ts";
+import type { StoryCanvas } from "../../../lib/story-canvas.ts";
 import {
   createStory,
   maxImageFileSize,
@@ -29,33 +28,27 @@ import { useI18n } from "../../../lib/i18n.tsx";
 import {
   captureStorySubmission,
   copyStorySubmissionCanvas,
+  type StorySubmissionDraft,
 } from "../../../lib/story-submission.ts";
 import { exportCanvasWithVideo, FFmpegError } from "../../../lib/ffmpeg.ts";
 
 interface UseStoryPostOptions {
   actorApId: string;
   storyCanvas: StoryCanvas | null;
-  videoFile: File | null;
-  videoScale: number;
-  videoPosition: { x: number; y: number };
-  videoRotation: number;
-  displayScale: number;
-  ffmpegReady: boolean;
-  busy: boolean;
-  onStart: () => void;
   onResumeEditing: () => void;
-  overlays: StoryOverlay[];
-  // Optional caption/text the user typed in the composer footer. Persisted with
-  // the story and rendered in the viewer.
-  caption?: string;
-  // Audience seam (B0.3): when the composer is opened inside a community scope,
-  // the story is bound to that community (reach == community members). Personal
-  // scope leaves this undefined so the story stays a personal (self + followed)
-  // story. Mirrors the post composer's `community_ap_id`.
-  communityApId?: string;
   setError: (message: string | null) => void;
   onSuccess: () => void | Promise<void>;
   onClose: () => void;
+}
+
+// Editor-owned inputs are read only when an explicit post attempt begins.
+// In particular, readDraft runs after onStart has committed active gestures.
+interface StoryPostAttempt {
+  busy: () => boolean;
+  videoFile: () => File | null;
+  ffmpegReady: () => boolean;
+  onStart: () => void;
+  readDraft: (canvas: StoryCanvas) => StorySubmissionDraft;
 }
 
 export function useStoryPost(opts: UseStoryPostOptions) {
@@ -266,7 +259,7 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     }
     setRecovery({ record: result.record, failed: result.failed });
   };
-  const retry = async () => {
+  const retry = async (onStart: () => void) => {
     if (posting() || !coordinator || !identityMatches()) return;
     const saved = recovery();
     if (
@@ -280,7 +273,7 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     setPosting(true);
     setProgress(90);
     try {
-      opts.onStart();
+      onStart();
       if (saved.failed && expected.status === "ready") {
         const staged = attemptCoordinator.stage(
           expected.payload,
@@ -409,12 +402,12 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     if (!posting()) opts.onClose();
   };
 
-  const handlePost = async () => {
+  const handlePost = async (attempt: StoryPostAttempt) => {
     const storyCanvas = opts.storyCanvas;
     if (
       !storyCanvas ||
       editingLocked() ||
-      opts.busy ||
+      attempt.busy() ||
       !coordinator ||
       !identityMatches()
     )
@@ -423,32 +416,18 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     const belongsToAttempt = () =>
       mounted && coordinator === attemptCoordinator && identityMatches();
     // Video mode requires FFmpeg to be ready
-    if (opts.videoFile && !opts.ffmpegReady) {
+    if (attempt.videoFile() && !attempt.ffmpegReady()) {
       opts.setError(t("story.videoNotReady"));
       return;
     }
 
     try {
       // Finish active gestures before taking one immutable submission draft.
-      opts.onStart();
+      attempt.onStart();
       setPosting(true);
       setProgress(0);
       opts.setError(null);
-      const captured = captureStorySubmission({
-        caption: opts.caption,
-        communityApId: opts.communityApId,
-        overlays: opts.overlays,
-        text: (
-          storyCanvas
-            .getLayers()
-            .filter((l) => l.type === "text") as TextLayer[]
-        ).map((l) => l.content),
-        videoFile: opts.videoFile,
-        videoScale: opts.videoScale,
-        videoPosition: opts.videoPosition,
-        videoRotation: opts.videoRotation,
-        displayScale: opts.displayScale,
-      });
+      const captured = captureStorySubmission(attempt.readDraft(storyCanvas));
       setHasMountedDraft(true);
       // Render canvas first
       await storyCanvas.render();

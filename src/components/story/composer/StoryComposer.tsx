@@ -30,7 +30,9 @@ import {
   CANVAS_WIDTH,
   StoryCanvas,
   type Layer,
+  type TextLayer,
 } from "../../../lib/story-canvas.ts";
+import type { StorySubmissionDraft } from "../../../lib/story-submission.ts";
 import {
   type SnapGuide,
   useCanvasInteraction,
@@ -243,6 +245,19 @@ export function StoryComposer(props: StoryComposerProps) {
 
   // --- Custom hooks ---
 
+  const postActions = useStoryPost({
+    get actorApId() {
+      return props.actorApId;
+    },
+    get storyCanvas() {
+      return storyCanvas();
+    },
+    onResumeEditing: () => queueMicrotask(() => submissionReturnFocus?.focus()),
+    setError,
+    onSuccess: props.onSuccess,
+    onClose: props.onClose,
+  });
+
   const video = useStoryVideo({
     get storyCanvas() {
       return storyCanvas();
@@ -279,64 +294,6 @@ export function StoryComposer(props: StoryComposerProps) {
     onUpdate: bumpRenderKey,
     onSnapGuidesChange: setSnapGuides,
     canEdit: () => !postActions.editingLocked(),
-  });
-
-  const postActions = useStoryPost({
-    get actorApId() {
-      return props.actorApId;
-    },
-    get storyCanvas() {
-      return storyCanvas();
-    },
-    get videoFile() {
-      return video.videoFile();
-    },
-    get videoScale() {
-      return video.videoScale();
-    },
-    get videoPosition() {
-      return video.videoPosition();
-    },
-    get videoRotation() {
-      return video.videoRotation();
-    },
-    get displayScale() {
-      return displayScale();
-    },
-    get ffmpegReady() {
-      return video.ffmpegReady();
-    },
-    get busy() {
-      return (
-        uploading() ||
-        textEditor.isTextEditorOpen() ||
-        !!overlayEditor() ||
-        showDiscard()
-      );
-    },
-    onStart: () => {
-      submissionReturnFocus =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      finishInteraction();
-      videoTransform.finishInteraction();
-    },
-    onResumeEditing: () => queueMicrotask(() => submissionReturnFocus?.focus()),
-    get overlays() {
-      return overlayState.overlays();
-    },
-    get caption() {
-      return caption();
-    },
-    // A story belongs to you (personal), decoupled from the home view filter —
-    // narrowing your view never re-aims where a story lands.
-    get communityApId() {
-      return undefined;
-    },
-    setError,
-    onSuccess: props.onSuccess,
-    onClose: props.onClose,
   });
 
   const textEditor = useStoryTextEditor({
@@ -392,6 +349,40 @@ export function StoryComposer(props: StoryComposerProps) {
     setPosition: video.setVideoPosition,
     setRotation: video.setVideoRotation,
   });
+
+  const commitSubmissionInteraction = () => {
+    submissionReturnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    finishInteraction();
+    videoTransform.finishInteraction();
+  };
+  const handlePost = () =>
+    postActions.handlePost({
+      busy: () =>
+        uploading() ||
+        textEditor.isTextEditorOpen() ||
+        !!overlayEditor() ||
+        showDiscard(),
+      videoFile: video.videoFile,
+      ffmpegReady: video.ffmpegReady,
+      onStart: commitSubmissionInteraction,
+      readDraft: (canvas): StorySubmissionDraft => ({
+        caption: caption(),
+        // A story belongs to you (personal), independent of the home filter.
+        communityApId: undefined,
+        overlays: overlayState.overlays(),
+        text: (
+          canvas.getLayers().filter((l) => l.type === "text") as TextLayer[]
+        ).map((l) => l.content),
+        videoFile: video.videoFile(),
+        videoScale: video.videoScale(),
+        videoPosition: video.videoPosition(),
+        videoRotation: video.videoRotation(),
+        displayScale: displayScale(),
+      }),
+    });
 
   // --- Effects ---
 
@@ -969,7 +960,7 @@ export function StoryComposer(props: StoryComposerProps) {
           <StoryComposerFooter
             caption={caption()}
             onCaptionChange={setCaption}
-            onPost={postActions.handlePost}
+            onPost={handlePost}
             canPost={canPost()}
             posting={postActions.posting()}
             progress={postActions.progress()}
@@ -1138,7 +1129,7 @@ export function StoryComposer(props: StoryComposerProps) {
           identityChanged={postActions.identityChanged()}
           fallbackCaption={caption()}
           fallbackOverlays={overlayState.overlays()}
-          onRetry={postActions.retry}
+          onRetry={() => postActions.retry(commitSubmissionInteraction)}
           expired={postActions.expired()}
           canRenew={postActions.canRenew()}
           hasRetainedFile={postActions.hasRetainedFile()}
