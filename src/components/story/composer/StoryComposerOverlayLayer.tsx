@@ -11,7 +11,7 @@
 
 import { createEffect, createMemo, For, onCleanup, Show } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
-import { isComposingKey } from "../../ime.ts";
+import { isComposingKey } from "../../../lib/ime.ts";
 import type { StoryOverlay } from "../../../types/index.ts";
 import {
   OVERLAY_MAX_WIDTH,

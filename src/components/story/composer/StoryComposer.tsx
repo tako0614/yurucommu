@@ -23,7 +23,7 @@ import {
 } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
 import { useDialog } from "../../../lib/useDialog.ts";
-import { isComposingKey } from "../../ime.ts";
+import { isComposingKey } from "../../../lib/ime.ts";
 import { ConfirmSheet } from "../../ConfirmSheet.tsx";
 import {
   CANVAS_HEIGHT,

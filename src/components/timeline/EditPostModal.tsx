@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import type { Post } from "../../types/index.ts";
 import { CloseIconLarge } from "./TimelineIcons.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
-import { isComposingKey } from "../ime.ts";
+import { isComposingKey } from "../../lib/ime.ts";
 import { submitShortcutLabel } from "../../lib/shortcuts.ts";
 import { useDialog } from "../../lib/useDialog.ts";
 import { useI18n } from "../../lib/i18n.tsx";

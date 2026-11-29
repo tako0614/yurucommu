@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { useAtomValue, useSetAtom } from "solid-jotai";
 import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
-import { isComposingKey } from "../ime.ts";
+import { isComposingKey } from "../../lib/ime.ts";
 import {
   addMuteWordAtom,
   muteWordsAtom,

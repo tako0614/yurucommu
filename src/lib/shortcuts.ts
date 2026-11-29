@@ -1,4 +1,4 @@
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "./ime.ts";
 
 export type GlobalShortcutAction = "compose" | "search";
 

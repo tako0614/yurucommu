@@ -60,7 +60,7 @@ import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "../lib/ime.ts";
 import { HeartIcon } from "../components/icons/SocialIcons.tsx";
 import {
   AttachmentGrid,

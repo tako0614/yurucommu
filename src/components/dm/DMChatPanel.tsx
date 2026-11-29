@@ -29,7 +29,7 @@ import { formatTime } from "../../lib/datetime.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
 import { InlineErrorRetry } from "../InlineErrorRetry.tsx";
-import { isComposingKey } from "../ime.ts";
+import { isComposingKey } from "../../lib/ime.ts";
 import { ChatMessagesSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { markConversationOnScreen } from "../layout/routeChrome.ts";

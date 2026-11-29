@@ -36,7 +36,7 @@ import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { createHorizontalScrollFade } from "../hooks/useHorizontalScrollFade.ts";
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "../lib/ime.ts";
 import { DMChatPanel } from "../components/dm/DMChatPanel.tsx";
 import { DMContactItem } from "../components/dm/DMContactItem.tsx";
 import { NoteBar } from "../components/notes/NoteBar.tsx";

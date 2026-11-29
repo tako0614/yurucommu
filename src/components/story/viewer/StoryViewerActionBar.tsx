@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
-import { isComposingKey } from "../../ime.ts";
+import { isComposingKey } from "../../../lib/ime.ts";
 
 interface StoryViewerActionBarProps {
   isLiked: boolean;

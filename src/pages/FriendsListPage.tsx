@@ -9,7 +9,7 @@ import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "../lib/ime.ts";
 import { UserListSkeleton } from "../components/skeletons/PageSkeletons.tsx";
 
 const BackIcon = () => (
