@@ -194,7 +194,11 @@ test("legacy bytes never auto-hydrate, move or disappear and can only be explici
     Object.entries(legacy).forEach(([key, value]) => values.set(key, value));
     const store = mount("bob");
     expect(draftOf(store, composer)).toEqual(empty);
-    expect(store.get(composer.legacyPostDraftAvailableAtom)).toBe(true);
+    expect(store.get(composer.postDraftRecoveryStatusAtom)).toEqual({
+      required: false,
+      notice: null,
+      legacyAvailable: true,
+    });
     expect([...values]).toEqual(Object.entries(legacy));
     const backup = store.set(composer.exportLegacyPostDraftAtom);
     expect(JSON.parse(backup!).fields).toEqual(legacy);
@@ -209,18 +213,34 @@ test("legacy bytes never auto-hydrate, move or disappear and can only be explici
 });
 
 test("unsaved memory and storage failure stay with their original actor", async () => {
-  await withDrafts(({ auth, composer, mount, denyWrites }) => {
+  await withDrafts(async ({ auth, composer, mount, denyWrites }) => {
+    const { tAtom } = await import("./i18n.ts");
     const store = mount("alice");
     denyWrites(true);
     writeDraft(store, composer);
     expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
+    expect(store.get(composer.postDraftRecoveryStatusAtom)).toEqual({
+      required: true,
+      notice: store.get(tAtom)("compose.draftSaveFailed"),
+      legacyAvailable: false,
+    });
+    store.set(composer.postDraftNoticeAtom, "Specific recovery notice");
     denyWrites(false);
     store.set(auth.actorAtom, actor("bob"));
     expect(draftOf(store, composer)).toEqual(empty);
-    expect(store.get(composer.postDraftWriteFailedAtom)).toBe(false);
+    expect(store.get(composer.postDraftRecoveryStatusAtom)).toEqual({
+      required: false,
+      notice: null,
+      legacyAvailable: false,
+    });
     store.set(auth.actorAtom, actor("alice"));
     expect(draftOf(store, composer)).toEqual(aliceDraft);
     expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
+    expect(store.get(composer.postDraftRecoveryStatusAtom)).toEqual({
+      required: true,
+      notice: "Specific recovery notice",
+      legacyAvailable: false,
+    });
   });
 });
 

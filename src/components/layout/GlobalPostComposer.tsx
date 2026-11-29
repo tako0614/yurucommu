@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import {
@@ -21,11 +21,8 @@ import {
   recoverPostDraftAtom,
   saveRecoveryPostDraftAtom,
   hideRetainedPostModalAtom,
-  postDraftNoticeAtom,
-  postDraftWriteFailedAtom,
-  legacyPostDraftAvailableAtom,
   exportLegacyPostDraftAtom,
-  postDraftRecoveryNeededAtom,
+  postDraftRecoveryStatusAtom,
   createPostAtom,
   discardForeignMediaAtom,
   postContentAtom,
@@ -42,7 +39,10 @@ import {
   uploadSelectionsPendingAtom,
   uploadMediaAtom,
 } from "../../atoms/post-composer.ts";
-import { TimelinePostModal } from "../timeline/TimelinePostModal.tsx";
+import {
+  TimelinePostModal,
+  type DraftRecoveryControls,
+} from "../timeline/TimelinePostModal.tsx";
 import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
 import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 
@@ -67,16 +67,10 @@ export function GlobalPostComposer() {
   const [postSummary, setPostSummary] = useAtom(postSummaryAtom);
   const [postVisibility, setPostVisibility] = useAtom(postVisibilityAtom);
   const posting = useAtomValue(postingAtom);
-  const draftRecoveryNeeded = useAtomValue(postDraftRecoveryNeededAtom);
+  const recoveryStatus = useAtomValue(postDraftRecoveryStatusAtom);
   const canEditDraft = useAtomValue(canEditPostDraftAtom);
-  const explicitDraftNotice = useAtomValue(postDraftNoticeAtom);
-  const draftWriteFailed = useAtomValue(postDraftWriteFailedAtom);
-  const legacyDraftAvailable = useAtomValue(legacyPostDraftAvailableAtom);
   const exportLegacyDraft = useSetAtom(exportLegacyPostDraftAtom);
   const [legacyExportFailed, setLegacyExportFailed] = createSignal(false);
-  const draftNotice = () =>
-    explicitDraftNotice() ??
-    (draftWriteFailed() ? t()("compose.draftSaveFailed") : null);
   const uploadedMedia = useAtomValue(uploadedMediaAtom);
   const uploading = useAtomValue(uploadingAtom);
   const [pendingSelections, setPendingSelections] = useAtom(
@@ -143,11 +137,32 @@ export function GlobalPostComposer() {
     }
   };
 
+  const draftRecovery = createMemo<DraftRecoveryControls>(() => {
+    const { required, notice, legacyAvailable } = recoveryStatus();
+    const legacyDraft = legacyAvailable
+      ? {
+          exportDraft: handleExportLegacyDraft,
+          error: legacyExportFailed()
+            ? t()("compose.legacyDraftExportFailed")
+            : null,
+        }
+      : null;
+    if (!required) return { kind: "ready", notice, legacyDraft };
+    return {
+      kind: "required",
+      notice,
+      legacyDraft,
+      save: doSaveRecoveryDraft,
+      reload: doRecoverPostDraft,
+      keepAndClose: doHideRetainedPostModal,
+    };
+  });
+
   const handleFileSelect = async (
     e: InputEvent & { currentTarget: HTMLInputElement },
   ) => {
     const input = e.currentTarget;
-    if (posting() || uploadsPending() || draftRecoveryNeeded()) {
+    if (posting() || uploadsPending() || recoveryStatus().required) {
       input.value = "";
       return;
     }
@@ -204,19 +219,8 @@ export function GlobalPostComposer() {
             submittingLabel={t()("posts.posting")}
             onClose={handleClose}
             onSubmitSuccess={doCloseSubmittedPostModal}
-            draftNotice={draftNotice()}
             canEditDraft={canEditDraft()}
-            draftRecoveryNeeded={draftRecoveryNeeded()}
-            legacyDraftAvailable={legacyDraftAvailable()}
-            legacyExportError={
-              legacyExportFailed()
-                ? t()("compose.legacyDraftExportFailed")
-                : null
-            }
-            onExportLegacyDraft={handleExportLegacyDraft}
-            onRecoverDraft={doRecoverPostDraft}
-            onSaveRecoveryDraft={doSaveRecoveryDraft}
-            onKeepDraftAndClose={doHideRetainedPostModal}
+            draftRecovery={draftRecovery()}
             onSubmit={handlePost}
             posting={posting()}
             onFileSelect={handleFileSelect}
