@@ -15,10 +15,6 @@ globalThis.navigator = { language: "en" };
 Bun.plugin({
   name: "search-community-join-registry-observer",
   setup(build) {
-    build.onLoad({ filter: /SearchPage\.tsx$/ }, async (args) => ({
-      contents: `${await Bun.file(args.path).text()}\nexport { settleSearchLikeWhenReady };`,
-      loader: "tsx",
-    }));
     build.onLoad(
       { filter: /searchCommunityJoinRegistry\.ts$/ },
       async (args) => ({
@@ -29,7 +25,7 @@ Bun.plugin({
   },
 });
 
-const page = await import("../src/pages/SearchPage.tsx");
+const settlement = await import("../src/pages/searchLikeFollowRegistry.ts");
 const registry = await import("../src/pages/searchCommunityJoinRegistry.ts");
 const actions = await import("../src/pages/searchCommunityJoinActions.ts");
 const begin = (store, id, _kind, name, label) =>
@@ -224,7 +220,7 @@ const held = begin(loading, "group-a", "join", "alpha");
 loading.set(auth.instancesLoadingAtom, true);
 check("loading refuses a new join", !begin(loading, "group-b", "join", "beta"));
 let delivered = 0;
-const pending = page.settleSearchLikeWhenReady(
+const pending = settlement.settleSearchLikeWhenReady(
   loading,
   held.sameScope,
   () => delivered++,
@@ -241,7 +237,7 @@ registry.endSearchCommunityJoin(loading, held);
 const stale = begin(loading, "group-c", "join", "gamma");
 loading.set(auth.instancesLoadingAtom, true);
 let staleDelivered = 0;
-const stalePending = page.settleSearchLikeWhenReady(
+const stalePending = settlement.settleSearchLikeWhenReady(
   loading,
   stale.sameScope,
   () => staleDelivered++,
@@ -321,7 +317,7 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
     },
     isMounted: () => true,
     invalidateDiscoverRead: () => {},
-    settleWhenReady: page.settleSearchLikeWhenReady,
+    settleWhenReady: settlement.settleSearchLikeWhenReady,
   }).refreshCurrentJoinScopes;
   const pendingRead = callback(token, attempt.sameScope, {
     label: "Original",

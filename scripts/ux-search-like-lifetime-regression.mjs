@@ -84,7 +84,8 @@ try {
       const file =
         path.startsWith("/assets/") ||
         path.startsWith("/icons/") ||
-        path === "/manifest.webmanifest"
+        path === "/manifest.webmanifest" ||
+        path === "/language-init.js"
           ? resolve(dist, "." + decodeURIComponent(path))
           : join(dist, "index.html");
       if (!file.startsWith(dist + sep)) throw new Error("outside dist");
