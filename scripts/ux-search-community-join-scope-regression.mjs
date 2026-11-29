@@ -1,6 +1,5 @@
 // Exercise the actual join registry with isolated synthetic stores only.
 import { createStore } from "jotai/vanilla";
-import ts from "typescript";
 
 globalThis.window = {
   history: { state: { _depth: 0 }, length: 1, replaceState() {} },
@@ -16,34 +15,10 @@ globalThis.navigator = { language: "en" };
 Bun.plugin({
   name: "search-community-join-registry-observer",
   setup(build) {
-    build.onLoad({ filter: /SearchPage\.tsx$/ }, async (args) => {
-      const source = await Bun.file(args.path).text();
-      const parsed = ts.createSourceFile(
-        args.path,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        ts.ScriptKind.TSX,
-      );
-      const matches = [];
-      const visit = (node) => {
-        if (
-          ts.isVariableDeclaration(node) &&
-          node.name.getText(parsed) === "refreshCurrentJoinScopes"
-        )
-          matches.push(node);
-        ts.forEachChild(node, visit);
-      };
-      visit(parsed);
-      if (matches.length !== 1 || !ts.isArrowFunction(matches[0].initializer))
-        throw new Error("unexpected actual refresh callback shape");
-      // Exercise the actual callback, not a separately implemented model.
-      const refresh = matches[0].initializer.getText(parsed);
-      return {
-        contents: `${source}\nexport { settleSearchLikeWhenReady };\nexport const __probeActualRefresh = (store, language, setToasts) => (${refresh});`,
-        loader: "tsx",
-      };
-    });
+    build.onLoad({ filter: /SearchPage\.tsx$/ }, async (args) => ({
+      contents: `${await Bun.file(args.path).text()}\nexport { settleSearchLikeWhenReady };`,
+      loader: "tsx",
+    }));
     build.onLoad(
       { filter: /searchCommunityJoinRegistry\.ts$/ },
       async (args) => ({
@@ -56,6 +31,7 @@ Bun.plugin({
 
 const page = await import("../src/pages/SearchPage.tsx");
 const registry = await import("../src/pages/searchCommunityJoinRegistry.ts");
+const actions = await import("../src/pages/searchCommunityJoinActions.ts");
 const begin = (store, id, _kind, name, label) =>
   registry.beginSearchCommunityJoin(store, {
     id,
@@ -305,7 +281,7 @@ check(
     !registry.joinSubscriptions.has(loading),
 );
 
-// Use the SDK's actual GET and the component's extracted callback, replacing
+// Use the SDK's actual GET and the join action's refresh callback, replacing
 // only the network with a deferred synthetic response. POST destinations stay
 // fixed while the plugin's GET destination changes.
 const savedFetch = globalThis.fetch;
@@ -332,13 +308,21 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
       rejectRead = reject;
     });
   };
-  const callback = page.__probeActualRefresh(
+  const callback = actions.createSearchCommunityJoinActions({
     store,
-    () => "en",
-    (update) => {
+    communities: () => [],
+    setCommunities: () => {
+      throw new Error("unexpected list update");
+    },
+    language: () => "en",
+    t: (key) => key,
+    setToasts: (update) => {
       toastList = typeof update === "function" ? update(toastList) : update;
     },
-  );
+    isMounted: () => true,
+    invalidateDiscoverRead: () => {},
+    settleWhenReady: page.settleSearchLikeWhenReady,
+  }).refreshCurrentJoinScopes;
   const pendingRead = callback(token, attempt.sameScope, {
     label: "Original",
     name: "read-name",
