@@ -931,13 +931,7 @@ export function StoryComposer(props: StoryComposerProps) {
             routeToCanvas={routeToCanvas}
             wheelToCanvas={wheelToCanvas}
             onVideoPress={handleVideoPress}
-            onVideoPointerDown={videoTransform.handlePointerDown}
-            onVideoPointerMove={videoTransform.handlePointerMove}
-            onVideoPointerUp={videoTransform.handlePointerUp}
-            onVideoWheel={videoTransform.handleWheel}
-            onVideoTouchStart={videoTransform.handleTouchStart}
-            onVideoTouchMove={videoTransform.handleTouchMove}
-            onVideoTouchEnd={videoTransform.handleTouchEnd}
+            videoGesture={videoTransform}
           />
 
           {/* Keyboard-only proxies for canvas layers (text / sticker / photo).

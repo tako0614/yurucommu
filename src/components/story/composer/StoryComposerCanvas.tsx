@@ -2,6 +2,16 @@ import { onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
 
+interface VideoGestureHandlers {
+  handlePointerDown: JSX.EventHandler<HTMLDivElement, PointerEvent>;
+  handlePointerMove: JSX.EventHandler<HTMLDivElement, PointerEvent>;
+  handlePointerUp: JSX.EventHandler<HTMLDivElement, PointerEvent>;
+  handleWheel: JSX.EventHandler<HTMLDivElement, WheelEvent>;
+  handleTouchStart: JSX.EventHandler<HTMLDivElement, TouchEvent>;
+  handleTouchMove: JSX.EventHandler<HTMLDivElement, TouchEvent>;
+  handleTouchEnd: JSX.EventHandler<HTMLDivElement, TouchEvent>;
+}
+
 interface StoryComposerCanvasProps {
   // Callback refs: the parent owns these elements (for hit-testing, display
   // scale, and blitting the authoring canvas), so they must be wired back via a
@@ -23,13 +33,7 @@ interface StoryComposerCanvasProps {
   wheelToCanvas: () => boolean;
   /** With a video: a press that moves the video clears the selection. */
   onVideoPress: () => void;
-  onVideoPointerDown: JSX.EventHandler<HTMLDivElement, PointerEvent>;
-  onVideoPointerMove: JSX.EventHandler<HTMLDivElement, PointerEvent>;
-  onVideoPointerUp: JSX.EventHandler<HTMLDivElement, PointerEvent>;
-  onVideoWheel: JSX.EventHandler<HTMLDivElement, WheelEvent>;
-  onVideoTouchStart: JSX.EventHandler<HTMLDivElement, TouchEvent>;
-  onVideoTouchMove: JSX.EventHandler<HTMLDivElement, TouchEvent>;
-  onVideoTouchEnd: JSX.EventHandler<HTMLDivElement, TouchEvent>;
+  videoGesture: VideoGestureHandlers;
 }
 
 export function StoryComposerCanvas(props: StoryComposerCanvasProps) {
@@ -102,14 +106,14 @@ export function StoryComposerCanvas(props: StoryComposerCanvasProps) {
             video covered them all while editing. */}
         <div
           class="absolute inset-0 overflow-hidden touch-none"
-          onPointerDown={props.onVideoPointerDown}
-          onPointerMove={props.onVideoPointerMove}
-          onPointerUp={props.onVideoPointerUp}
-          onPointerCancel={props.onVideoPointerUp}
-          onWheel={props.onVideoWheel}
-          onTouchStart={props.onVideoTouchStart}
-          onTouchMove={props.onVideoTouchMove}
-          onTouchEnd={props.onVideoTouchEnd}
+          onPointerDown={props.videoGesture.handlePointerDown}
+          onPointerMove={props.videoGesture.handlePointerMove}
+          onPointerUp={props.videoGesture.handlePointerUp}
+          onPointerCancel={props.videoGesture.handlePointerUp}
+          onWheel={props.videoGesture.handleWheel}
+          onTouchStart={props.videoGesture.handleTouchStart}
+          onTouchMove={props.videoGesture.handleTouchMove}
+          onTouchEnd={props.videoGesture.handleTouchEnd}
         >
           <video
             ref={(element) => props.onVideoRef(element)}
