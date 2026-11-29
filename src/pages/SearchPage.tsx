@@ -30,6 +30,22 @@ import {
   apiPost,
   ApiError,
 } from "../lib/api.ts";
+import {
+  beginSearchCommunityJoin,
+  currentSearchJoinReceipt,
+  endSearchCommunityJoin,
+  hasOtherSearchJoinWithName,
+  missingSearchJoinOriginals,
+  pendingSearchJoinOriginalsAtom,
+  pendingSearchJoinsAtom,
+  rememberSearchJoinReceipt,
+  searchJoinKey,
+  searchJoinReceiptsAtom,
+  searchJoinReceipt,
+  searchJoinScopeAtom,
+  searchJoinScopeReadAtom,
+  type SearchJoinReceipt,
+} from "./searchCommunityJoinRegistry.ts";
 import { scopeCommunitiesAtom } from "../atoms/scope.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
@@ -93,31 +109,12 @@ function requestPostPage(query: string, sort: string, offset: number) {
 type SearchLikeStore = ReturnType<typeof useStore>;
 const pendingSearchLikesAtom = atom<ReadonlyMap<string, symbol>>(new Map());
 const pendingSearchFollowsAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-const pendingSearchJoinsAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-const searchJoinScopeReadAtom = atom<symbol | null>(null);
-type SearchJoinTarget = { id: string; name: string; label: string };
-type SearchJoinOriginal = SearchJoinTarget & {
-  token: symbol;
-  scope: symbol;
-  sameScope: () => boolean;
-};
-const pendingSearchJoinOriginalsAtom = atom<
-  ReadonlyMap<string, SearchJoinOriginal>
->(new Map());
 type SearchFollowReceiptState = {
   scope: symbol;
   sameScope: () => boolean;
   targets: ReadonlySet<string>;
 };
 const searchFollowReceiptsAtom = atom<SearchFollowReceiptState | null>(null);
-type SearchJoinReceipt = SearchJoinTarget & {
-  scope: symbol;
-  sameScope: () => boolean;
-  status: "joined" | "pending" | "unconfirmed";
-};
-const searchJoinReceiptsAtom = atom<ReadonlyMap<string, SearchJoinReceipt>>(
-  new Map(),
-);
 const searchLikeActorIdAtom = atom((get) => get(actorAtom)?.ap_id ?? null);
 const searchLikeHostedUserIdAtom = atom(
   (get) => get(hostedUserAtom)?.id ?? null,
@@ -140,21 +137,6 @@ function trackSearchLikeScope(store: SearchLikeStore) {
       const receipts = store.get(searchFollowReceiptsAtom);
       if (receipts && receipts.scope !== store.get(searchLikeScopeAtom))
         store.set(searchFollowReceiptsAtom, null);
-      const currentScope = store.get(searchLikeScopeAtom);
-      const originals = store.get(pendingSearchJoinOriginalsAtom);
-      const currentOriginals = new Map(
-        [...originals].filter(
-          ([, original]) => original.scope === currentScope,
-        ),
-      );
-      if (currentOriginals.size !== originals.size)
-        store.set(pendingSearchJoinOriginalsAtom, currentOriginals);
-      const joins = store.get(searchJoinReceiptsAtom);
-      const currentJoins = new Map(
-        [...joins].filter(([, receipt]) => receipt.scope === currentScope),
-      );
-      if (currentJoins.size !== joins.size)
-        store.set(searchJoinReceiptsAtom, currentJoins);
       stopSearchLikeTrackingIfIdle(store);
     }),
   );
@@ -164,10 +146,7 @@ function stopSearchLikeTrackingIfIdle(store: SearchLikeStore) {
   if (
     store.get(pendingSearchLikesAtom).size ||
     store.get(pendingSearchFollowsAtom).size ||
-    store.get(pendingSearchJoinsAtom).size ||
-    store.get(pendingSearchJoinOriginalsAtom).size ||
-    store.get(searchFollowReceiptsAtom)?.targets.size ||
-    store.get(searchJoinReceiptsAtom).size
+    store.get(searchFollowReceiptsAtom)?.targets.size
   )
     return;
   const stop = searchLikeSubscriptions.get(store);
@@ -187,45 +166,18 @@ function searchLikeKey(store: SearchLikeStore, id: string) {
 function beginSearchLike(
   store: SearchLikeStore,
   id: string,
-  kind: "like" | "follow" | "join" = "like",
-  joinName?: string,
-  joinLabel?: string,
+  kind: "like" | "follow" = "like",
 ) {
   if (
     !store.get(searchLikeActorIdAtom) ||
     store.get(logoutBusyAtom) ||
-    store.get(instancesLoadingAtom) ||
-    (kind === "join" && !joinName)
+    store.get(instancesLoadingAtom)
   )
     return null;
   const key = searchLikeKey(store, id);
   const pendingAtom =
-    kind === "like"
-      ? pendingSearchLikesAtom
-      : kind === "follow"
-        ? pendingSearchFollowsAtom
-        : pendingSearchJoinsAtom;
+    kind === "like" ? pendingSearchLikesAtom : pendingSearchFollowsAtom;
   if (store.get(pendingAtom).has(key)) return null;
-  const previousJoinReceipt =
-    kind === "join" ? store.get(searchJoinReceiptsAtom).get(key) : undefined;
-  if (
-    previousJoinReceipt?.sameScope() &&
-    previousJoinReceipt.status !== "joined"
-  )
-    return null;
-  if (
-    kind === "join" &&
-    ([...store.get(pendingSearchJoinOriginalsAtom).values()].some(
-      (original) => original.name === joinName && original.sameScope(),
-    ) ||
-      [...store.get(searchJoinReceiptsAtom).values()].some(
-        (receipt) =>
-          receipt.name === joinName &&
-          receipt.status !== "joined" &&
-          receipt.sameScope(),
-      ))
-  )
-    return null;
   trackSearchLikeScope(store);
   try {
     const scope = store.get(searchLikeScopeAtom);
@@ -234,9 +186,7 @@ function beginSearchLike(
     const path =
       kind === "like"
         ? `/api/posts/${encodeURIComponent(id)}/like`
-        : kind === "follow"
-          ? "/api/follow"
-          : `/api/communities/${encodeURIComponent(joinName!)}/join`;
+        : "/api/follow";
     const url = transport.resolveUrl(path);
     const sameScope = () => {
       try {
@@ -253,32 +203,7 @@ function beginSearchLike(
     };
     const token = Symbol();
     store.set(pendingAtom, (pending) => new Map(pending).set(key, token));
-    const joinTarget =
-      kind === "join" && joinName
-        ? { id, name: joinName, label: joinLabel ?? joinName }
-        : null;
-    if (joinTarget)
-      store.set(pendingSearchJoinOriginalsAtom, (originals) =>
-        new Map(originals).set(key, {
-          ...joinTarget,
-          token,
-          scope,
-          sameScope,
-        }),
-      );
-    // A joined acknowledgement is terminal. A deliberate new join may
-    // replace that history only after the new in-flight lock exists.
-    if (
-      previousJoinReceipt?.sameScope() &&
-      previousJoinReceipt.status === "joined"
-    )
-      store.set(searchJoinReceiptsAtom, (receipts) => {
-        if (receipts.get(key) !== previousJoinReceipt) return receipts;
-        const next = new Map(receipts);
-        next.delete(key);
-        return next;
-      });
-    return { key, token, sameScope, kind, scope, joinTarget };
+    return { key, token, sameScope, kind, scope };
   } catch {
     stopSearchLikeTrackingIfIdle(store);
     return null;
@@ -335,27 +260,18 @@ function settleSearchLikeWhenReady(
 
 function endSearchLike(
   store: SearchLikeStore,
-  attempt: { key: string; token: symbol; kind?: "like" | "follow" | "join" },
+  attempt: { key: string; token: symbol; kind?: "like" | "follow" },
 ) {
   const pendingAtom =
     attempt.kind === "follow"
       ? pendingSearchFollowsAtom
-      : attempt.kind === "join"
-        ? pendingSearchJoinsAtom
-        : pendingSearchLikesAtom;
+      : pendingSearchLikesAtom;
   store.set(pendingAtom, (pending) => {
     if (pending.get(attempt.key) !== attempt.token) return pending;
     const next = new Map(pending);
     next.delete(attempt.key);
     return next;
   });
-  if (attempt.kind === "join")
-    store.set(pendingSearchJoinOriginalsAtom, (originals) => {
-      if (originals.get(attempt.key)?.token !== attempt.token) return originals;
-      const next = new Map(originals);
-      next.delete(attempt.key);
-      return next;
-    });
   stopSearchLikeTrackingIfIdle(store);
 }
 
@@ -387,28 +303,6 @@ async function requestSearchCommunityJoin(name: string) {
   )
     return body.status;
   throw new Error("Unrecognized community join acknowledgement");
-}
-
-function rememberSearchJoinReceipt(
-  store: SearchLikeStore,
-  attempt: {
-    key: string;
-    scope: symbol;
-    sameScope: () => boolean;
-    joinTarget: SearchJoinTarget | null;
-  },
-  name: string,
-  status: SearchJoinReceipt["status"],
-) {
-  if (!attempt.sameScope() || attempt.joinTarget?.name !== name) return;
-  store.set(searchJoinReceiptsAtom, (receipts) =>
-    new Map(receipts).set(attempt.key, {
-      ...attempt.joinTarget!,
-      scope: attempt.scope,
-      sameScope: attempt.sameScope,
-      status,
-    }),
-  );
 }
 
 // An ACK from a page that has since unmounted is not a current follow status.
@@ -482,6 +376,7 @@ export function SearchPage() {
   const followReceipts = useAtomValue(searchFollowReceiptsAtom);
   const joinReceipts = useAtomValue(searchJoinReceiptsAtom);
   const searchScope = useAtomValue(searchLikeScopeAtom);
+  const joinScope = useAtomValue(searchJoinScopeAtom);
   const { t, language } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
   // The owner's joined communities (single source of truth for membership).
@@ -506,29 +401,21 @@ export function SearchPage() {
     currentActor();
     currentInstance();
     currentHostedUser();
-    return pendingJoins().has(searchLikeKey(store, id));
+    return pendingJoins().has(searchJoinKey(store, id));
   };
   const joinReceipt = (id: string) => {
     currentActor();
     currentInstance();
     currentHostedUser();
-    const receipt = joinReceipts().get(searchLikeKey(store, id));
-    return receipt?.sameScope() ? receipt : null;
+    return searchJoinReceipt(joinReceipts(), searchJoinKey(store, id));
   };
   const hasOtherJoinWithName = (id: string, name: string) => {
-    searchScope();
-    return (
-      [...pendingJoinOriginals().values()].some(
-        (original) =>
-          original.id !== id && original.name === name && original.sameScope(),
-      ) ||
-      [...joinReceipts().values()].some(
-        (receipt) =>
-          receipt.id !== id &&
-          receipt.name === name &&
-          receipt.status !== "joined" &&
-          receipt.sameScope(),
-      )
+    joinScope();
+    return hasOtherSearchJoinWithName(
+      pendingJoinOriginals(),
+      joinReceipts(),
+      id,
+      name,
     );
   };
   // Follow requests awaiting remote approval are not accepted follows. Keep
@@ -619,23 +506,12 @@ export function SearchPage() {
     }),
   );
   const missingJoinOriginals = createMemo(() => {
-    searchScope();
-    const present = new Set(communities().map((community) => community.ap_id));
-    const missing = new Map<
-      string,
-      SearchJoinTarget & { status: "in-flight" | "pending" | "unconfirmed" }
-    >();
-    for (const [key, original] of pendingJoinOriginals()) {
-      if (!present.has(original.id) && original.sameScope())
-        missing.set(key, { ...original, status: "in-flight" });
-    }
-    for (const [key, receipt] of joinReceipts()) {
-      if (!receipt.sameScope()) continue;
-      if (receipt.status === "joined") missing.delete(key);
-      else if (!present.has(receipt.id))
-        missing.set(key, { ...receipt, status: receipt.status });
-    }
-    return [...missing.values()];
+    joinScope();
+    return missingSearchJoinOriginals(
+      pendingJoinOriginals(),
+      joinReceipts(),
+      new Set(communities().map((community) => community.ap_id)),
+    );
   });
   let mounted = true;
   let discoverReadGen = 0;
@@ -1353,11 +1229,10 @@ export function SearchPage() {
   };
 
   const checkOriginalJoinStatus = async (receipt: SearchJoinReceipt) => {
-    const key = searchLikeKey(store, receipt.id);
+    const key = searchJoinKey(store, receipt.id);
     if (
       checkingJoinStatus().has(key) ||
-      store.get(searchJoinReceiptsAtom).get(key) !== receipt ||
-      !receipt.sameScope() ||
+      !currentSearchJoinReceipt(store, receipt) ||
       store.get(instancesLoadingAtom)
     )
       return;
@@ -1381,8 +1256,7 @@ export function SearchPage() {
       if (!sameReadScope() || store.get(instancesLoadingAtom)) return;
       const original = await fetchCommunity(receipt.id);
       await settleSearchLikeWhenReady(store, sameReadScope, () => {
-        if (!mounted || store.get(searchJoinReceiptsAtom).get(key) !== receipt)
-          return;
+        if (!mounted || !currentSearchJoinReceipt(store, receipt)) return;
         if (original.ap_id !== receipt.id)
           throw new Error("Unexpected original community");
         // This public GET can also succeed anonymously or for a different
@@ -1397,8 +1271,7 @@ export function SearchPage() {
       });
     } catch {
       await settleSearchLikeWhenReady(store, sameReadScope, () => {
-        if (!mounted || store.get(searchJoinReceiptsAtom).get(key) !== receipt)
-          return;
+        if (!mounted || !currentSearchJoinReceipt(store, receipt)) return;
         pushToast(
           setToasts,
           language() === "ja"
@@ -1422,7 +1295,7 @@ export function SearchPage() {
       ? `元の情報を取得: ${receipt.label} (${receipt.id})`
       : `Read original details: ${receipt.label} (${receipt.id})`;
   const originalJoinReadBusy = (receipt: SearchJoinReceipt) =>
-    checkingJoinStatus().has(searchLikeKey(store, receipt.id));
+    checkingJoinStatus().has(searchJoinKey(store, receipt.id));
   const originalJoinReadText = (receipt: SearchJoinReceipt) =>
     originalJoinReadBusy(receipt)
       ? language() === "ja"
@@ -1442,13 +1315,7 @@ export function SearchPage() {
       name: community.name,
       label: label(community),
     };
-    const attempt = beginSearchLike(
-      store,
-      target.id,
-      "join",
-      target.name,
-      target.label,
-    );
+    const attempt = beginSearchCommunityJoin(store, target);
     if (!attempt) return;
     try {
       if (!attempt.sameScope() || store.get(instancesLoadingAtom)) return;
@@ -1538,7 +1405,7 @@ export function SearchPage() {
           target,
         );
     } finally {
-      endSearchLike(store, attempt);
+      endSearchCommunityJoin(store, attempt);
     }
   };
 
