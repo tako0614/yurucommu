@@ -96,7 +96,7 @@ describe("generated worker entry", () => {
   // the discovery documents. A call here would run after it and could only
   // disagree with it.
   test("delegates the request path to the core's middleware and the queue path to its background helper", () => {
-    expect(entrySource).toContain("withRequiredBackgroundPublicOrigin");
+    expect(entrySource).toContain("prepareYurucommuDeliveryEnv");
     const queueHandler = entrySource.slice(
       entrySource.indexOf("  async queue("),
       entrySource.indexOf("  async scheduled("),
@@ -105,7 +105,7 @@ describe("generated worker entry", () => {
       "const bindings = wrapYurucommuWorkerBindings(env);",
     );
     expect(queueHandler).toContain(
-      "await withRequiredBackgroundPublicOrigin(bindings as Env)",
+      "await prepareYurucommuDeliveryEnv(queueBatch, bindings)",
     );
     expect(entrySource).not.toContain("establishRequestPublicOrigin");
     const fetchHandler = entrySource
@@ -124,14 +124,6 @@ describe("generated worker entry", () => {
     expect(fetchHandler.match(/await /g)).toHaveLength(2);
     expect(fetchHandler).toContain("await schemaReady;");
     expect(fetchHandler).toContain("await backendApp.fetch(");
-  });
-
-  test("validates both declared queue identities before dispatching to the core", () => {
-    expect(entrySource).toContain("withDeliveryConsumerIdentity");
-    expect(entrySource).toContain("Queue invocation has no native identity");
-    expect(entrySource).toContain("Unrecognized queue identity");
-    expect(entrySource).not.toContain("__unbound_dlq__");
-    expect(entrySource).toContain("await withRequiredBackgroundPublicOrigin(");
   });
 
   // The lane names the BINDING SHAPE the host projects, and the entry has to
@@ -253,7 +245,7 @@ describe("product browser media policy", () => {
   });
 });
 
-// A queue event arrives in one of two shapes, and `withDeliveryConsumerIdentity`
+// A queue event arrives in one of two shapes, and the delivery preflight
 // reads `batch.queue` off the WRAPPED batch. These prove that field survives
 // both wrappers identically, which is what makes that read lane-independent.
 describe("queue batch wrapping per lane", () => {
@@ -932,6 +924,17 @@ describe("delivery routing in a renamed install", () => {
     const { settled, events, failure } = await routeBatch(deliveryDlq, {});
     expect(failure).toBeInstanceOf(Error);
     expect(String(failure)).toContain("must both be declared");
+    expect(events).not.toContain("queue.unknown");
+    expect(settled).toEqual([]);
+  });
+
+  test("identical delivery and DLQ names refuse before either handler settles", async () => {
+    const { settled, events, failure } = await routeBatch(deliveryQueue, {
+      DELIVERY_QUEUE_NAME: deliveryQueue,
+      DELIVERY_DLQ_NAME: deliveryQueue,
+    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).toContain("identities must be distinct");
     expect(events).not.toContain("queue.unknown");
     expect(settled).toEqual([]);
   });
