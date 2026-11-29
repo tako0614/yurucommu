@@ -13,8 +13,8 @@ import {
   resolveReport,
   unblockActor,
   unblockDomain,
-} from "../../lib/api/moderation.ts";
-import { ApiError } from "../../lib/api/fetch.ts";
+} from "../../lib/api.ts";
+import { ApiError } from "../../lib/api.ts";
 import type { Translate } from "../../lib/i18n.tsx";
 
 interface SettingsModerationSectionProps {

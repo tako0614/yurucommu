@@ -1,4 +1,4 @@
-import { ApiError } from "./api/fetch.ts";
+import { ApiError } from "./api.ts";
 
 export type WriteFailure = "rejected" | "unconfirmed";
 

@@ -9,7 +9,7 @@ import {
 import { Portal } from "solid-js/web";
 import { useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { ApiError } from "../lib/api/fetch.ts";
+import { ApiError } from "../lib/api.ts";
 import { useDialog } from "../lib/useDialog.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -49,7 +49,7 @@ import {
   initialCommunitySettingsForm,
   isCommunitySettingsDirty,
 } from "../components/community/communitySettingsDirty.ts";
-import type { CommunityMember } from "../lib/api/communities.ts";
+import type { CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
   const actor = useRequiredActor();

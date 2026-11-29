@@ -10,7 +10,7 @@ import {
 import { A, useLocation } from "@solidjs/router";
 import { useSetAtom } from "solid-jotai";
 import { useRequiredActor } from "../../hooks/useRequiredActor.ts";
-import type { RecommendedUser } from "../../lib/api/recommendations.ts";
+import type { RecommendedUser } from "../../lib/api.ts";
 import { fetchRecommendedUsers, follow } from "../../lib/api.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { PluginSlot } from "../PluginSlot.tsx";

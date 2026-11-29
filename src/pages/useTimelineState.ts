@@ -41,9 +41,7 @@ import {
   type HomeFeedTab,
 } from "../atoms/timeline.ts";
 import { toggleLike, toggleRepost } from "../atoms/posts.ts";
-import { editPost } from "../lib/api/posts.ts";
-import { blockUser, muteUser } from "../lib/api/actors.ts";
-import { reportContent } from "../lib/api/moderation.ts";
+import { editPost, blockUser, muteUser, reportContent } from "../lib/api.ts";
 import type { ActorStories, Post } from "../types/index.ts";
 
 export function useTimelineState() {

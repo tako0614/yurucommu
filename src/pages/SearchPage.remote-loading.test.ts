@@ -116,7 +116,15 @@ const emptyPosts = () => Promise.resolve({ items: [], hasMore: false });
 let fixture;
 const forbiddenEffect = () => { throw new Error("unexpected_effect"); };
 mock.module(new URL("../lib/api.ts", targetUrl).pathname, () => ({
+  ApiError: class ApiError extends Error {
+    constructor(status, message) {
+      super(message);
+      this.status = status;
+    }
+  },
+  apiPost: forbiddenEffect,
   fetchCommunities: async () => [],
+  fetchCommunity: async () => null,
   fetchFollowing: async () => ({ actors: [] }),
   fetchTrendingHashtags: async () => [],
   searchActors(query) {

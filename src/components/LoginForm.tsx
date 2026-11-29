@@ -1,6 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
-import { apiFetch } from "../lib/api/fetch.ts";
+import { apiFetch } from "../lib/api.ts";
 import {
   claimTakosumiOidcAutoStart,
   shouldAutoStartTakosumiOidc,

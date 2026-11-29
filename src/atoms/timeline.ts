@@ -40,8 +40,8 @@ import {
   type UploadedMedia,
 } from "../lib/staged-media.ts";
 import { getAuthStrategy } from "../lib/plugin.ts";
-import { deletePost, fetchFollowingTimeline } from "../lib/api/posts.ts";
-import { ApiError } from "../lib/api/fetch.ts";
+import { deletePost, ApiError } from "../lib/api.ts";
+import { fetchFollowingTimeline } from "../lib/api/posts.ts";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
 import { acknowledgesPost } from "../lib/post-acknowledgement.ts";
 import {

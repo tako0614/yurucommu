@@ -2,7 +2,7 @@ import { assertEquals } from "#test/assert";
 import { test } from "bun:test";
 import { clearYurucommuFrontendPlugin } from "../plugin.ts";
 import type { DMMessage } from "../../types/index.ts";
-import { fetchUserDMMessages } from "./dm.ts";
+import { fetchUserDMMessages } from "../api.ts";
 
 function makeMessage(id: string): DMMessage {
   return {
