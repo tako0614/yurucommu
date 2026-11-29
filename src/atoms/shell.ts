@@ -14,3 +14,8 @@ export const appMenuOpenAtom = atom(false);
 // the first-feed empty state can all open the same layout-mounted modal instead
 // of each owning a private copy.
 export const createScopeOpenAtom = atom(false);
+
+export const showPostModalAtom = atom(false);
+
+// The shell mounts one ScopeSwitcherSheet for the home and composer controls.
+export const showScopeSwitcherAtom = atom(false);

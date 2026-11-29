@@ -53,6 +53,7 @@ import {
 import { pushToast, toastWriter } from "./toast.ts";
 import { toggleBookmark } from "./posts.ts";
 import { scopeQueryAtom } from "./scope.ts";
+import { showPostModalAtom } from "./shell.ts";
 import {
   type BookmarkMutation,
   type BookmarkRead,
@@ -428,12 +429,6 @@ export const uploadingAtom = atom(false);
 // including the intervals in which the per-file uploading flag is false.
 export const uploadSelectionsPendingAtom = atom(0);
 export const uploadErrorAtom = atom<string | null>(null);
-export const showPostModalAtom = atom(false);
-// Whether the shell-level ScopeSwitcherSheet is open. It is mounted once (in
-// GlobalPostComposer) so the home header pill, the scope rail's "+", and the
-// composer's audience re-aim all drive the same single instance rather than
-// each page owning a private copy (single-modal shell design).
-export const showScopeSwitcherAtom = atom(false);
 
 // --- New-posts indicator ---
 // Posts fetched from the timeline head that are newer than what is currently

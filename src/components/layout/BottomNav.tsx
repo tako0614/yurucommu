@@ -12,7 +12,7 @@ import { useAtomValue, useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { notificationUnreadAtom } from "../../atoms/notifications.ts";
 import { dmUnreadCountAtom } from "../../atoms/dm-unread.ts";
-import { showPostModalAtom } from "../../atoms/timeline.ts";
+import { showPostModalAtom } from "../../atoms/shell.ts";
 import { NavBadge } from "./NavBadge.tsx";
 import { MOBILE_NAV_ITEMS, type NavItem } from "./navItems.ts";
 import { CreateNavIcon } from "./NavIcons.tsx";
