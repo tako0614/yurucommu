@@ -380,90 +380,129 @@ function retireFeedBookmarkReads(
   for (const read of get(readsAtom)) finishBookmarkRead(get, set, read);
   set(readsAtom, new Set<BookmarkRead>());
 }
-export const loadTimelineAtom = atom(null, async (get, set) => {
+async function loadHeadFeed(
+  get: Getter,
+  set: Setter,
+  kind: HomeFeedTab,
+): Promise<void> {
+  const unified = kind === "all";
+  const requestsAtom = unified ? timelineRequestsAtom : followingRequestsAtom;
+  const postsAtom = unified ? timelinePostsAtom : followingPostsAtom;
+  const headWindowAtom = unified
+    ? timelineHeadWindowAtom
+    : followingHeadWindowAtom;
+  const cursorAtom = unified ? timelineCursorAtom : followingCursorAtom;
+  const loadingMoreAtom = unified
+    ? timelineLoadingMoreAtom
+    : followingLoadingMoreAtom;
+  const loadingAtom = unified ? timelineLoadingAtom : followingLoadingAtom;
+  const loadErrorAtom = unified
+    ? timelineLoadErrorAtom
+    : followingLoadErrorAtom;
+  const hasMoreAtom = unified ? timelineHasMoreAtom : followingHasMoreAtom;
+  const loadedAtAtom = unified ? timelineLoadedAtAtom : followingLoadedAtAtom;
+  const bookmarkReadsAtom = unified
+    ? unifiedBookmarkReadsAtom
+    : followingBookmarkReadsAtom;
   const requestIdentityMarker = get(feedIdentityMarkerAtom);
   const requestAuthEpoch = get(authSessionEpochAtom);
-  retireFeedBookmarkReads(get, set, unifiedBookmarkReadsAtom);
-  const gen = get(timelineRequestsAtom).generation + 1;
-  const community = get(scopeQueryAtom)?.community;
+  retireFeedBookmarkReads(get, set, bookmarkReadsAtom);
+  const gen = get(requestsAtom).generation + 1;
+  const community = unified ? get(scopeQueryAtom)?.community : undefined;
   const actorApId = get(actorAtom)?.ap_id;
   const ticket = {};
-  set(timelineHeadWindowAtom, {
-    ticket,
-    community,
-    actorApId,
-    acknowledged: [],
-  });
-  set(timelineRequestsAtom, { generation: gen, pager: null });
-  set(timelineCursorAtom, null);
-  set(timelineLoadingMoreAtom, false);
-  // These candidates belong to the previous head. Clear immediately, so the
-  // pill cannot apply them while the replacement view is loading or offline.
-  set(pendingNewPostsAtom, []);
-  if (get(timelinePostsAtom).length === 0) set(timelineLoadingAtom, true);
-  set(timelineLoadErrorAtom, null);
-  set(timelineHasMoreAtom, true);
-  const ownsHead = () =>
-    gen === get(timelineRequestsAtom).generation &&
-    get(timelineHeadWindowAtom)?.ticket === ticket &&
+  set(
+    headWindowAtom,
+    unified
+      ? { ticket, community, actorApId, acknowledged: [] }
+      : { ticket, actorApId, acknowledged: [] },
+  );
+  set(requestsAtom, { generation: gen, pager: null });
+  set(cursorAtom, null);
+  set(loadingMoreAtom, false);
+  if (unified) {
+    // These candidates belong to the previous head. Clear immediately, so the
+    // pill cannot apply them while the replacement view is loading or offline.
+    set(pendingNewPostsAtom, []);
+  }
+  if (get(postsAtom).length === 0) set(loadingAtom, true);
+  set(loadErrorAtom, null);
+  set(hasMoreAtom, true);
+  const ownsUnifiedHead = () =>
+    gen === get(requestsAtom).generation &&
+    get(headWindowAtom)?.ticket === ticket &&
     actorApId === get(actorAtom)?.ap_id &&
     community === get(scopeQueryAtom)?.community;
-  const bookmarkRead = beginFeedBookmarkRead(
-    get,
-    set,
-    unifiedBookmarkReadsAtom,
-  );
+  const bookmarkRead = beginFeedBookmarkRead(get, set, bookmarkReadsAtom);
+  const ownsSuccess = () =>
+    unified
+      ? ownsUnifiedHead() && ownsBookmarkRead(get, bookmarkRead)
+      : gen === get(requestsAtom).generation &&
+        actorApId === get(actorAtom)?.ap_id &&
+        ownsBookmarkRead(get, bookmarkRead) &&
+        get(headWindowAtom)?.ticket === ticket;
+  // The following error path has no head-ticket check in the original action.
+  const ownsFailure = () =>
+    unified
+      ? ownsUnifiedHead() && ownsBookmarkRead(get, bookmarkRead)
+      : gen === get(requestsAtom).generation &&
+        actorApId === get(actorAtom)?.ap_id &&
+        ownsBookmarkRead(get, bookmarkRead);
   try {
-    const page = await fetchTimeline({
-      limit: 20,
-      community,
-    });
-    if (!ownsHead() || !ownsBookmarkRead(get, bookmarkRead)) return;
+    const page = unified
+      ? await fetchTimeline({ limit: 20, community })
+      : await fetchFollowingTimeline({ limit: 20 });
+    if (!ownsSuccess()) return;
     set(
-      timelinePostsAtom,
+      postsAtom,
       reconcileHeadAcknowledgements(
-        reconcileBookmarkRead(
-          get,
-          bookmarkRead,
-          page.posts,
-          get(timelinePostsAtom),
-        )!,
-        get(timelinePostsAtom),
-        get(timelineHeadWindowAtom)!,
+        reconcileBookmarkRead(get, bookmarkRead, page.posts, get(postsAtom))!,
+        get(postsAtom),
+        get(headWindowAtom)!,
         get(deletedTimelinePostIdsAtom),
       ),
     );
-    set(timelineCursorAtom, page.nextCursor);
-    set(timelineHasMoreAtom, page.hasMore);
-    set(timelineLoadedAtAtom, Date.now());
-    // Scope-specific reset: a supplemental ACK can sit behind a newer server
-    // row, so the freshest surviving key rather than ACK position is the head.
-    set(pendingNewPostsAtom, []);
-    set(
-      newestSeenKeyAtom,
-      get(timelinePostsAtom).reduce<string | null>((newest, post) => {
-        const key = postKey(post);
-        return newest === null || key > newest ? key : newest;
-      }, null),
-    );
+    set(cursorAtom, page.nextCursor);
+    set(hasMoreAtom, page.hasMore);
+    set(loadedAtAtom, Date.now());
+    if (unified) {
+      // A supplemental ACK can sit behind a newer server row, so the freshest
+      // surviving key rather than ACK position is the unified head.
+      set(pendingNewPostsAtom, []);
+      set(
+        newestSeenKeyAtom,
+        get(postsAtom).reduce<string | null>((newest, post) => {
+          const key = postKey(post);
+          return newest === null || key > newest ? key : newest;
+        }, null),
+      );
+    }
   } catch (e) {
-    if (!ownsHead() || !ownsBookmarkRead(get, bookmarkRead)) return;
-    console.error("Failed to load timeline:", e);
-    set(timelineLoadErrorAtom, get(tAtom)("common.loadFailed"));
+    if (!ownsFailure()) return;
+    console.error(
+      unified
+        ? "Failed to load timeline:"
+        : "Failed to load following timeline:",
+      e,
+    );
+    set(loadErrorAtom, get(tAtom)("common.loadFailed"));
   } finally {
-    finishFeedBookmarkRead(get, set, unifiedBookmarkReadsAtom, bookmarkRead);
-    if (get(timelineHeadWindowAtom)?.ticket === ticket)
-      set(timelineHeadWindowAtom, null);
+    finishFeedBookmarkRead(get, set, bookmarkReadsAtom, bookmarkRead);
+    if (get(headWindowAtom)?.ticket === ticket) set(headWindowAtom, null);
     if (
-      gen === get(timelineRequestsAtom).generation &&
+      gen === get(requestsAtom).generation &&
       requestIdentityMarker === get(feedIdentityMarkerAtom)
     ) {
       if (requestAuthEpoch !== get(authSessionEpochAtom) || get(logoutBusyAtom))
-        set(timelineLoadErrorAtom, get(tAtom)("common.loadFailed"));
-      set(timelineLoadingAtom, false);
+        set(loadErrorAtom, get(tAtom)("common.loadFailed"));
+      set(loadingAtom, false);
     }
   }
-});
+}
+
+export const loadTimelineAtom = atom(null, (get, set) =>
+  loadHeadFeed(get, set, "all"),
+);
 
 // Both feeds share the older-page lifecycle. Keep its ticket, bookmark read,
 // cursor, and identity fences together so either feed cannot publish a page
@@ -563,80 +602,9 @@ export const loadMoreTimelineAtom = atom(null, (get, set) =>
 );
 
 // Following keeps its own store-scoped generation and active pager ticket.
-// Full (re)load of the following-only feed. Mirrors loadTimelineAtom minus the
-// pieces that are unified-home-only (scope filter, staged new-posts buffer).
-export const loadFollowingTimelineAtom = atom(null, async (get, set) => {
-  const requestIdentityMarker = get(feedIdentityMarkerAtom);
-  const requestAuthEpoch = get(authSessionEpochAtom);
-  retireFeedBookmarkReads(get, set, followingBookmarkReadsAtom);
-  const gen = get(followingRequestsAtom).generation + 1;
-  const actorApId = get(actorAtom)?.ap_id;
-  const ticket = {};
-  set(followingHeadWindowAtom, {
-    ticket,
-    actorApId,
-    acknowledged: [],
-  });
-  set(followingRequestsAtom, { generation: gen, pager: null });
-  set(followingCursorAtom, null);
-  set(followingLoadingMoreAtom, false);
-  if (get(followingPostsAtom).length === 0) set(followingLoadingAtom, true);
-  set(followingLoadErrorAtom, null);
-  set(followingHasMoreAtom, true);
-  const bookmarkRead = beginFeedBookmarkRead(
-    get,
-    set,
-    followingBookmarkReadsAtom,
-  );
-  try {
-    const page = await fetchFollowingTimeline({ limit: 20 });
-    if (
-      gen !== get(followingRequestsAtom).generation ||
-      actorApId !== get(actorAtom)?.ap_id ||
-      !ownsBookmarkRead(get, bookmarkRead) ||
-      get(followingHeadWindowAtom)?.ticket !== ticket
-    )
-      return;
-    set(
-      followingPostsAtom,
-      reconcileHeadAcknowledgements(
-        reconcileBookmarkRead(
-          get,
-          bookmarkRead,
-          page.posts,
-          get(followingPostsAtom),
-        )!,
-        get(followingPostsAtom),
-        get(followingHeadWindowAtom)!,
-        get(deletedTimelinePostIdsAtom),
-      ),
-    );
-    set(followingCursorAtom, page.nextCursor);
-    set(followingHasMoreAtom, page.hasMore);
-    set(followingLoadedAtAtom, Date.now());
-  } catch (e) {
-    if (
-      gen !== get(followingRequestsAtom).generation ||
-      actorApId !== get(actorAtom)?.ap_id ||
-      !ownsBookmarkRead(get, bookmarkRead)
-    )
-      return;
-    console.error("Failed to load following timeline:", e);
-    set(followingLoadErrorAtom, get(tAtom)("common.loadFailed"));
-  } finally {
-    finishFeedBookmarkRead(get, set, followingBookmarkReadsAtom, bookmarkRead);
-    if (get(followingHeadWindowAtom)?.ticket === ticket)
-      set(followingHeadWindowAtom, null);
-    if (
-      gen === get(followingRequestsAtom).generation &&
-      requestIdentityMarker === get(feedIdentityMarkerAtom)
-    ) {
-      if (requestAuthEpoch !== get(authSessionEpochAtom) || get(logoutBusyAtom))
-        set(followingLoadErrorAtom, get(tAtom)("common.loadFailed"));
-      set(followingLoadingAtom, false);
-    }
-  }
-});
+export const loadFollowingTimelineAtom = atom(null, (get, set) =>
+  loadHeadFeed(get, set, "following"),
+);
 
 export const loadMoreFollowingTimelineAtom = atom(null, (get, set) =>
   loadOlderFeedPage(get, set, "following"),
