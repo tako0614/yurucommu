@@ -10,23 +10,23 @@ import {
 } from "solid-js";
 import { A, useLocation, useNavigate, useSearchParams } from "@solidjs/router";
 import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
-import { atom } from "jotai/vanilla";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { Actor, Post } from "../types/index.ts";
 import {
   CommunityDetail,
   fetchCommunities,
-  fetchFollowing,
   fetchTrendingHashtags,
-  follow,
   getYurucommuApiTransport,
-  likePost,
   searchActors,
   searchHashtag,
   searchPosts,
   searchRemote,
-  unlikePost,
 } from "../lib/api.ts";
+import {
+  searchLikeActorIdAtom,
+  searchLikeScopeAtom,
+  settleSearchLikeWhenReady,
+} from "./searchLikeFollowRegistry.ts";
 import {
   hasOtherSearchJoinWithName,
   missingSearchJoinOriginals,
@@ -38,17 +38,16 @@ import {
   searchJoinScopeAtom,
 } from "./searchCommunityJoinRegistry.ts";
 import { createSearchCommunityJoinActions } from "./searchCommunityJoinActions.ts";
+import { createSearchLikeFollowActions } from "./searchLikeFollowActions.ts";
 import { scopeCommunitiesAtom } from "../atoms/scope.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
   actorAtom,
-  authSessionEpochAtom,
   hostedUserAtom,
   instancesLoadingAtom,
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import { classifyWriteFailure } from "../lib/write-outcome.ts";
 import { getAuthStrategy } from "../lib/plugin.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
@@ -94,194 +93,6 @@ function requestPostPage(query: string, sort: string, offset: number) {
   return query.startsWith("#")
     ? searchHashtag(query.slice(1), options)
     : searchPosts(query, options);
-}
-
-// These locks only prevent a duplicate local send while the original request
-// is pending. They are scoped to the Provider and do not represent a receipt.
-type SearchLikeStore = ReturnType<typeof useStore>;
-const pendingSearchLikesAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-const pendingSearchFollowsAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-type SearchFollowReceiptState = {
-  scope: symbol;
-  sameScope: () => boolean;
-  targets: ReadonlySet<string>;
-};
-const searchFollowReceiptsAtom = atom<SearchFollowReceiptState | null>(null);
-const searchLikeActorIdAtom = atom((get) => get(actorAtom)?.ap_id ?? null);
-const searchLikeHostedUserIdAtom = atom(
-  (get) => get(hostedUserAtom)?.id ?? null,
-);
-const searchLikeScopeAtom = atom((get) => {
-  get(searchLikeActorIdAtom);
-  get(searchLikeHostedUserIdAtom);
-  get(selectedInstanceIdAtom);
-  get(authSessionEpochAtom);
-  return Symbol();
-});
-const searchLikeSubscriptions = new WeakMap<SearchLikeStore, () => void>();
-
-function trackSearchLikeScope(store: SearchLikeStore) {
-  if (searchLikeSubscriptions.has(store)) return;
-  // Keep the derived scope live through route unmounts, including A → B → A.
-  searchLikeSubscriptions.set(
-    store,
-    store.sub(searchLikeScopeAtom, () => {
-      const receipts = store.get(searchFollowReceiptsAtom);
-      if (receipts && receipts.scope !== store.get(searchLikeScopeAtom))
-        store.set(searchFollowReceiptsAtom, null);
-      stopSearchLikeTrackingIfIdle(store);
-    }),
-  );
-}
-
-function stopSearchLikeTrackingIfIdle(store: SearchLikeStore) {
-  if (
-    store.get(pendingSearchLikesAtom).size ||
-    store.get(pendingSearchFollowsAtom).size ||
-    store.get(searchFollowReceiptsAtom)?.targets.size
-  )
-    return;
-  const stop = searchLikeSubscriptions.get(store);
-  searchLikeSubscriptions.delete(store);
-  stop?.();
-}
-
-function searchLikeKey(store: SearchLikeStore, id: string) {
-  return JSON.stringify([
-    store.get(searchLikeActorIdAtom),
-    store.get(selectedInstanceIdAtom),
-    store.get(searchLikeHostedUserIdAtom),
-    id,
-  ]);
-}
-
-function beginSearchLike(
-  store: SearchLikeStore,
-  id: string,
-  kind: "like" | "follow" = "like",
-) {
-  if (
-    !store.get(searchLikeActorIdAtom) ||
-    store.get(logoutBusyAtom) ||
-    store.get(instancesLoadingAtom)
-  )
-    return null;
-  const key = searchLikeKey(store, id);
-  const pendingAtom =
-    kind === "like" ? pendingSearchLikesAtom : pendingSearchFollowsAtom;
-  if (store.get(pendingAtom).has(key)) return null;
-  trackSearchLikeScope(store);
-  try {
-    const scope = store.get(searchLikeScopeAtom);
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    const path =
-      kind === "like"
-        ? `/api/posts/${encodeURIComponent(id)}/like`
-        : "/api/follow";
-    const url = transport.resolveUrl(path);
-    const sameScope = () => {
-      try {
-        return (
-          !store.get(logoutBusyAtom) &&
-          store.get(searchLikeScopeAtom) === scope &&
-          getAuthStrategy() === strategy &&
-          getYurucommuApiTransport() === transport &&
-          transport.resolveUrl(path) === url
-        );
-      } catch {
-        return false;
-      }
-    };
-    const token = Symbol();
-    store.set(pendingAtom, (pending) => new Map(pending).set(key, token));
-    return { key, token, sameScope, kind, scope };
-  } catch {
-    stopSearchLikeTrackingIfIdle(store);
-    return null;
-  }
-}
-
-// A response can arrive during a connection check. Keep its original lock and
-// outcome until the check finishes, or discard it if its identity scope changes.
-function settleSearchLikeWhenReady(
-  store: SearchLikeStore,
-  sameScope: () => boolean,
-  deliver: () => void,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stops: (() => void)[] = [];
-    let finished = false;
-    const finish = () => {
-      if (finished) return false;
-      finished = true;
-      for (const stop of stops) stop();
-      return true;
-    };
-    const inspect = () => {
-      if (finished) return;
-      if (!sameScope()) {
-        if (finish()) resolve();
-        return;
-      }
-      if (store.get(instancesLoadingAtom)) return;
-      if (!finish()) return;
-      try {
-        deliver();
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    };
-    try {
-      if (store.get(instancesLoadingAtom)) {
-        const subscribe = (stop: () => void) => {
-          if (finished) stop();
-          else stops.push(stop);
-        };
-        subscribe(store.sub(instancesLoadingAtom, inspect));
-        subscribe(store.sub(searchLikeScopeAtom, inspect));
-        subscribe(store.sub(logoutBusyAtom, inspect));
-      }
-      inspect();
-    } catch (error) {
-      if (finish()) reject(error);
-    }
-  });
-}
-
-function endSearchLike(
-  store: SearchLikeStore,
-  attempt: { key: string; token: symbol; kind?: "like" | "follow" },
-) {
-  const pendingAtom =
-    attempt.kind === "follow"
-      ? pendingSearchFollowsAtom
-      : pendingSearchLikesAtom;
-  store.set(pendingAtom, (pending) => {
-    if (pending.get(attempt.key) !== attempt.token) return pending;
-    const next = new Map(pending);
-    next.delete(attempt.key);
-    return next;
-  });
-  stopSearchLikeTrackingIfIdle(store);
-}
-
-// An ACK from a page that has since unmounted is not a current follow status.
-// Retain only a same-session reminder to check the original target before retry.
-function rememberSearchFollowReceipt(
-  store: SearchLikeStore,
-  attempt: { scope: symbol; sameScope: () => boolean },
-  target: string,
-) {
-  const previous = store.get(searchFollowReceiptsAtom);
-  const targets = new Set(previous?.sameScope() ? previous.targets : []);
-  targets.add(target);
-  store.set(searchFollowReceiptsAtom, {
-    scope: attempt.scope,
-    sameScope: attempt.sameScope,
-    targets,
-  });
 }
 
 const CloseIcon = () => (
@@ -331,11 +142,8 @@ export function SearchPage() {
   const currentInstance = useAtomValue(selectedInstanceIdAtom);
   const currentHostedUser = useAtomValue(hostedUserAtom);
   const instancesLoading = useAtomValue(instancesLoadingAtom);
-  const pendingLikes = useAtomValue(pendingSearchLikesAtom);
-  const pendingFollows = useAtomValue(pendingSearchFollowsAtom);
   const pendingJoins = useAtomValue(pendingSearchJoinsAtom);
   const pendingJoinOriginals = useAtomValue(pendingSearchJoinOriginalsAtom);
-  const followReceipts = useAtomValue(searchFollowReceiptsAtom);
   const joinReceipts = useAtomValue(searchJoinReceiptsAtom);
   const searchScope = useAtomValue(searchLikeScopeAtom);
   const joinScope = useAtomValue(searchJoinScopeAtom);
@@ -347,18 +155,6 @@ export function SearchPage() {
   const scopeCommunities = useAtomValue(scopeCommunitiesAtom);
   const lightbox = useMediaLightbox();
   const [error, setError] = createSignal<string | null>(null);
-  // ap_ids with an in-flight follow request — guards the follow button against a
-  // double-tap firing duplicate follow() calls.
-  const isFollowInFlight = (id: string) => {
-    currentActor();
-    currentInstance();
-    currentHostedUser();
-    return pendingFollows().has(searchLikeKey(store, id));
-  };
-  const needsFollowConfirmation = (id: string) => {
-    const receipts = followReceipts();
-    return !!receipts?.sameScope() && receipts.targets.has(id);
-  };
   const isJoinPending = (id: string) => {
     currentActor();
     currentInstance();
@@ -379,18 +175,6 @@ export function SearchPage() {
       id,
       name,
     );
-  };
-  // Follow requests awaiting remote approval are not accepted follows. Keep
-  // their local display state by actor id across searches in this page.
-  const [followPending, setFollowPending] = createSignal<Set<string>>(
-    new Set(),
-  );
-  const isLikePending = (id: string) => {
-    // Subscribe to identity changes as well as to the Provider's pending map.
-    currentActor();
-    currentInstance();
-    currentHostedUser();
-    return pendingLikes().has(searchLikeKey(store, id));
   };
   const clearError = () => setError(null);
   const location = useLocation<{ focusSearch?: boolean }>();
@@ -498,10 +282,26 @@ export function SearchPage() {
     },
     settleWhenReady: settleSearchLikeWhenReady,
   });
-
-  const [following, setFollowing] = createSignal<Actor[]>([]);
-  let followAckVersion = 0;
-  const followAcks = new Map<string, { version: number; actor: Actor }>();
+  const {
+    isFollowInFlight,
+    needsFollowConfirmation,
+    isLikePending,
+    isFollowing,
+    isFollowPending,
+    loadFollowing,
+    handleLike,
+    handleFollow,
+  } = createSearchLikeFollowActions({
+    store,
+    actorId: actor.ap_id,
+    searchPostsResult,
+    setSearchPostsResult,
+    searchUsersResult,
+    currentSearchGeneration: () => searchGen,
+    language,
+    t,
+    setToasts,
+  });
 
   const [trendingHashtags, setTrendingHashtags] = createSignal<
     { tag: string; count: number }[]
@@ -601,18 +401,7 @@ export function SearchPage() {
   onMount(() => {
     refreshTrendingHashtags();
     refreshDiscoverCommunities();
-    const readVersion = followAckVersion;
-    fetchFollowing(actor.ap_id)
-      .then((data) => {
-        const ids = new Set(data.actors.map((item) => item.ap_id));
-        const newer = [...followAcks.values()]
-          .filter(
-            (ack) => ack.version > readVersion && !ids.has(ack.actor.ap_id),
-          )
-          .map((ack) => ack.actor);
-        setFollowing([...data.actors, ...newer]);
-      })
-      .catch((e) => console.error("Failed to fetch following", e));
+    loadFollowing();
 
     // Re-fetch when the tab regains focus so a join/leave that happened on
     // another surface (or device) doesn't leave a stale discover list.
@@ -1000,166 +789,6 @@ export function SearchPage() {
     setSearchTab(tab);
     setSearchParams({ tab }, { replace: true, scroll: false });
   };
-
-  const handleLike = async (post: Post) => {
-    const attempt =
-      store.get(actorAtom)?.ap_id === actor.ap_id
-        ? beginSearchLike(store, post.ap_id)
-        : null;
-    if (!attempt) {
-      if (!isLikePending(post.ap_id))
-        pushToast(
-          setToasts,
-          language() === "ja"
-            ? `現在の利用者を確認できないため操作を開始できません。 (${post.ap_id})`
-            : `The current user could not be verified, so the action was not started. (${post.ap_id})`,
-          { kind: "error" },
-        );
-      return;
-    }
-    const gen = searchGen;
-    const wasLiked = post.liked;
-    try {
-      let failure: { error: unknown } | null = null;
-      try {
-        if (wasLiked) await unlikePost(post.ap_id);
-        else await likePost(post.ap_id);
-      } catch (error) {
-        console.error("Failed to toggle like:", error);
-        failure = { error };
-      }
-      await settleSearchLikeWhenReady(store, attempt.sameScope, () => {
-        if (failure) {
-          const rejected = classifyWriteFailure(failure.error) === "rejected";
-          pushToast(
-            setToasts,
-            rejected
-              ? language() === "ja"
-                ? `操作は拒否されました。元の投稿を確認してください。 (${post.ap_id})`
-                : `The action was rejected. Check the original post. (${post.ap_id})`
-              : language() === "ja"
-                ? `操作の結果を確認できません。再操作の前に元の投稿を確認してください。 (${post.ap_id})`
-                : `The action outcome is unconfirmed. Check the original post before trying again. (${post.ap_id})`,
-            { kind: "error", timeout: 0 },
-          );
-        } else if (gen === searchGen && searchPostsResult().includes(post)) {
-          setSearchPostsResult((previous) =>
-            previous.map((row) =>
-              row === post
-                ? {
-                    ...row,
-                    liked: !wasLiked,
-                    like_count: Math.max(
-                      0,
-                      row.like_count + (wasLiked ? -1 : 1),
-                    ),
-                  }
-                : row,
-            ),
-          );
-        } else {
-          pushToast(
-            setToasts,
-            language() === "ja"
-              ? `操作は受け付けられました。元の投稿を開き直して最新状態を確認してください。 (${post.ap_id})`
-              : `The action was accepted. Reopen the original post to check its latest state. (${post.ap_id})`,
-            { kind: "info", timeout: 0 },
-          );
-        }
-      });
-    } finally {
-      endSearchLike(store, attempt);
-    }
-  };
-
-  const handleFollow = async (targetActor: Actor, e: MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (
-      isFollowInFlight(targetActor.ap_id) ||
-      followPending().has(targetActor.ap_id) ||
-      needsFollowConfirmation(targetActor.ap_id)
-    ) {
-      return;
-    }
-    const attempt =
-      store.get(actorAtom)?.ap_id === actor.ap_id
-        ? beginSearchLike(store, targetActor.ap_id, "follow")
-        : null;
-    if (!attempt) return;
-    const gen = searchGen;
-    try {
-      let outcome: { status: "accepted" | "pending" } | { error: unknown };
-      try {
-        const response = await follow(targetActor.ap_id);
-        outcome =
-          response &&
-          (response.status === "accepted" || response.status === "pending")
-            ? { status: response.status }
-            : { error: new Error("unrecognized follow response") };
-      } catch (error) {
-        console.error("Failed to follow:", error);
-        outcome = { error };
-      }
-      await settleSearchLikeWhenReady(store, attempt.sameScope, () => {
-        if ("error" in outcome) {
-          const rejected = classifyWriteFailure(outcome.error) === "rejected";
-          if (!rejected)
-            rememberSearchFollowReceipt(store, attempt, targetActor.ap_id);
-          pushToast(
-            setToasts,
-            rejected
-              ? language() === "ja"
-                ? `フォローは拒否されました。元のプロフィールを確認してください。 (${targetActor.ap_id})`
-                : `The follow was rejected. Check the original profile. (${targetActor.ap_id})`
-              : language() === "ja"
-                ? `フォローの結果を確認できません。再操作の前に元のプロフィールを確認してください。 (${targetActor.ap_id})`
-                : `The follow outcome is unconfirmed. Check the original profile before trying again. (${targetActor.ap_id})`,
-            { kind: "error", timeout: 0 },
-          );
-          return;
-        }
-        rememberSearchFollowReceipt(store, attempt, targetActor.ap_id);
-        if (gen !== searchGen || !searchUsersResult().includes(targetActor)) {
-          pushToast(
-            setToasts,
-            language() === "ja"
-              ? `フォロー操作は受け付けられました。元のプロフィールで現在の状態を確認してください。 (${targetActor.ap_id})`
-              : `The follow request was accepted. Check the original profile for its current state. (${targetActor.ap_id})`,
-            { kind: "info", timeout: 0 },
-          );
-          return;
-        }
-        if (outcome.status === "pending") {
-          setFollowPending((prev) => new Set(prev).add(targetActor.ap_id));
-          pushToast(setToasts, t("profile.followRequested"), {
-            kind: "success",
-          });
-          return;
-        }
-        setFollowPending((prev) => {
-          const next = new Set(prev);
-          next.delete(targetActor.ap_id);
-          return next;
-        });
-        followAcks.set(targetActor.ap_id, {
-          version: ++followAckVersion,
-          actor: targetActor,
-        });
-        setFollowing((prev) =>
-          prev.some((item) => item.ap_id === targetActor.ap_id)
-            ? prev
-            : [...prev, targetActor],
-        );
-      });
-    } finally {
-      endSearchLike(store, attempt);
-    }
-  };
-
-  const isFollowing = (actorApId: string) =>
-    following().some((f) => f.ap_id === actorApId);
-  const isFollowPending = (actorApId: string) => followPending().has(actorApId);
 
   const tabs = (): { key: SearchTab; label: string; count: number }[] => [
     {

@@ -20,14 +20,14 @@ globalThis.navigator = { language: "en" };
 Bun.plugin({
   name: "search-follow-registry-observer",
   setup(build) {
-    build.onLoad({ filter: /SearchPage\.tsx$/ }, async (args) => ({
-      contents: `${await Bun.file(args.path).text()}\nexport { pendingSearchFollowsAtom, searchFollowReceiptsAtom, searchLikeSubscriptions, beginSearchLike, settleSearchLikeWhenReady, endSearchLike, rememberSearchFollowReceipt };`,
-      loader: "tsx",
+    build.onLoad({ filter: /searchLikeFollowRegistry\.ts$/ }, async (args) => ({
+      contents: `${await Bun.file(args.path).text()}\nexport { searchLikeSubscriptions };`,
+      loader: "ts",
     }));
   },
 });
 
-const registry = await import("../src/pages/SearchPage.tsx");
+const registry = await import("../src/pages/searchLikeFollowRegistry.ts");
 const auth = await import("../src/atoms/auth.ts");
 const plugin = await import("../src/lib/plugin.ts");
 const checks = [];
@@ -196,7 +196,7 @@ console.log(
   JSON.stringify(
     {
       scope:
-        "actual SearchPage registry and Jotai stores; synthetic auth and transport only",
+        "actual like/follow registry and Jotai stores; synthetic auth and transport only",
       checks,
     },
     null,
