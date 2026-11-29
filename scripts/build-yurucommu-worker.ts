@@ -189,17 +189,9 @@ import type {
   YurucommuWorkerBindings,
 } from "../scripts/yurucommu-worker-bindings.ts";
 import { createEmbeddedAssetsFetcher } from "../scripts/yurucommu-embedded-assets.ts";
-import {
-  APPLY_BUNDLED_MIGRATIONS_VAR,
-  BundledMigrationError,
-  BundledSchemaConfigError,
-  createBundledSchemaGate,
-  resolveApplyBundledMigrations,
-} from "../scripts/yurucommu-d1-migrations.ts";
-import type {
-  BundledD1Migration,
-  D1MigrationDatabase,
-} from "../scripts/yurucommu-d1-migrations.ts";
+import { BundledMigrationError } from "../scripts/yurucommu-d1-migrations.ts";
+import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
+import { createWorkerSchemaPolicy } from "../scripts/yurucommu-worker-schema.ts";
 import type {
   MessageBatch,
   ScheduledController,
@@ -225,51 +217,7 @@ const embeddedAssetsFetcher = createEmbeddedAssetsFetcher(${JSON.stringify(asset
 // deploy/cloudflare module does); every other deployment applies its schema
 // exactly as before. See scripts/yurucommu-d1-migrations.ts.
 const BUNDLED_D1_MIGRATIONS: readonly BundledD1Migration[] = ${JSON.stringify(migrations)};
-const bundledSchema = createBundledSchemaGate(BUNDLED_D1_MIGRATIONS);
-
-// Call only after wrapYurucommuWorkerBindings accepted the lane and salt, so a
-// misconfigured Worker still refuses before any binding effect. Configuration
-// errors throw; a failed or still-running migration rejects from ensure().
-async function ensureBundledSchema(env: WorkerBindings): Promise<void> {
-  const declared = (env as unknown as Record<string, unknown>)[
-    APPLY_BUNDLED_MIGRATIONS_VAR
-  ];
-  if (!resolveApplyBundledMigrations(declared)) return;
-  if (resolveYurucommuRuntimeLane(env) !== "cloudflare") {
-    throw new BundledSchemaConfigError(
-      APPLY_BUNDLED_MIGRATIONS_VAR + "=true requires the cloudflare runtime " +
-        "lane; a portable Host applies the schema itself.",
-    );
-  }
-  await bundledSchema.ensure(env.DB as unknown as D1MigrationDatabase);
-}
-
-// 60 s, 4 min, 16 min, then hourly, by the batch's highest delivery attempt.
-function schemaRetryDelaySeconds(batch: IQueueBatch<DeliveryMessage>): number {
-  const attempts = Math.max(
-    1,
-    ...batch.messages.map((message) => message.attempts || 1),
-  );
-  return Math.min(3600, 60 * 4 ** (attempts - 1));
-}
-
-function schemaUnavailableResponse(): Response {
-  // The cause is in the Worker log; SQL errors are not client information.
-  return new Response(
-    JSON.stringify({
-      error: "schema_unavailable",
-      message: "The database schema could not be brought up to date yet.",
-    }),
-    {
-      status: 503,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
-        "retry-after": "5",
-      },
-    },
-  );
-}
+const bundledSchema = createWorkerSchemaPolicy(BUNDLED_D1_MIGRATIONS);
 
 async function runRetention(runtimeEnv: RuntimeEnv): Promise<void> {
   // The core retention implementation consumes DB/MEDIA/queue only. APP_URL
@@ -330,12 +278,12 @@ export default {
     // an explicit \`APP_URL\` was set — one rule, owned by the package that
     // mints the actor ids from it.
     const bindings = wrapYurucommuWorkerBindings(env);
-    const schemaReady = ensureBundledSchema(env);
+    const schemaReady = bundledSchema.ensure(env);
     try {
       await schemaReady;
     } catch (error) {
       if (!(error instanceof BundledMigrationError)) throw error;
-      return schemaUnavailableResponse();
+      return bundledSchema.unavailableResponse();
     }
     const runtimeEnv = bindings.ASSETS
       ? bindings
@@ -365,10 +313,10 @@ export default {
     // growing delay instead of throwing: an immediate retry would spend every
     // message's max_retries in seconds and dead-letter (then drop) it.
     try {
-      await ensureBundledSchema(env);
+      await bundledSchema.ensure(env);
     } catch (error) {
       if (!(error instanceof BundledMigrationError)) throw error;
-      queueBatch.retryAll({ delaySeconds: schemaRetryDelaySeconds(queueBatch) });
+      queueBatch.retryAll({ delaySeconds: bundledSchema.retryDelaySeconds(queueBatch) });
       return;
     }
     const runtimeEnv = withDeliveryConsumerIdentity(
@@ -394,7 +342,7 @@ export default {
     void controller;
     void ctx;
     const runtimeEnv = wrapYurucommuWorkerBindings(env);
-    await ensureBundledSchema(env);
+    await bundledSchema.ensure(env);
     await runRetention(runtimeEnv);
   },
 };

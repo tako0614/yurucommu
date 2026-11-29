@@ -551,9 +551,16 @@ describe("generated entry", () => {
         ctx,
       );
       expect(response.status).toBe(503);
+      expect(response.headers.get("content-type")).toBe(
+        "application/json; charset=utf-8",
+      );
+      expect(response.headers.get("cache-control")).toBe("no-store");
       expect(response.headers.get("retry-after")).toBe("5");
       const body = await response.text();
-      expect(body).toContain("schema_unavailable");
+      expect(JSON.parse(body)).toEqual({
+        error: "schema_unavailable",
+        message: "The database schema could not be brought up to date yet.",
+      });
       expect(body).not.toContain("missing_table");
       await expect(
         worker.scheduled(
@@ -565,25 +572,24 @@ describe("generated entry", () => {
       // The batch is handed back with a growing delay, never acknowledged and
       // never thrown into an immediate retry that would exhaust max_retries.
       for (const [attempts, delaySeconds] of [
-        [1, 60],
-        [2, 240],
-        [3, 960],
-        [9, 3600],
+        [[1], 60],
+        [[2], 240],
+        [[3], 960],
+        [[9], 3600],
+        [[1, 3, 2], 960],
       ] as const) {
         const settled: unknown[] = [];
         await worker.queue(
           {
             queue: "configured-delivery",
-            messages: [
-              {
-                id: `m${attempts}`,
-                timestamp: new Date(0),
-                body: {},
-                attempts,
-                ack: () => settled.push("ack"),
-                retry: () => settled.push("retry"),
-              },
-            ],
+            messages: attempts.map((attempt, index) => ({
+              id: `m${attempt}-${index}`,
+              timestamp: new Date(0),
+              body: {},
+              attempts: attempt,
+              ack: () => settled.push("ack"),
+              retry: () => settled.push("retry"),
+            })),
             ackAll: () => settled.push("ackAll"),
             retryAll: (options?: { delaySeconds?: number }) =>
               settled.push(["retryAll", options?.delaySeconds]),
@@ -659,6 +665,20 @@ describe("generated entry", () => {
         env(adapter, { [APPLY_BUNDLED_MIGRATIONS_VAR]: "yes" }),
         ctx,
       ),
-    ).rejects.toBeInstanceOf(Error);
+    ).rejects.toBeInstanceOf(BundledSchemaConfigError);
+    const settled: string[] = [];
+    await expect(
+      worker.queue(
+        {
+          queue: "configured-delivery",
+          messages: [],
+          ackAll: () => settled.push("ackAll"),
+          retryAll: () => settled.push("retryAll"),
+        },
+        env(adapter, { [APPLY_BUNDLED_MIGRATIONS_VAR]: "yes" }),
+        ctx,
+      ),
+    ).rejects.toBeInstanceOf(BundledSchemaConfigError);
+    expect(settled).toEqual([]);
   });
 });
