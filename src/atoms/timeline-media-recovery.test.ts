@@ -19,7 +19,7 @@ type ExtraMedia = UploadedMedia & {
 };
 
 type Modules = {
-  timeline: typeof import("./timeline.ts");
+  composer: typeof import("./post-composer.ts");
   auth: typeof import("./auth.ts");
   plugin: typeof import("../lib/plugin.ts");
 };
@@ -183,11 +183,11 @@ async function withHarness(
 
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    const [timeline, auth] = await Promise.all([
-      import("./timeline.ts"),
+    const [composer, auth] = await Promise.all([
+      import("./post-composer.ts"),
       import("./auth.ts"),
     ]);
-    const modules = { timeline, auth, plugin };
+    const modules = { composer, auth, plugin };
     await run({
       modules,
       store: createStore(),
@@ -235,9 +235,9 @@ function uploadJson(overrides: Record<string, unknown> = {}): Response {
 
 function seedDraft(store: ReturnType<typeof createStore>, modules: Modules) {
   store.set(modules.auth.actorAtom, owner);
-  store.set(modules.timeline.postContentAtom, draft.content);
-  store.set(modules.timeline.postSummaryAtom, draft.summary);
-  store.set(modules.timeline.postVisibilityAtom, draft.visibility);
+  store.set(modules.composer.postContentAtom, draft.content);
+  store.set(modules.composer.postSummaryAtom, draft.summary);
+  store.set(modules.composer.postVisibilityAtom, draft.visibility);
 }
 
 function media(key: string, overrides: Partial<ExtraMedia> = {}): ExtraMedia {
@@ -278,10 +278,10 @@ test("upload stages source bytes and wire expiry in memory without persisting Fi
       setUploadResponse(async () => uploadJson({ expires_at: expiresAt }));
       const original = imageFile();
 
-      await store.set(modules.timeline.uploadMediaAtom, original);
+      await store.set(modules.composer.uploadMediaAtom, original);
 
       const staged = store.get(
-        modules.timeline.uploadedMediaAtom,
+        modules.composer.uploadedMediaAtom,
       ) as ExtraMedia[];
       expect(uploads).toHaveLength(1);
       expect(await uploads[0]!.arrayBuffer()).toEqual(
@@ -300,7 +300,7 @@ test("upload stages source bytes and wire expiry in memory without persisting Fi
       expect([...storage.values.values()].join(" ")).not.toContain(
         "source.png",
       );
-      expect(createStore().get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+      expect(createStore().get(modules.composer.uploadedMediaAtom)).toEqual([]);
     },
   );
 });
@@ -315,7 +315,7 @@ test("a changed actor during file reading prevents the upload request", async ()
       configurable: true,
       value: () => read.promise,
     });
-    const pending = store.set(modules.timeline.uploadMediaAtom, file);
+    const pending = store.set(modules.composer.uploadMediaAtom, file);
     store.set(modules.auth.actorAtom, {
       ...owner,
       ap_id: "https://example.test/ap/users/bob",
@@ -325,7 +325,7 @@ test("a changed actor during file reading prevents the upload request", async ()
     await pending;
 
     expect(uploads).toHaveLength(0);
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([]);
   });
 });
 
@@ -335,17 +335,17 @@ test("double selection while an upload is pending sends only one request", async
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
     const first = store.set(
-      modules.timeline.uploadMediaAtom,
+      modules.composer.uploadMediaAtom,
       imageFile("one.png"),
     );
     await Promise.resolve();
-    await store.set(modules.timeline.uploadMediaAtom, imageFile("two.png"));
+    await store.set(modules.composer.uploadMediaAtom, imageFile("two.png"));
     response.resolve(uploadJson());
     await first;
 
     expect(uploads).toHaveLength(1);
     expect(
-      (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[]).map(
+      (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[]).map(
         (item) => item.sourceFile?.name,
       ),
     ).toEqual(["one.png"]);
@@ -371,27 +371,27 @@ test("createPost blocks elapsed advertised expiry and permits future, absent or 
     await withHarness(
       async ({ modules, store, postBodies, setPostResponse }) => {
         seedDraft(store, modules);
-        store.set(modules.timeline.uploadedMediaAtom, [
+        store.set(modules.composer.uploadedMediaAtom, [
           media(scenario.label, { expires_at: scenario.expiresAt }),
         ]);
         setPostResponse(async () =>
           postResponse(`expiry-${scenario.label}`, draft.content),
         );
-        const result = await store.set(modules.timeline.createPostAtom, draft);
+        const result = await store.set(modules.composer.createPostAtom, draft);
 
         expect(result, scenario.label).toBe(!scenario.blocked);
         expect(postBodies, scenario.label).toHaveLength(
           scenario.blocked ? 0 : 1,
         );
         if (scenario.blocked) {
-          expect(store.get(modules.timeline.uploadedMediaAtom)).toHaveLength(1);
-          expect(store.get(modules.timeline.postContentAtom)).toBe(
+          expect(store.get(modules.composer.uploadedMediaAtom)).toHaveLength(1);
+          expect(store.get(modules.composer.postContentAtom)).toBe(
             draft.content,
           );
-          expect(store.get(modules.timeline.postSummaryAtom)).toBe(
+          expect(store.get(modules.composer.postSummaryAtom)).toBe(
             draft.summary,
           );
-          expect(store.get(modules.timeline.postVisibilityAtom)).toBe(
+          expect(store.get(modules.composer.postVisibilityAtom)).toBe(
             draft.visibility,
           );
         }
@@ -407,7 +407,7 @@ test("MEDIA_EXPIRED marks every submitted staged item and retains the draft", as
       media("one", { expires_at: new Date(Date.now() + 60_000).toISOString() }),
       media("two"),
     ];
-    store.set(modules.timeline.uploadedMediaAtom, before);
+    store.set(modules.composer.uploadedMediaAtom, before);
     setPostResponse(async () =>
       Response.json(
         { code: "MEDIA_EXPIRED", error: "Media expired" },
@@ -415,22 +415,22 @@ test("MEDIA_EXPIRED marks every submitted staged item and retains the draft", as
       ),
     );
 
-    expect(await store.set(modules.timeline.createPostAtom, draft)).toBe(false);
+    expect(await store.set(modules.composer.createPostAtom, draft)).toBe(false);
 
     expect(postBodies).toHaveLength(1);
     expect(
-      (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[]).map(
+      (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[]).map(
         (item) => item.needsReupload,
       ),
     ).toEqual([true, true]);
     expect(
-      (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[]).map(
+      (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[]).map(
         (item) => item.sourceFile,
       ),
     ).toEqual(before.map((item) => item.sourceFile));
-    expect(store.get(modules.timeline.postContentAtom)).toBe(draft.content);
-    expect(store.get(modules.timeline.postSummaryAtom)).toBe(draft.summary);
-    expect(store.get(modules.timeline.postVisibilityAtom)).toBe(
+    expect(store.get(modules.composer.postContentAtom)).toBe(draft.content);
+    expect(store.get(modules.composer.postSummaryAtom)).toBe(draft.summary);
+    expect(store.get(modules.composer.postVisibilityAtom)).toBe(
       draft.visibility,
     );
   });
@@ -453,14 +453,14 @@ test("unrelated 409, 500, and network failure retain media without automatic ret
       async ({ modules, store, postBodies, setPostResponse }) => {
         seedDraft(store, modules);
         const staged = media("retained");
-        store.set(modules.timeline.uploadedMediaAtom, [staged]);
+        store.set(modules.composer.uploadedMediaAtom, [staged]);
         setPostResponse(async () => failure());
 
-        expect(await store.set(modules.timeline.createPostAtom, draft)).toBe(
+        expect(await store.set(modules.composer.createPostAtom, draft)).toBe(
           false,
         );
         expect(postBodies).toHaveLength(1);
-        expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([staged]);
+        expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([staged]);
       },
     );
   }
@@ -477,7 +477,7 @@ test("post submission is blocked while explicit reupload is pending", async () =
       setPostResponse,
     }) => {
       seedDraft(store, modules);
-      store.set(modules.timeline.uploadedMediaAtom, [
+      store.set(modules.composer.uploadedMediaAtom, [
         media("retry", {
           needsReupload: true,
           uploadScope: currentScope(store, modules),
@@ -486,10 +486,10 @@ test("post submission is blocked while explicit reupload is pending", async () =
       const response = deferred<Response>();
       setUploadResponse(() => response.promise);
       setPostResponse(async () => postResponse("must-not-post", draft.content));
-      const reupload = store.set(modules.timeline.reuploadMediaAtom, 0);
+      const reupload = store.set(modules.composer.reuploadMediaAtom, 0);
       await Promise.resolve();
 
-      expect(await store.set(modules.timeline.createPostAtom, draft)).toBe(
+      expect(await store.set(modules.composer.createPostAtom, draft)).toBe(
         false,
       );
       expect(postBodies).toHaveLength(0);
@@ -516,7 +516,7 @@ test("explicit reupload refreshes remote fields and manual submit uses the new k
         name: "latest alt",
         uploadScope: currentScope(store, modules),
       });
-      store.set(modules.timeline.uploadedMediaAtom, [original]);
+      store.set(modules.composer.uploadedMediaAtom, [original]);
       setUploadResponse(async () =>
         uploadJson({
           url: "https://media.example.test/replacement.png",
@@ -527,9 +527,9 @@ test("explicit reupload refreshes remote fields and manual submit uses the new k
       );
       setPostResponse(async () => postResponse("manual-retry", draft.content));
 
-      await store.set(modules.timeline.reuploadMediaAtom, 0);
+      await store.set(modules.composer.reuploadMediaAtom, 0);
       const updated = (
-        store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[]
+        store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[]
       )[0]!;
       expect(updated).toMatchObject({
         url: "https://media.example.test/replacement.png",
@@ -543,7 +543,7 @@ test("explicit reupload refreshes remote fields and manual submit uses the new k
       expect(updated.expires_at).toEqual(expect.any(String));
       expect(updated.uploadId).toBe(original.uploadId);
       expect(uploads).toHaveLength(1);
-      expect(await store.set(modules.timeline.createPostAtom, draft)).toBe(
+      expect(await store.set(modules.composer.createPostAtom, draft)).toBe(
         true,
       );
       expect(postBodies).toHaveLength(1);
@@ -557,7 +557,7 @@ test("explicit reupload refreshes remote fields and manual submit uses the new k
 test("alt text edited during reupload is preserved from the latest state", async () => {
   await withHarness(async ({ modules, store, setUploadResponse }) => {
     seedDraft(store, modules);
-    store.set(modules.timeline.uploadedMediaAtom, [
+    store.set(modules.composer.uploadedMediaAtom, [
       media("alt-race", {
         needsReupload: true,
         name: "old alt",
@@ -566,9 +566,9 @@ test("alt text edited during reupload is preserved from the latest state", async
     ]);
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
-    const reupload = store.set(modules.timeline.reuploadMediaAtom, 0);
+    const reupload = store.set(modules.composer.reuploadMediaAtom, 0);
     await Promise.resolve();
-    store.set(modules.timeline.setMediaAltAtom, {
+    store.set(modules.composer.setMediaAltAtom, {
       index: 0,
       alt: "edited while waiting",
     });
@@ -576,7 +576,7 @@ test("alt text edited during reupload is preserved from the latest state", async
     await reupload;
 
     expect(
-      (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[])[0]?.name,
+      (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[])[0]?.name,
     ).toBe("edited while waiting");
   });
 });
@@ -584,7 +584,7 @@ test("alt text edited during reupload is preserved from the latest state", async
 test("removing a media item during reupload does not resurrect it", async () => {
   await withHarness(async ({ modules, store, setUploadResponse }) => {
     seedDraft(store, modules);
-    store.set(modules.timeline.uploadedMediaAtom, [
+    store.set(modules.composer.uploadedMediaAtom, [
       media("removed", {
         needsReupload: true,
         uploadScope: currentScope(store, modules),
@@ -592,13 +592,13 @@ test("removing a media item during reupload does not resurrect it", async () => 
     ]);
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
-    const reupload = store.set(modules.timeline.reuploadMediaAtom, 0);
+    const reupload = store.set(modules.composer.reuploadMediaAtom, 0);
     await Promise.resolve();
-    store.set(modules.timeline.removeMediaAtom, 0);
+    store.set(modules.composer.removeMediaAtom, 0);
     response.resolve(uploadJson());
     await reupload;
 
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([]);
   });
 });
 
@@ -613,15 +613,15 @@ test("reupload leaves other staged attachments unchanged", async () => {
       name: "keep me",
       expires_at: undefined,
     });
-    store.set(modules.timeline.uploadedMediaAtom, [target, bystander]);
+    store.set(modules.composer.uploadedMediaAtom, [target, bystander]);
     setUploadResponse(async () =>
       uploadJson({ r2_key: "posts/target-fresh.png" }),
     );
 
-    await store.set(modules.timeline.reuploadMediaAtom, 0);
+    await store.set(modules.composer.reuploadMediaAtom, 0);
 
     expect(
-      (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[])[1],
+      (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[])[1],
     ).toEqual(bystander);
   });
 });
@@ -652,7 +652,7 @@ test("a real login epoch change before upload response cannot adopt uploaded med
     });
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
-    const pending = store.set(modules.timeline.uploadMediaAtom, imageFile());
+    const pending = store.set(modules.composer.uploadMediaAtom, imageFile());
     await Promise.resolve();
     expect(await store.set(modules.auth.loginAtom)).toBe(true);
     response.resolve(uploadJson());
@@ -660,7 +660,7 @@ test("a real login epoch change before upload response cannot adopt uploaded med
     await pending;
 
     expect(uploads).toHaveLength(1);
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([]);
   });
 });
 
@@ -669,7 +669,7 @@ test("changing plugin API transport during upload invalidates its result", async
     seedDraft(store, modules);
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
-    const pending = store.set(modules.timeline.uploadMediaAtom, imageFile());
+    const pending = store.set(modules.composer.uploadMediaAtom, imageFile());
     await Promise.resolve();
     modules.plugin.registerYurucommuFrontendPlugin({
       apiVersion: 1,
@@ -685,7 +685,7 @@ test("changing plugin API transport during upload invalidates its result", async
     await pending;
 
     expect(uploads).toHaveLength(1);
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([]);
   });
 });
 
@@ -700,7 +700,7 @@ test("createPost never implicitly reuploads media after MEDIA_EXPIRED", async ()
       setPostResponse,
     }) => {
       seedDraft(store, modules);
-      store.set(modules.timeline.uploadedMediaAtom, [media("manual-only")]);
+      store.set(modules.composer.uploadedMediaAtom, [media("manual-only")]);
       setUploadResponse(async () => uploadJson());
       setPostResponse(async () =>
         Response.json(
@@ -709,12 +709,12 @@ test("createPost never implicitly reuploads media after MEDIA_EXPIRED", async ()
         ),
       );
 
-      await store.set(modules.timeline.createPostAtom, draft);
+      await store.set(modules.composer.createPostAtom, draft);
 
       expect(postBodies).toHaveLength(1);
       expect(uploads).toHaveLength(0);
       expect(
-        (store.get(modules.timeline.uploadedMediaAtom) as ExtraMedia[])[0]
+        (store.get(modules.composer.uploadedMediaAtom) as ExtraMedia[])[0]
           ?.needsReupload,
       ).toBe(true);
     },
@@ -724,22 +724,22 @@ test("createPost never implicitly reuploads media after MEDIA_EXPIRED", async ()
 test("editing existing alt or removing another attachment does not discard a new pending upload", async () => {
   await withHarness(async ({ modules, store, setUploadResponse }) => {
     seedDraft(store, modules);
-    store.set(modules.timeline.uploadedMediaAtom, [
+    store.set(modules.composer.uploadedMediaAtom, [
       media("edit-me"),
       media("remove-me"),
     ]);
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
     const pending = store.set(
-      modules.timeline.uploadMediaAtom,
+      modules.composer.uploadMediaAtom,
       imageFile("new-file.png"),
     );
     await Promise.resolve();
-    store.set(modules.timeline.setMediaAltAtom, { index: 0, alt: "newer alt" });
-    store.set(modules.timeline.removeMediaAtom, 1);
+    store.set(modules.composer.setMediaAltAtom, { index: 0, alt: "newer alt" });
+    store.set(modules.composer.removeMediaAtom, 1);
     response.resolve(uploadJson());
     await pending;
-    const items = store.get(modules.timeline.uploadedMediaAtom);
+    const items = store.get(modules.composer.uploadedMediaAtom);
     expect(items).toHaveLength(2);
     expect(items[0]?.name).toBe("newer alt");
     expect(items[1]?.sourceFile?.name).toBe("new-file.png");
@@ -754,16 +754,16 @@ test("same hosted user refresh retains staged bytes, changed hosted identity dis
       username: "first",
     });
     setUploadResponse(async () => uploadJson());
-    await store.set(modules.timeline.uploadMediaAtom, imageFile());
+    await store.set(modules.composer.uploadMediaAtom, imageFile());
     store.set(modules.auth.hostedUserAtom, {
       id: "owner-id",
       username: "updated",
     });
-    store.set(modules.timeline.discardForeignMediaAtom);
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toHaveLength(1);
+    store.set(modules.composer.discardForeignMediaAtom);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toHaveLength(1);
     store.set(modules.auth.hostedUserAtom, { id: "different-owner" });
-    store.set(modules.timeline.discardForeignMediaAtom);
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([]);
+    store.set(modules.composer.discardForeignMediaAtom);
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([]);
   });
 });
 
@@ -774,18 +774,18 @@ test("replacing a row at the same index while renewing does not overwrite the re
       needsReupload: true,
       uploadScope: currentScope(store, modules),
     });
-    store.set(modules.timeline.uploadedMediaAtom, [old]);
+    store.set(modules.composer.uploadedMediaAtom, [old]);
     const response = deferred<Response>();
     setUploadResponse(() => response.promise);
-    const pending = store.set(modules.timeline.reuploadMediaAtom, 0);
+    const pending = store.set(modules.composer.reuploadMediaAtom, 0);
     await Promise.resolve();
     const replacement = media("replacement", {
       uploadScope: currentScope(store, modules),
     });
-    store.set(modules.timeline.uploadedMediaAtom, [replacement]);
+    store.set(modules.composer.uploadedMediaAtom, [replacement]);
     response.resolve(uploadJson());
     await pending;
-    expect(store.get(modules.timeline.uploadedMediaAtom)).toEqual([
+    expect(store.get(modules.composer.uploadedMediaAtom)).toEqual([
       replacement,
     ]);
   });

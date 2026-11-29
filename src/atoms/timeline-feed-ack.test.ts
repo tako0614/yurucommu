@@ -81,6 +81,7 @@ function deferred<T>() {
 type HeldResponse = ReturnType<typeof deferred<Response>> & { path: string };
 type Harness = {
   atoms: typeof import("./timeline.ts");
+  composer: typeof import("./post-composer.ts");
   auth: typeof import("./auth.ts");
   scope: typeof import("./scope.ts");
   store: ReturnType<typeof createStore>;
@@ -164,8 +165,9 @@ async function fixture(): Promise<Harness> {
   });
 
   try {
-    const [atoms, auth, scope] = await Promise.all([
+    const [atoms, composer, auth, scope] = await Promise.all([
       import("./timeline.ts"),
+      import("./post-composer.ts"),
       import("./auth.ts"),
       import("./scope.ts"),
     ]);
@@ -174,6 +176,7 @@ async function fixture(): Promise<Harness> {
     store.set(auth.actorAtom, actor());
     return {
       atoms,
+      composer,
       auth,
       scope,
       store,
@@ -239,7 +242,7 @@ async function acknowledge(
 ): Promise<void> {
   h.store.set(h.auth.actorAtom, actor());
   h.setPostResponder(async () => postAck(value));
-  await h.store.set(h.atoms.createPostAtom, {
+  await h.store.set(h.composer.createPostAtom, {
     content: value.content,
     community_ap_id: communityApId,
   });
@@ -694,7 +697,9 @@ test("a boost entry and the canonical post ACK remain distinct feed entries", as
     h.store.set(h.auth.actorAtom, actor());
     h.store.set(h.atoms.timelinePostsAtom, [boost]);
     h.setPostResponder(async () => postAck(canonical));
-    await h.store.set(h.atoms.createPostAtom, { content: canonical.content });
+    await h.store.set(h.composer.createPostAtom, {
+      content: canonical.content,
+    });
 
     const rows = h.store.get(h.atoms.timelinePostsAtom);
     expect(rows).toHaveLength(2);
@@ -795,7 +800,7 @@ test("a held community A POST ACK cannot enter a community B full-head window", 
       markPostArrived();
       return heldPost.promise;
     });
-    const submitting = h.store.set(h.atoms.createPostAtom, {
+    const submitting = h.store.set(h.composer.createPostAtom, {
       content: ackA.content,
       community_ap_id: communityA,
     });

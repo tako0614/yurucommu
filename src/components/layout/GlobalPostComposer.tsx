@@ -41,14 +41,14 @@ import {
   uploadingAtom,
   uploadSelectionsPendingAtom,
   uploadMediaAtom,
-} from "../../atoms/timeline.ts";
+} from "../../atoms/post-composer.ts";
 import { TimelinePostModal } from "../timeline/TimelinePostModal.tsx";
 import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
 import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 
 // App-shell-level post composer. Opened by `showPostModalAtom` so the IG-like
-// center "Create" affordance works from any route, binding the same composition
-// atoms the timeline uses so a created post lands at the head of the feed.
+// center "Create" affordance works from any route. A confirmed post updates
+// the cached feeds through the composer's acknowledgment write.
 //
 // A post belongs to the INDIVIDUAL, not to a community: it always goes to your
 // reach with the chosen public/unlisted/followers visibility. It is decoupled

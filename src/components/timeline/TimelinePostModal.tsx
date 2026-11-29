@@ -10,7 +10,7 @@ import {
 import type { Actor } from "../../types/index.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { CloseIcon, CloseIconLarge, ImageIcon } from "./TimelineIcons.tsx";
-import type { PostVisibility } from "../../atoms/timeline.ts";
+import type { PostVisibility } from "../../atoms/post-draft.ts";
 import type { InhabitedScope } from "../../atoms/scope.ts";
 import { EmojiPicker } from "../story/EmojiPicker.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
