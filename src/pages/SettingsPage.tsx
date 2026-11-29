@@ -14,7 +14,7 @@ import {
   currentApIdAtom,
   loadAccountsAtom,
   switchAccountAtom,
-} from "../atoms/timeline.ts";
+} from "../atoms/accounts.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";

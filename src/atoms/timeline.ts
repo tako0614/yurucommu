@@ -20,16 +20,12 @@ import {
 } from "../types/index.ts";
 import { tAtom } from "./i18n.ts";
 import {
-  type AccountInfo,
   allowedMimeTypes,
-  createAccount,
   createPost,
-  fetchAccounts,
   fetchStories,
   fetchTimeline,
   maxImageFileSize,
   maxVideoFileSize,
-  switchAccount,
   unbookmarkPost,
   getYurucommuApiTransport,
 } from "../lib/api.ts";
@@ -725,13 +721,6 @@ const storiesLoadGenerationAtom = atom(0);
 export const showStoryViewerAtom = scopedFeedAtom(false);
 export const storyViewerActorIndexAtom = scopedFeedAtom(0);
 export const showStoryComposerAtom = atom(false);
-
-// --- Account state ---
-export const accountsAtom = atom<AccountInfo[]>([]);
-export const currentApIdAtom = atom("");
-export const accountsLoadingAtom = atom(false);
-export const accountsErrorAtom = atom<string | null>(null);
-export const showAccountSwitcherAtom = atom(false);
 
 // --- Actions ---
 
@@ -1606,40 +1595,6 @@ export const setMediaAltAtom = atom(
         i === payload.index ? { ...m, name: payload.alt } : m,
       ),
     );
-  },
-);
-
-export const loadAccountsAtom = atom(null, async (get, set) => {
-  set(accountsLoadingAtom, true);
-  set(accountsErrorAtom, null);
-  try {
-    const data = await fetchAccounts();
-    set(accountsAtom, data.accounts);
-    set(currentApIdAtom, data.current_ap_id);
-  } catch (e) {
-    console.error("Failed to load accounts:", e);
-    set(accountsErrorAtom, get(tAtom)("settings.accountsLoadFailed"));
-  } finally {
-    set(accountsLoadingAtom, false);
-  }
-});
-
-export const switchAccountAtom = atom(null, async (get, _set, apId: string) => {
-  if (apId === get(currentApIdAtom)) return;
-  await switchAccount(apId);
-  window.location.reload();
-});
-
-// Create a new account and push it into the shared account list so the
-// switcher (AppMenu / Settings) stays current without a refetch. The newly
-// created account is not made current here; the caller decides whether to
-// switch to it.
-export const createAccountAtom = atom(
-  null,
-  async (_get, set, payload: { username: string; name?: string }) => {
-    const account = await createAccount(payload.username, payload.name);
-    set(accountsAtom, (prev) => [...prev, account]);
-    return account;
   },
 );
 

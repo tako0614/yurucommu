@@ -19,7 +19,7 @@ import {
   loadAccountsAtom,
   showAccountSwitcherAtom,
   switchAccountAtom,
-} from "../../atoms/timeline.ts";
+} from "../../atoms/accounts.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
 import {
