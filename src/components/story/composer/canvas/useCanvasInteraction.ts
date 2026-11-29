@@ -18,14 +18,18 @@
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "solid-js/jsx-runtime";
-import type { DrawingPath, Layer, StoryCanvas } from "../lib/story-canvas.ts";
+import type {
+  DrawingPath,
+  Layer,
+  StoryCanvas,
+} from "../../../../lib/story-canvas.ts";
 import {
   applySnap as applySnapImpl,
   calculateSnapGuides as calculateSnapGuidesImpl,
   displayToCanvas as displayToCanvasImpl,
   getTouchInfo,
   type SnapGuide,
-} from "../lib/canvas-math.ts";
+} from "./canvas-math.ts";
 
 export type { SnapGuide };
 export type InteractionMode = "select" | "draw";

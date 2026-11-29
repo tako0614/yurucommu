@@ -36,8 +36,8 @@ import type { StorySubmissionDraft } from "./submission/story-submission.ts";
 import {
   type SnapGuide,
   useCanvasInteraction,
-} from "../../../hooks/useCanvasInteraction.ts";
-import { useVideoTransform } from "../../../hooks/useVideoTransform.ts";
+} from "./canvas/useCanvasInteraction.ts";
+import { useVideoTransform } from "./canvas/useVideoTransform.ts";
 import type { StoryOverlay } from "../../../types/index.ts";
 import { TextEditorModal } from "../TextEditorModal.tsx";
 import { StoryComposerOverlayLayer } from "./StoryComposerOverlayLayer.tsx";

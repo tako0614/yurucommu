@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { useCanvasInteraction } from "./useCanvasInteraction.ts";
-import type { Layer, StoryCanvas } from "../lib/story-canvas.ts";
+import type { Layer, StoryCanvas } from "../../../../lib/story-canvas.ts";
 
 test("canvas loaded after mount stays editable, then submission fences late gestures", () => {
   let canvas: StoryCanvas | null = null;
