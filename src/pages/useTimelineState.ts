@@ -5,8 +5,16 @@ import { tAtom } from "../atoms/i18n.ts";
 import { hydrateScopeAtom, scopeQueryAtom } from "../atoms/scope.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
-  toggleTimelineBookmarkAtom,
   actorStoriesAtom,
+  loadStoriesAtom,
+  showStoryComposerAtom,
+  showStoryViewerAtom,
+  storiesErrorAtom,
+  storiesLoadingAtom,
+  storyViewerActorIndexAtom,
+} from "../atoms/stories.ts";
+import {
+  toggleTimelineBookmarkAtom,
   applyNewPostsAtom,
   checkNewPostsAtom,
   deleteTimelinePostAtom,
@@ -22,14 +30,8 @@ import {
   loadFollowingTimelineAtom,
   loadMoreFollowingTimelineAtom,
   loadMoreTimelineAtom,
-  loadStoriesAtom,
   loadTimelineAtom,
   pendingNewPostsAtom,
-  showStoryComposerAtom,
-  showStoryViewerAtom,
-  storiesErrorAtom,
-  storiesLoadingAtom,
-  storyViewerActorIndexAtom,
   timelineHasMoreAtom,
   timelineCursorAtom,
   timelineLoadedAtAtom,

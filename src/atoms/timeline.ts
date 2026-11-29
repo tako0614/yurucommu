@@ -1,12 +1,7 @@
 import { atom, type Getter, type Setter } from "jotai/vanilla";
-import { feedItemKey, type ActorStories, type Post } from "../types/index.ts";
+import { feedItemKey, type Post } from "../types/index.ts";
 import { tAtom } from "./i18n.ts";
-import {
-  fetchStories,
-  fetchTimeline,
-  unbookmarkPost,
-  deletePost,
-} from "../lib/api.ts";
+import { fetchTimeline, unbookmarkPost, deletePost } from "../lib/api.ts";
 import { fetchFollowingTimeline } from "../lib/api/posts.ts";
 import {
   actorAtom,
@@ -328,15 +323,6 @@ export const applyNewPostsAtom = atom(null, (get, set) => {
   bumpNewestSeen(get, set, deduped[0]);
 });
 
-// --- Story state ---
-export const actorStoriesAtom = scopedFeedAtom<ActorStories[]>([]);
-export const storiesLoadingAtom = scopedFeedAtom(true);
-export const storiesErrorAtom = scopedFeedAtom<string | null>(null);
-const storiesLoadGenerationAtom = atom(0);
-export const showStoryViewerAtom = scopedFeedAtom(false);
-export const storyViewerActorIndexAtom = scopedFeedAtom(0);
-export const showStoryComposerAtom = atom(false);
-
 // --- Actions ---
 
 // Monotonic generation guards. Switching the home filter fires a fresh load; a
@@ -655,36 +641,3 @@ export const loadFollowingTimelineAtom = atom(null, async (get, set) => {
 export const loadMoreFollowingTimelineAtom = atom(null, (get, set) =>
   loadOlderFeedPage(get, set, "following"),
 );
-
-export const loadStoriesAtom = atom(null, async (get, set) => {
-  const marker = get(feedIdentityMarkerAtom);
-  const epoch = get(authSessionEpochAtom);
-  const current = () =>
-    marker === get(feedIdentityMarkerAtom) &&
-    epoch === get(authSessionEpochAtom) &&
-    !get(logoutBusyAtom);
-  const gen = get(storiesLoadGenerationAtom) + 1;
-  set(storiesLoadGenerationAtom, gen);
-  set(storiesErrorAtom, null);
-  try {
-    // Filter the StoryBar by the inhabited scope: personal observes self +
-    // followed (no community param); a community scope passes its ap_id so the
-    // backend returns only that community's members' stories (member-gated).
-    const scope = get(scopeQueryAtom);
-    const data = await fetchStories(scope?.community);
-    if (gen !== get(storiesLoadGenerationAtom) || !current()) return;
-    set(actorStoriesAtom, data);
-  } catch (e) {
-    if (gen !== get(storiesLoadGenerationAtom) || !current()) return;
-    console.error("Failed to load stories:", e);
-    set(storiesErrorAtom, get(tAtom)("story.loadFailed"));
-  } finally {
-    if (
-      gen === get(storiesLoadGenerationAtom) &&
-      marker === get(feedIdentityMarkerAtom)
-    ) {
-      if (!current()) set(storiesErrorAtom, get(tAtom)("story.loadFailed"));
-      set(storiesLoadingAtom, false);
-    }
-  }
-});

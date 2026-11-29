@@ -111,6 +111,7 @@ async function fixture() {
   });
   let plugin: typeof import("../lib/plugin.ts");
   let timeline: typeof import("./timeline.ts");
+  let stories: typeof import("./stories.ts");
   let bookmarks: typeof import("./bookmarks.ts");
   let reads: typeof import("./bookmark-reads.ts");
   let auth: typeof import("./auth.ts");
@@ -118,8 +119,9 @@ async function fixture() {
   try {
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    [timeline, bookmarks, reads, auth, scope] = await Promise.all([
+    [timeline, stories, bookmarks, reads, auth, scope] = await Promise.all([
       import("./timeline.ts"),
+      import("./stories.ts"),
       import("./bookmarks.ts"),
       import("./bookmark-reads.ts"),
       import("./auth.ts"),
@@ -134,6 +136,7 @@ async function fixture() {
   return {
     store,
     timeline,
+    stories,
     bookmarks,
     reads,
     auth,
@@ -254,16 +257,16 @@ test("identity-scoped story viewer survives same actor refresh and closes on ano
   const h = await fixture();
   const work: Promise<unknown>[] = [];
   try {
-    h.store.set(h.timeline.showStoryViewerAtom, true);
-    h.store.set(h.timeline.storyViewerActorIndexAtom, 2);
+    h.store.set(h.stories.showStoryViewerAtom, true);
+    h.store.set(h.stories.storyViewerActorIndexAtom, 2);
     const same = h.store.set(h.auth.checkAuthAtom);
     work.push(same);
     (await h.waitFor(1)).pending.resolve(
       Response.json({ actor: { ...actor(), name: "New name" } }),
     );
     await same;
-    expect(h.store.get(h.timeline.showStoryViewerAtom)).toBe(true);
-    expect(h.store.get(h.timeline.storyViewerActorIndexAtom)).toBe(2);
+    expect(h.store.get(h.stories.showStoryViewerAtom)).toBe(true);
+    expect(h.store.get(h.stories.storyViewerActorIndexAtom)).toBe(2);
     const changed = h.store.set(h.auth.checkAuthAtom);
     work.push(changed);
     (await h.waitFor(2)).pending.resolve(
@@ -272,8 +275,8 @@ test("identity-scoped story viewer survives same actor refresh and closes on ano
       }),
     );
     await changed;
-    expect(h.store.get(h.timeline.showStoryViewerAtom)).toBe(false);
-    expect(h.store.get(h.timeline.storyViewerActorIndexAtom)).toBe(0);
+    expect(h.store.get(h.stories.showStoryViewerAtom)).toBe(false);
+    expect(h.store.get(h.stories.storyViewerActorIndexAtom)).toBe(0);
   } finally {
     await h.cleanup(work);
   }
@@ -283,7 +286,7 @@ test("held A stories cannot commit after unobserved A to B to A auth checks", as
   const h = await fixture();
   const work: Promise<unknown>[] = [];
   try {
-    const request = h.store.set(h.timeline.loadStoriesAtom);
+    const request = h.store.set(h.stories.loadStoriesAtom);
     work.push(request);
     const old = await h.waitFor(1);
     const checkB = h.store.set(h.auth.checkAuthAtom);
@@ -304,8 +307,8 @@ test("held A stories cannot commit after unobserved A to B to A auth checks", as
       }),
     );
     await request;
-    expect(h.store.get(h.timeline.actorStoriesAtom)).toEqual([]);
-    expect(h.store.get(h.timeline.storiesLoadingAtom)).toBe(true);
+    expect(h.store.get(h.stories.actorStoriesAtom)).toEqual([]);
+    expect(h.store.get(h.stories.storiesLoadingAtom)).toBe(true);
   } finally {
     await h.cleanup(work);
   }
@@ -573,7 +576,7 @@ for (const lane of ["unified", "following", "story"] as const) {
     try {
       const load =
         lane === "story"
-          ? h.timeline.loadStoriesAtom
+          ? h.stories.loadStoriesAtom
           : lane === "unified"
             ? h.timeline.loadTimelineAtom
             : h.timeline.loadFollowingTimelineAtom;
@@ -593,13 +596,13 @@ for (const lane of ["unified", "following", "story"] as const) {
       await pending;
       const loading =
         lane === "story"
-          ? h.timeline.storiesLoadingAtom
+          ? h.stories.storiesLoadingAtom
           : lane === "unified"
             ? h.timeline.timelineLoadingAtom
             : h.timeline.followingLoadingAtom;
       const error =
         lane === "story"
-          ? h.timeline.storiesErrorAtom
+          ? h.stories.storiesErrorAtom
           : lane === "unified"
             ? h.timeline.timelineLoadErrorAtom
             : h.timeline.followingLoadErrorAtom;
