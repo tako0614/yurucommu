@@ -13,3 +13,9 @@ dist/
 deploy/takoform/.generated/
 deploy/cloudflare/.generated/
 deploy/takoform/actor-candidate/.generated/
+
+# Local code health tooling
+.desloppify/
+/.agents/skills/desloppify
+/.agents/skills/codebase-design
+/.agents/skills/incremental-implementation

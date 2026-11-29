@@ -20,103 +20,34 @@ import {
   hitTest as hitTestImpl,
 } from "./story-canvas-transforms.ts";
 
-// Canvas dimensions (9:16 aspect ratio, Instagram story size)
-export const CANVAS_WIDTH = 1080;
-export const CANVAS_HEIGHT = 1920;
-
-// Layer types
-type LayerType = "background" | "media" | "text" | "sticker" | "drawing";
-
-// Base layer interface
-export interface BaseLayer {
-  id: string;
-  type: LayerType;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation: number;
-  opacity: number;
-  zIndex: number;
-  visible: boolean;
-  locked: boolean;
-}
-
-// Background layer
-export interface BackgroundLayer extends BaseLayer {
-  type: "background";
-  fill: BackgroundFill;
-}
-
-export type BackgroundFill =
-  | { type: "solid"; color: string }
-  | { type: "gradient"; colors: string[]; angle: number }
-  | { type: "image"; src: string }
-  | { type: "transparent" };
-
-// Media layer (images)
-export interface MediaLayer extends BaseLayer {
-  type: "media";
-  src: string; // blob URL or data URL
-  originalWidth: number;
-  originalHeight: number;
-  filter?: ImageFilter;
-  cropRect?: { x: number; y: number; width: number; height: number };
-}
-
-// Image filters
-export interface ImageFilter {
-  brightness: number; // 0-200, default 100
-  contrast: number; // 0-200, default 100
-  saturation: number; // 0-200, default 100
-  blur: number; // 0-20, default 0
-  sepia: number; // 0-100, default 0
-  grayscale: number; // 0-100, default 0
-  hueRotate: number; // 0-360, default 0
-}
-
-// Text layer
-export interface TextLayer extends BaseLayer {
-  type: "text";
-  content: string;
-  fontFamily: string;
-  fontSize: number;
-  fontWeight: "normal" | "bold";
-  fontStyle: "normal" | "italic";
-  color: string;
-  backgroundColor?: string;
-  backgroundPadding: number;
-  backgroundRadius: number;
-  textAlign: "left" | "center" | "right";
-  lineHeight: number;
-  letterSpacing: number;
-  stroke?: { color: string; width: number };
-  shadow?: { color: string; blur: number; offsetX: number; offsetY: number };
-}
-
-// Sticker layer (emoji, images, etc.)
-export interface StickerLayer extends BaseLayer {
-  type: "sticker";
-  src: string; // emoji character or image URL
-  isEmoji: boolean;
-}
-
-// Drawing layer (freehand)
-export interface DrawingLayer extends BaseLayer {
-  type: "drawing";
-  paths: DrawingPath[];
-}
-
-export interface DrawingPath {
-  points: { x: number; y: number }[];
-  color: string;
-  width: number;
-  opacity: number;
-}
-
-// Union type for all layers
-export type Layer =
-  BackgroundLayer | MediaLayer | TextLayer | StickerLayer | DrawingLayer;
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  type BackgroundFill,
+  type BackgroundLayer,
+  type BaseLayer,
+  type DrawingLayer,
+  type DrawingPath,
+  type ImageFilter,
+  type Layer,
+  type MediaLayer,
+  type StickerLayer,
+  type TextLayer,
+} from "./story-canvas-model.ts";
+export {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  type BackgroundFill,
+  type BackgroundLayer,
+  type BaseLayer,
+  type DrawingLayer,
+  type DrawingPath,
+  type ImageFilter,
+  type Layer,
+  type MediaLayer,
+  type StickerLayer,
+  type TextLayer,
+} from "./story-canvas-model.ts";
 
 // Available fonts
 export const FONTS = [
@@ -269,6 +200,29 @@ function generateLayerId(): string {
   return `layer_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 }
 
+type NewLayer = {
+  [Variant in Layer as Variant["type"]]: Omit<Variant, "id" | "zIndex">;
+}[Layer["type"]] & { id?: string };
+
+type ImmutableLayerFields = { id?: never; type?: never };
+type LayerChanges = Partial<
+  Pick<BaseLayer, "x" | "y" | "width" | "height" | "rotation" | "zIndex">
+> &
+  ImmutableLayerFields;
+type TextLayerChanges = Pick<
+  TextLayer,
+  | "content"
+  | "fontFamily"
+  | "fontSize"
+  | "fontWeight"
+  | "fontStyle"
+  | "color"
+  | "backgroundColor"
+  | "textAlign"
+  | "stroke"
+> &
+  ImmutableLayerFields;
+
 /**
  * Story Canvas class
  * Manages all layers and rendering
@@ -325,22 +279,56 @@ export class StoryCanvas {
   }
 
   // Add layer
-  addLayer(layer: Omit<Layer, "id" | "zIndex"> & { id?: string }): Layer {
+  addLayer(layer: NewLayer): Layer {
     const maxZIndex = Math.max(0, ...this.layers.map((l) => l.zIndex));
-    const newLayer = {
+    const newLayer: Layer = {
       ...layer,
       id: layer.id || generateLayerId(),
       zIndex: maxZIndex + 1,
-    } as Layer;
+    };
     this.layers.push(newLayer);
     return newLayer;
   }
 
   // Update layer
-  updateLayer(id: string, updates: Partial<Layer>): void {
+  updateLayer(id: string, updates: LayerChanges): void {
     const index = this.layers.findIndex((l) => l.id === id);
-    if (index !== -1) {
-      this.layers[index] = { ...this.layers[index], ...updates } as Layer;
+    const layer = this.layers[index];
+    if (!layer) return;
+    const {
+      x = layer.x,
+      y = layer.y,
+      width = layer.width,
+      height = layer.height,
+      rotation = layer.rotation,
+      zIndex = layer.zIndex,
+    } = updates;
+    this.layers[index] = { ...layer, x, y, width, height, rotation, zIndex };
+  }
+
+  updateTextLayer(id: string, updates: TextLayerChanges): void {
+    const index = this.layers.findIndex((l) => l.id === id);
+    const layer = this.layers[index];
+    if (layer?.type !== "text") return;
+    this.layers[index] = {
+      ...layer,
+      content: updates.content,
+      fontFamily: updates.fontFamily,
+      fontSize: updates.fontSize,
+      fontWeight: updates.fontWeight,
+      fontStyle: updates.fontStyle,
+      color: updates.color,
+      backgroundColor: updates.backgroundColor,
+      textAlign: updates.textAlign,
+      stroke: updates.stroke,
+    };
+  }
+
+  setDrawingPaths(id: string, paths: DrawingPath[]): void {
+    const index = this.layers.findIndex((l) => l.id === id);
+    const layer = this.layers[index];
+    if (layer?.type === "drawing") {
+      this.layers[index] = { ...layer, paths };
     }
   }
 

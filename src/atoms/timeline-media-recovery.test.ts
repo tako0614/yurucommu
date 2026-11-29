@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import { getYurucommuApiTransport } from "@takosjp/yurucommu-api";
 import type { Actor, Post } from "../types/index.ts";
-import type { UploadedMedia } from "../components/timeline/types.ts";
-import type { MediaUploadScope } from "../lib/staged-media.ts";
+import type { MediaUploadScope, UploadedMedia } from "../lib/staged-media.ts";
 
 type Draft = {
   content: string;

@@ -12,8 +12,8 @@ import type {
   MediaLayer,
   StickerLayer,
   TextLayer,
-} from "./story-canvas.ts";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas.ts";
+} from "./story-canvas-model.ts";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas-model.ts";
 
 // ---------------------------------------------------------------------------
 // Filter string builder

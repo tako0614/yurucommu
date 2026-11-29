@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import { postDraftNamespace } from "./post-draft.ts";
 import type { Actor, Post } from "../types/index.ts";
-import type { UploadedMedia } from "../components/timeline/types.ts";
+import type { UploadedMedia } from "../lib/staged-media.ts";
 
 const namespace = postDraftNamespace({
   origin: "https://example.test",

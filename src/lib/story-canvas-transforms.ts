@@ -4,7 +4,7 @@
  * Hit testing, coordinate transformation, and bounding box calculations.
  */
 
-import type { Layer } from "./story-canvas.ts";
+import type { Layer } from "./story-canvas-model.ts";
 
 // ---------------------------------------------------------------------------
 // Hit testing
