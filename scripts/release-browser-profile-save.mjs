@@ -383,17 +383,49 @@ async function qualifyUploadIsolation({ page, db, origin, actorApId, checks }) {
     return { held, committed };
   };
 
+  await setProfileDraft(dialog, {
+    name: `Unsaved name ${suffix.slice(0, 8)}`,
+    summary: `Unsaved summary ${suffix.slice(0, 8)}`,
+    fieldName: "Unsaved label",
+    fieldValue: "Unsaved content",
+    isPrivate: before.isPrivate,
+  });
   const oldUpload = await upload("profile-old-upload");
   const oldUrl = oldUpload.committed.body.url;
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await page
     .getByRole("dialog", { name: "プロフィールを編集" })
     .waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "プロフィールを編集", exact: true })
-    .click();
+  const editTrigger = page.getByRole("button", {
+    name: "プロフィールを編集",
+    exact: true,
+  });
+  await page.waitForFunction(
+    (element) => document.activeElement === element,
+    await editTrigger.elementHandle(),
+    { timeout: 5_000 },
+  );
+  await editTrigger.click();
   const reopened = page.getByRole("dialog", { name: "プロフィールを編集" });
   await reopened.waitFor({ state: "visible", timeout: 10_000 });
+  const reopenedNames = reopened.getByRole("textbox", { name: "ラベル" });
+  const reopenedValues = reopened.getByRole("textbox", { name: "内容" });
+  requireProfile(
+    (await reopened.locator("#profile-edit-name").inputValue()) ===
+      before.name &&
+      (await reopened.locator("#profile-edit-bio").inputValue()) ===
+        before.summary &&
+      (await reopenedNames.count()) === before.fields.length,
+    "reopened editor did not discard unsaved name, summary, or fields",
+  );
+  for (const [index, field] of before.fields.entries()) {
+    requireProfile(
+      (await reopenedNames.nth(index).inputValue()) === field.name &&
+        (await reopenedValues.nth(index).inputValue()) === field.value,
+      "reopened editor did not restore the saved profile field",
+    );
+  }
+  checks.push("browser-profile-close-restores-focus-and-reopen-resets-draft");
   requireProfile(
     !(await reopened.locator(`img[src="${oldUrl}"]`).count()) &&
       !(await reopened.getByRole("alert").count()),
