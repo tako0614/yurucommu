@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, type Accessor } from "solid-js";
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "./ime.ts";
 
 interface UseDialogOptions {
   // Reactive open/closed state. The behaviours below activate only while true.

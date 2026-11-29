@@ -14,7 +14,7 @@ import type { PostVisibility } from "../../atoms/post-draft.ts";
 import type { InhabitedScope } from "../../atoms/scope.ts";
 import { EmojiPicker } from "../story/EmojiPicker.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
-import { isComposingKey } from "../ime.ts";
+import { isComposingKey } from "../../lib/ime.ts";
 import { submitShortcutLabel } from "../../lib/shortcuts.ts";
 import { useDialog } from "../../lib/useDialog.ts";
 import { useI18n } from "../../lib/i18n.tsx";

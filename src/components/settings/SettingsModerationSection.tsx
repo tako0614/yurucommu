@@ -1,6 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
-import { isComposingKey } from "../ime.ts";
+import { isComposingKey } from "../../lib/ime.ts";
 import {
   blockActor,
   blockDomain,

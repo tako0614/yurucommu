@@ -45,7 +45,7 @@ import {
   timelinePostsAtom,
 } from "../atoms/timeline.ts";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
-import { isComposingKey } from "../components/ime.ts";
+import { isComposingKey } from "../lib/ime.ts";
 import { submitShortcutLabel } from "../lib/shortcuts.ts";
 import { PostDetailSkeleton } from "../components/skeletons/PageSkeletons.tsx";
 import { formatDateTime } from "../lib/datetime.ts";

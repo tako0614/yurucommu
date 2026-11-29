@@ -2,7 +2,7 @@ import { createSignal, createEffect, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDialog } from "../lib/useDialog.ts";
-import { isComposingKey } from "./ime.ts";
+import { isComposingKey } from "../lib/ime.ts";
 import { submitShortcutLabel } from "../lib/shortcuts.ts";
 
 interface ReportSheetProps {
