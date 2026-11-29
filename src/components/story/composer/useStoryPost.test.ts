@@ -6,6 +6,11 @@ const fixture = fileURLToPath(
 );
 for (const scenario of [
   "stable",
+  "busy",
+  "video-not-ready",
+  "capture-order",
+  "double-submit",
+  "rejected-retry",
   "same-principal-refresh",
   "invalid-initial-origin",
   "actor-before-post",
