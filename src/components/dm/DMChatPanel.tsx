@@ -22,7 +22,7 @@ import {
   sendUserDMMessage,
   sendUserDMTyping,
 } from "../../lib/api.ts";
-import { ApiError } from "../../lib/api/fetch.ts";
+import { ApiError } from "../../lib/api.ts";
 import { classifyWriteFailure } from "../../lib/write-outcome.ts";
 import { createDMHistory, type DMHistoryToken } from "../../lib/dm-history.ts";
 import { formatTime } from "../../lib/datetime.ts";

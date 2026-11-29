@@ -2,7 +2,7 @@ import { assertEquals } from "#test/assert";
 import { test } from "bun:test";
 import { clearYurucommuFrontendPlugin } from "../plugin.ts";
 import type { Notification } from "../../types/index.ts";
-import { fetchNotifications } from "./notifications.ts";
+import { fetchNotifications } from "../api.ts";
 
 function makeNotification(id: string): Notification {
   return {

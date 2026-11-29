@@ -1,6 +1,6 @@
 import { atom } from "jotai/vanilla";
 import { fetchCommunities } from "../lib/api.ts";
-import type { CommunityDetail } from "../lib/api/communities.ts";
+import type { CommunityDetail } from "../lib/api.ts";
 
 // --- Home view filter ---
 //

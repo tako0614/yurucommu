@@ -1,7 +1,7 @@
 import { assertEquals } from "#test/assert";
 import { test } from "bun:test";
 import { createStore } from "jotai/vanilla";
-import type { CommunityDetail } from "../lib/api/communities.ts";
+import type { CommunityDetail } from "../lib/api.ts";
 import {
   communityToScope,
   deriveMyScopes,

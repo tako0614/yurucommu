@@ -4,7 +4,7 @@ import { useNavigate } from "@solidjs/router";
 import { useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { useDialog } from "../../lib/useDialog.ts";
-import { createCommunity } from "../../lib/api/communities.ts";
+import { createCommunity } from "../../lib/api.ts";
 import { refreshScopesAtom } from "../../atoms/scope.ts";
 import { pushToast, toastsAtom } from "../../atoms/toast.ts";
 

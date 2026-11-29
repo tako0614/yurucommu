@@ -22,7 +22,7 @@ import {
   unlikePost,
   unrepostPost,
 } from "../lib/api.ts";
-import { ApiError } from "../lib/api/fetch.ts";
+import { ApiError } from "../lib/api.ts";
 import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";

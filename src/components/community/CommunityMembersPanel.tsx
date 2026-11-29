@@ -1,10 +1,7 @@
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import type { CommunityJoinRequest } from "../../lib/api.ts";
-import type {
-  CommunityInvite,
-  CommunityMember,
-} from "../../lib/api/communities.ts";
+import type { CommunityInvite, CommunityMember } from "../../lib/api.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { markComposeAside } from "../layout/routeChrome.ts";
 import type { Translate } from "../../lib/i18n.tsx";

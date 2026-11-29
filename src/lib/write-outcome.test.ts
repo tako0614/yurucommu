@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError } from "./api/fetch.ts";
+import { ApiError } from "./api.ts";
 import { classifyWriteFailure } from "./write-outcome.ts";
 
 test("transport, abort, response parsing and server failures remain unconfirmed", () => {

@@ -26,10 +26,11 @@ import {
   searchPosts,
   searchRemote,
   unlikePost,
+  fetchCommunity,
+  apiPost,
+  ApiError,
 } from "../lib/api.ts";
 import { scopeCommunitiesAtom } from "../atoms/scope.ts";
-import { fetchCommunity } from "../lib/api/communities.ts";
-import { apiPost, ApiError } from "../lib/api/fetch.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
   actorAtom,

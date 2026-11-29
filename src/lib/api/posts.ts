@@ -1,4 +1,3 @@
-export * from "@takosjp/yurucommu-api";
 import {
   apiFetch,
   assertOk,
