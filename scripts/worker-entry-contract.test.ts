@@ -1351,4 +1351,58 @@ describe("embedded asset lookup", () => {
     expect(response.headers.get("content-type")).toBe("image/svg+xml");
     expect(await response.text()).toBe("<svg/>");
   });
+
+  test("HEAD and decoded paths keep the asset headers without a body", async () => {
+    const { fetch } = await loadWorker();
+    const icon = await fetch(
+      new Request(`${origin}/icons%2Fapp.svg`, { method: "HEAD" }),
+      env(),
+      {},
+    );
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/svg+xml");
+    expect(icon.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(await icon.text()).toBe("");
+
+    const navigation = await fetch(
+      new Request(`${origin}/some/page`, {
+        method: "HEAD",
+        headers: { accept: "text/html" },
+      }),
+      env(),
+      {},
+    );
+    expect(navigation.status).toBe(200);
+    expect(navigation.headers.get("content-type")).toBe(
+      "text/html; charset=utf-8",
+    );
+    expect(navigation.headers.get("cache-control")).toBe("no-cache");
+    expect(await navigation.text()).toBe("");
+  });
+
+  test("an explicit ASSETS binding still takes precedence over embedded assets", async () => {
+    const { fetch } = await loadWorker();
+    const paths: string[] = [];
+    const response = await fetch(
+      new Request(`${origin}/icons/app.svg`),
+      {
+        ...env(),
+        ASSETS: {
+          async fetch(input: RequestInfo | URL) {
+            const request =
+              input instanceof Request ? input : new Request(input);
+            paths.push(new URL(request.url).pathname);
+            return new Response("external asset", {
+              headers: { "content-type": "text/plain" },
+            });
+          },
+        },
+      },
+      {},
+    );
+    expect(paths).toEqual(["/icons/app.svg"]);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain");
+    expect(await response.text()).toBe("external asset");
+  });
 });
