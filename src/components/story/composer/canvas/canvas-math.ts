@@ -6,7 +6,11 @@
  * No React dependencies.
  */
 
-import { CANVAS_HEIGHT, CANVAS_WIDTH, type Layer } from "./story-canvas.ts";
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  type Layer,
+} from "../../../../lib/story-canvas.ts";
 
 // Snap guide types
 export interface SnapGuide {

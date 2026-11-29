@@ -2,7 +2,7 @@ import { onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
 import type { StoryCanvas } from "../../../lib/story-canvas.ts";
-import type { InteractionMode } from "../../../hooks/useCanvasInteraction.ts";
+import type { InteractionMode } from "./canvas/useCanvasInteraction.ts";
 import { routesToCanvas, stageCanvasPoint } from "./storyStageHit.ts";
 
 interface VideoGestureHandlers {
