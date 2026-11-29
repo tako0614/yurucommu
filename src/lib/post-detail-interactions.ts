@@ -1,4 +1,5 @@
 import { atom, type createStore } from "jotai/vanilla";
+import type { Post } from "../types/index.ts";
 
 type InteractionKind = "like" | "repost" | "bookmark" | "delete";
 type InteractionScope = readonly [
@@ -16,6 +17,16 @@ export type InteractionSettlement = {
 type InteractionObserver = (
   settlement: InteractionSettlement,
 ) => Promise<void> | void;
+type InteractionRefreshView = {
+  isMounted: () => boolean;
+  disposed: Promise<void>;
+  findTarget: (settlement: InteractionSettlement) => {
+    isCurrent: () => boolean;
+    apply: (fresh: Post) => void;
+  } | null;
+  loadPost: (id: string) => Promise<Post | null>;
+  reportRefreshFailure: () => void;
+};
 
 // Locks follow the Provider across mounted detail pages. Each view separately
 // owns its refreshes, which can be superseded by a newer read or action.
@@ -66,7 +77,34 @@ export function createPostDetailInteractions(
     return () => readTokens.get(key) === token;
   };
 
-  const observe = (observer: InteractionObserver) => {
+  const observe = (view: InteractionRefreshView) => {
+    const observer: InteractionObserver = (settlement) => {
+      if (!view.isMounted() || !settlement.sameScope()) return;
+      const target = view.findTarget(settlement);
+      if (!target) return;
+      const ownsRead = beginRefresh(settlement.kind, settlement.targetId);
+      const canApply = () =>
+        view.isMounted() &&
+        settlement.sameScope() &&
+        target.isCurrent() &&
+        ownsRead();
+      const refresh = Promise.resolve()
+        .then(() =>
+          settlement.sameScope() ? view.loadPost(settlement.targetId) : null,
+        )
+        .then((fresh) => {
+          if (!fresh || !canApply() || fresh.ap_id !== settlement.targetId)
+            return;
+          target.apply(fresh);
+        })
+        .catch((error) => {
+          if (!canApply()) return;
+          console.error("Failed to refresh confirmed interaction:", error);
+          view.reportRefreshFailure();
+        });
+      // A replaced page must not keep a write locked while its read is pending.
+      return Promise.race([refresh, view.disposed]);
+    };
     store.set(interactionObserversAtom, (old) => new Set(old).add(observer));
     return () => {
       store.set(interactionObserversAtom, (old) => {
@@ -89,5 +127,5 @@ export function createPostDetailInteractions(
     await Promise.allSettled(tasks);
   };
 
-  return { pending, isPending, begin, finish, beginRefresh, observe, notify };
+  return { pending, isPending, begin, finish, observe, notify };
 }

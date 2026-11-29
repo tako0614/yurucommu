@@ -552,47 +552,30 @@ export function PostDetailPage() {
       );
   };
 
-  // If the original page was replaced while a write was pending, ask the
-  // currently mounted view to read the original target after the ACK. This
-  // does not carry a response into another session or authorize a retry.
-  const observeInteraction = (settlement: InteractionSettlement) => {
-    if (!mounted || !settlement.sameScope()) return;
+  // The view decides which thread owns the target. The interaction controller
+  // guards the asynchronous read and its application to this view.
+  const findInteractionTarget = (settlement: InteractionSettlement) => {
     const routeId = decodeApIdParam(params.postId);
     if (routeId !== settlement.targetId && routeId !== settlement.parentId)
-      return;
+      return null;
     if (settlement.kind === "delete") {
       retryLoad();
-      return;
+      return null;
     }
     const kind = settlement.kind;
     if (loading() || !post()) {
       retryLoad();
-      return;
+      return null;
     }
     const isMain = post()?.ap_id === settlement.targetId;
     const isReply =
       post()?.ap_id === settlement.parentId &&
       replies().some((reply) => reply.ap_id === settlement.targetId);
-    if (!isMain && !isReply) return;
+    if (!isMain && !isReply) return null;
     const generation = postLoadGen;
-    const refreshIsCurrent = interactions.beginRefresh(
-      kind,
-      settlement.targetId,
-    );
-    const refresh = Promise.resolve()
-      .then(() =>
-        settlement.sameScope() ? fetchPost(settlement.targetId) : null,
-      )
-      .then((fresh) => {
-        if (
-          !fresh ||
-          !mounted ||
-          !settlement.sameScope() ||
-          postLoadGen !== generation ||
-          !refreshIsCurrent() ||
-          fresh.ap_id !== settlement.targetId
-        )
-          return;
+    return {
+      isCurrent: () => postLoadGen === generation,
+      apply: (fresh: Post) => {
         const patch = (old: Post): Post =>
           replaceInteractionFields(old, fresh, kind);
         if (isMain) {
@@ -606,22 +589,18 @@ export function PostDetailPage() {
             ),
           );
         }
-      })
-      .catch((error) => {
-        if (
-          !mounted ||
-          !settlement.sameScope() ||
-          postLoadGen !== generation ||
-          !refreshIsCurrent()
-        )
-          return;
-        console.error("Failed to refresh confirmed interaction:", error);
-        reportInteractionRefreshFailure();
-      });
-    // A replaced page should not keep a request locked after it unmounts.
-    return Promise.race([refresh, disposed]);
+      },
+    };
   };
-  onCleanup(interactions.observe(observeInteraction));
+  onCleanup(
+    interactions.observe({
+      isMounted: () => mounted,
+      disposed,
+      findTarget: findInteractionTarget,
+      loadPost: fetchPost,
+      reportRefreshFailure: reportInteractionRefreshFailure,
+    }),
+  );
 
   const reportInteractionError = (
     target: Post,

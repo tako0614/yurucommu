@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
+import type { Post } from "../types/index.ts";
 import {
   createPostDetailInteractions,
   type InteractionSettlement,
@@ -31,59 +32,145 @@ test("a pending interaction follows its provider and actor scope across views", 
   expect(store.get(newView.pending)("like", "post")).toBe(false);
 });
 
-test("a newer view refresh or local write supersedes only the matching read", () => {
+const scope = () => ["alice", null, null] as const;
+
+function confirmed(id: string): InteractionSettlement {
+  return { kind: "like", targetId: id, parentId: id, sameScope: () => true };
+}
+
+function mountRefreshView(
+  interactions: ReturnType<typeof createPostDetailInteractions>,
+) {
+  let mounted = true;
+  let generation = 0;
+  const disposed = Promise.withResolvers<void>();
+  const seen: InteractionSettlement[] = [];
+  const applied: string[] = [];
+  const reads: Array<{ id: string; resolve: (value: Post) => void }> = [];
+  const stop = interactions.observe({
+    isMounted: () => mounted,
+    disposed: disposed.promise,
+    findTarget: (settlement) => {
+      seen.push(settlement);
+      const capturedGeneration = generation;
+      return {
+        isCurrent: () => generation === capturedGeneration,
+        apply: (fresh) => applied.push(fresh.ap_id),
+      };
+    },
+    loadPost: (id) => {
+      const response = Promise.withResolvers<Post>();
+      reads.push({ id, resolve: response.resolve });
+      return response.promise;
+    },
+    reportRefreshFailure: () => {
+      throw new Error("unexpected read failure");
+    },
+  });
+  return {
+    seen,
+    applied,
+    reads,
+    advance() {
+      generation += 1;
+    },
+    unmount() {
+      mounted = false;
+      disposed.resolve();
+      stop();
+    },
+  };
+}
+
+// The refresh controller reads the identity, then passes the response to the
+// view without interpreting any of the post's remaining fields.
+function readResult(id: string): Post {
+  return { ap_id: id } as Post;
+}
+
+test("a newer refresh or local write supersedes only the matching view's read", async () => {
   const store = createStore();
-  const scope = () => ["alice", null, null] as const;
   const view = createPostDetailInteractions(store, scope);
-  const otherView = createPostDetailInteractions(store, scope);
-  const first = view.beginRefresh("like", "post");
-  const next = view.beginRefresh("like", "post");
-  const repost = view.beginRefresh("repost", "post");
-  const other = otherView.beginRefresh("like", "post");
-  expect(first()).toBe(false);
-  expect(next()).toBe(true);
+  const current = mountRefreshView(view);
+  const other = mountRefreshView(createPostDetailInteractions(store, scope));
+  const first = view.notify(confirmed("post"));
+  const second = view.notify(confirmed("post"));
+  const unrelated = view.notify(confirmed("other-post"));
+  await Promise.resolve();
+  expect(current.reads.map(({ id }) => id)).toEqual([
+    "post",
+    "post",
+    "other-post",
+  ]);
+
   expect(view.begin("like", "post")).not.toBeNull();
-  expect(next()).toBe(false);
-  expect(repost()).toBe(true);
-  expect(other()).toBe(true);
+  for (const read of [...current.reads, ...other.reads]) {
+    read.resolve(readResult(read.id));
+  }
+  await Promise.all([first, second, unrelated]);
+  expect(current.applied).toEqual(["other-post"]);
+  expect(other.applied).toEqual(["post", "other-post"]);
 });
 
-test("settlement reaches the mounted view and waits for its refresh", async () => {
+test("settlement reaches only the mounted provider view and waits for its refresh", async () => {
   const store = createStore();
-  const scope = () => ["alice", null, null] as const;
-  const originalView = createPostDetailInteractions(store, scope);
-  const replacement = createPostDetailInteractions(store, scope);
-  const unrelated = createPostDetailInteractions(createStore(), scope);
-  const seen: InteractionSettlement[] = [];
-  const unexpected: string[] = [];
-  const unsubscribe = originalView.observe(() => {
-    unexpected.push("unmounted");
-  });
-  unsubscribe();
-  unrelated.observe(() => {
-    unexpected.push("other provider");
-  });
-  const activeRefresh = Promise.withResolvers<void>();
-  replacement.observe((settlement) => {
-    seen.push(settlement);
-    return activeRefresh.promise;
-  });
-  replacement.observe(() => Promise.reject(new Error("another view failed")));
-  const settlement: InteractionSettlement = {
-    kind: "bookmark",
-    targetId: "reply",
-    parentId: "post",
-    sameScope: () => true,
-  };
+  const original = createPostDetailInteractions(store, scope);
+  const unmounted = mountRefreshView(original);
+  unmounted.unmount();
+  const replacement = mountRefreshView(
+    createPostDetailInteractions(store, scope),
+  );
+  const unrelated = mountRefreshView(
+    createPostDetailInteractions(createStore(), scope),
+  );
+  const settlement = confirmed("post");
   let finished = false;
-  const notified = originalView.notify(settlement).then(() => {
+  const notified = original.notify(settlement).then(() => {
     finished = true;
   });
   await Promise.resolve();
-  expect(seen).toEqual([settlement]);
-  expect(unexpected).toEqual([]);
+  expect(replacement.seen).toEqual([settlement]);
+  expect(unmounted.seen).toEqual([]);
+  expect(unrelated.seen).toEqual([]);
   expect(finished).toBe(false);
-  activeRefresh.resolve();
+  replacement.reads[0]!.resolve(readResult("wrong-post"));
   await notified;
+  expect(replacement.applied).toEqual([]);
   expect(finished).toBe(true);
+});
+
+test("leaving a view releases the settlement wait and rejects late responses", async () => {
+  const store = createStore();
+  const interactions = createPostDetailInteractions(store, scope);
+  const view = mountRefreshView(interactions);
+  const notified = interactions.notify(confirmed("post"));
+  await Promise.resolve();
+  expect(view.reads).toHaveLength(1);
+  view.unmount();
+  await notified;
+  view.reads[0]!.resolve(readResult("post"));
+  await Bun.sleep(0);
+  expect(view.applied).toEqual([]);
+});
+
+test("navigation and auth changes invalidate a pending refresh in a mounted view", async () => {
+  const interactions = createPostDetailInteractions(createStore(), scope);
+  const view = mountRefreshView(interactions);
+  const previousRoute = interactions.notify(confirmed("post"));
+  await Promise.resolve();
+  view.advance();
+  view.reads[0]!.resolve(readResult("post"));
+  await previousRoute;
+
+  let sameScope = true;
+  const settlement = { ...confirmed("post"), sameScope: () => sameScope };
+  const previousSession = interactions.notify(settlement);
+  await Promise.resolve();
+  sameScope = false;
+  view.reads[1]!.resolve(readResult("post"));
+  await previousSession;
+  await interactions.notify(settlement);
+
+  expect(view.reads).toHaveLength(2);
+  expect(view.applied).toEqual([]);
 });
