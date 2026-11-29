@@ -172,6 +172,7 @@ const CONTRACT = {
       covers: [
         "wrangler.jsonc",
         "scripts/build-yurucommu-worker.ts",
+        "scripts/yurucommu-worker-entry.ts",
         "scripts/yurucommu-worker-bindings.ts",
         "scripts/post-deploy-smoke.ts",
         "scripts/release-yurucommu-worker.mjs",
@@ -212,6 +213,7 @@ const CONTRACT = {
         "package.json",
         "CHANGELOG.md",
         "scripts/build-yurucommu-worker.ts",
+        "scripts/yurucommu-worker-entry.ts",
         "scripts/smoke-release-worker.mjs",
         "scripts/yurucommu-worker-bindings.ts",
         "scripts/release-source-followup.mjs",

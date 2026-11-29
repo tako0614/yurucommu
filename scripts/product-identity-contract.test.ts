@@ -9,11 +9,11 @@ import {
 
 const rootDir = new URL("../", import.meta.url);
 
-// The two producers of the discovery document: the generated Worker entry and
+// The two producers of the discovery document: the authored Worker entry and
 // the dev mock every local client is pointed at. They are the pair that drifted
 // apart in the sibling product, so they are the pair this test binds together.
 const PRODUCERS = [
-  "scripts/build-yurucommu-worker.ts",
+  "scripts/yurucommu-worker-entry.ts",
   "scripts/dev-mock-server.ts",
 ] as const;
 
@@ -27,12 +27,15 @@ describe("product wire identity", () => {
     );
   });
 
-  test("the built Worker bakes in exactly this document", () => {
+  test("the Worker entry consumes the canonical document", async () => {
     const entrySource = createEntrySource({});
-    expect(entrySource).toContain(
-      JSON.stringify(PRODUCT_WIRE_IDENTITY, null, 2),
+    const runtimeSource = await readFile(
+      new URL("scripts/yurucommu-worker-entry.ts", rootDir),
+      "utf8",
     );
-    expect(entrySource).toContain('"product": "yurucommu"');
+    expect(entrySource).toContain("createYurucommuWorkerEntry(");
+    expect(runtimeSource).toContain("import { PRODUCT_WIRE_IDENTITY }");
+    expect(runtimeSource).toContain("discovery: PRODUCT_WIRE_IDENTITY");
   });
 });
 
@@ -57,11 +60,13 @@ describe("wire identity has one home", () => {
 
 /**
  * Returns the region of a producer that builds the discovery document: the
- * `const discovery = ...` initialiser in the build script, or the body of
+ * `discovery: PRODUCT_WIRE_IDENTITY` in the Worker entry, or the body of
  * `function discovery(...)` in the mock.
  */
 function extractDiscoveryDocument(text: string): string {
-  const start = text.search(/const discovery = |function discovery\(/);
+  const start = text.search(
+    /discovery: PRODUCT_WIRE_IDENTITY|function discovery\(/,
+  );
   if (start < 0) {
     throw new Error("producer no longer builds a discovery document");
   }

@@ -40,6 +40,7 @@ const SOURCE_FILES = [
   "bun.lock",
   ".well-known/takosumi.json",
   "scripts/build-yurucommu-worker.ts",
+  "scripts/yurucommu-worker-entry.ts",
   "scripts/yurucommu-worker-bindings.ts",
   "scripts/prepare-takoform-v1-source.ts",
   "scripts/generate-schema-bundle.ts",

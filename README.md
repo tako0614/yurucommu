@@ -455,6 +455,7 @@ Worker surface の実行環境には `git`、`bun`、`node`、`tofu` と、上�
 - [`src/`](src/) — Web アプリ
 - [`scripts/dev-mock-server.ts`](scripts/dev-mock-server.ts) — ローカル用モック API
 - [`scripts/build-yurucommu-worker.ts`](scripts/build-yurucommu-worker.ts) — Worker のビルド
+- [`scripts/yurucommu-worker-entry.ts`](scripts/yurucommu-worker-entry.ts) — Worker の実行時 entry
 - [`deploy/takoform/`](deploy/takoform/) — Takosumi などの管理ホスト向け定義
 - [`deploy/cloudflare/`](deploy/cloudflare/) — Takosumi の Cloudflare 接続から直接入れる定義
 - [`main.tf`](main.tf) — Cloudflare セルフホスト用 OpenTofu モジュール
