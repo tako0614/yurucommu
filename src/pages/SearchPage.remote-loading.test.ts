@@ -18,6 +18,7 @@ const fields = [
   "performSearch", "resortUsers", "resortPosts", "toggleIncludeRemote",
   "acceptRemoteHandlePrompt", "resetSearch", "searchingRemote", "searching",
   "searchUsersResult", "searchError", "lastQuery", "includeRemote",
+  "changePostsSort", "loadMorePosts", "searchPostsResult",
 ];
 let returnReplacements = 0;
 const iconReplacements = [];
@@ -112,8 +113,11 @@ const until = async (predicate) => {
 };
 const localActor = (query) => ({ ap_id: "local:" + query });
 const remoteActor = (query) => ({ ap_id: "remote:" + query });
-const emptyPosts = () => Promise.resolve({ items: [], hasMore: false });
 let fixture;
+const searchPostPage = (endpoint, query, options) => {
+  fixture.postCalls.push({ endpoint, query, ...options });
+  return Promise.resolve(fixture.postPages.shift() ?? { items: [], hasMore: false });
+};
 const forbiddenEffect = () => { throw new Error("unexpected_effect"); };
 mock.module(new URL("../lib/api.ts", targetUrl).pathname, () => ({
   ApiError: class ApiError extends Error {
@@ -142,8 +146,8 @@ mock.module(new URL("../lib/api.ts", targetUrl).pathname, () => ({
     }
     return Promise.resolve({ items: [localActor(query)], hasMore: false });
   },
-  searchPosts: emptyPosts,
-  searchHashtag: emptyPosts,
+  searchPosts: (query, options) => searchPostPage("posts", query, options),
+  searchHashtag: (query, options) => searchPostPage("hashtag", query, options),
   searchRemote(query) {
     const gate = deferred();
     fixture.remotes.push({ query, ...gate });
@@ -197,7 +201,7 @@ const results = [];
 const errors = [];
 console.error = (...args) => errors.push(String(args[0]));
 async function scenario(name, run) {
-  fixture = { remotes: [], locals: [], localCalls: [], toasts: [], tasks: [] };
+  fixture = { remotes: [], locals: [], localCalls: [], postCalls: [], postPages: [], toasts: [], tasks: [] };
   const owner = fixture;
   let dispose;
   const view = createRoot((release) => { dispose = release; return SearchPage(); });
@@ -267,6 +271,31 @@ await scenario("posts sort clears the old generation's loading", async (context)
   await old.task;
   assert.equal(context.view.searchingRemote(), false);
 });
+for (const [rawQuery, endpoint] of [[" #deploy ", "hashtag"], [" deploy ", "posts"]]) {
+  await scenario(endpoint + " preserves the endpoint across search, pagination, and sort", async ({ owner, view, call }) => {
+    const first = { ap_id: "post:first" };
+    const next = { ap_id: "post:next" };
+    const popular = { ap_id: "post:popular" };
+    owner.postPages.push(
+      { items: [first], hasMore: true },
+      { items: [first, next], hasMore: false },
+      { items: [popular], hasMore: false },
+    );
+    await call("performSearch", rawQuery);
+    assert.deepEqual(view.searchPostsResult(), [first]);
+    await call("loadMorePosts");
+    assert.deepEqual(view.searchPostsResult(), [first, next]);
+    view.changePostsSort("popular");
+    await until(() => !view.searching());
+    assert.deepEqual(view.searchPostsResult(), [popular]);
+    assert.deepEqual(owner.postCalls, [
+      { endpoint, query: "deploy", sort: "recent", offset: 0, limit: 20 },
+      { endpoint, query: "deploy", sort: "recent", offset: 1, limit: 20 },
+      { endpoint, query: "deploy", sort: "popular", offset: 0, limit: 20 },
+    ]);
+    assert.deepEqual(owner.localCalls, [rawQuery.trim()]);
+  });
+}
 await scenario("users sort owns its new remote loading", async (context) => {
   const old = await startRemote(context, "old@fixture.invalid");
   const sorting = context.call("resortUsers", "old@fixture.invalid");
@@ -347,7 +376,7 @@ console.log(JSON.stringify({ results, networkCalls, returnReplacements }));
 process.exitCode = results.every((item) => item.pass) ? 0 : 1;
 `;
 
-test("actual SearchPage callbacks retain generation-owned remote loading", async () => {
+test("actual SearchPage callbacks preserve search dispatch and generation-owned remote loading", async () => {
   const target = new URL("./SearchPage.tsx", import.meta.url).pathname;
   const child = Bun.spawn(
     [
@@ -375,7 +404,7 @@ test("actual SearchPage callbacks retain generation-owned remote loading", async
       networkCalls: number;
       returnReplacements: number;
     };
-    expect(result.results).toHaveLength(12);
+    expect(result.results).toHaveLength(14);
     expect(result.results.filter((item) => !item.pass)).toEqual([]);
     expect(result.networkCalls).toBe(0);
     expect(result.returnReplacements).toBe(1);
