@@ -32,7 +32,7 @@ import {
   type Layer,
   type TextLayer,
 } from "../../../lib/story-canvas.ts";
-import type { StorySubmissionDraft } from "../../../lib/story-submission.ts";
+import type { StorySubmissionDraft } from "./submission/story-submission.ts";
 import {
   type SnapGuide,
   useCanvasInteraction,

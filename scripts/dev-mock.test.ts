@@ -7,7 +7,7 @@ import {
   createStoryIntentCoordinator,
   type StoryCreatePayload,
   type StoryIntentStorage,
-} from "../src/lib/story-intent.ts";
+} from "../src/components/story/composer/submission/story-intent.ts";
 
 class MemoryStorage implements StoryIntentStorage {
   values = new Map<string, string>();

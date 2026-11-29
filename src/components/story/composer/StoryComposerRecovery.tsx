@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
 import type { StoryOverlay } from "../../../types/index.ts";
-import type { StoryIntentSnapshot } from "../../../lib/story-intent.ts";
+import type { StoryIntentSnapshot } from "./submission/story-intent.ts";
 import { useI18n } from "../../../lib/i18n.tsx";
 import { ConfirmSheet } from "../../ConfirmSheet.tsx";
 
