@@ -8,19 +8,15 @@ import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { leaveCommunityScopeAtom, refreshScopesAtom } from "../atoms/scope.ts";
 import {
-  acceptCommunityJoinRequest,
   CommunityDetail,
-  CommunityJoinRequest,
   fetchCommunity,
-  fetchCommunityJoinRequests,
   fetchCommunityMembers,
   joinCommunity,
   leaveCommunity,
-  rejectCommunityJoinRequest,
 } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useSetAtom } from "solid-jotai";
-import { pushToast, toastsAtom } from "../atoms/toast.ts";
+import { toastsAtom } from "../atoms/toast.ts";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { UserListSkeleton } from "../components/skeletons/PageSkeletons.tsx";
@@ -32,6 +28,7 @@ import { CommunitySettingsPanel } from "../components/community/CommunitySetting
 import { useCommunitySettingsEditor } from "../components/community/useCommunitySettingsEditor.ts";
 import { useCommunityMemberActions } from "../components/community/useCommunityMemberActions.ts";
 import { useCommunityInvites } from "../components/community/useCommunityInvites.ts";
+import { useCommunityJoinRequests } from "../components/community/useCommunityJoinRequests.ts";
 import type { CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
@@ -45,11 +42,6 @@ export function CommunityProfilePage() {
   // Styled invite-code prompt (replaces window.prompt for invite-only joins).
   const [invitePromptOpen, setInvitePromptOpen] = createSignal(false);
   const [inviteInput, setInviteInput] = createSignal("");
-  // Pending join-request action, staged so the shared ConfirmSheet can gate it.
-  const [pendingRequest, setPendingRequest] = createSignal<{
-    request: CommunityJoinRequest;
-    action: "accept" | "reject";
-  } | null>(null);
   // Leave action staged so the shared ConfirmSheet can gate the destructive op.
   const [confirmLeave, setConfirmLeave] = createSignal(false);
   const params = useParams();
@@ -65,10 +57,24 @@ export function CommunityProfilePage() {
     "about" | "members" | "settings"
   >("about");
   const [joining, setJoining] = createSignal(false);
-  const [joinRequests, setJoinRequests] = createSignal<CommunityJoinRequest[]>(
-    [],
-  );
-  const [loadingRequests, setLoadingRequests] = createSignal(false);
+  const {
+    joinRequests,
+    loadingRequests,
+    requestAction,
+    pendingRequest,
+    clearJoinRequests,
+    loadJoinRequests,
+    handleAcceptRequest,
+    handleRejectRequest,
+    confirmRequest,
+    cancelRequest,
+  } = useCommunityJoinRequests({
+    community,
+    setCommunity,
+    setMembers,
+    writeToast: setToasts,
+    t,
+  });
   const {
     inviteCode,
     creatingInvite,
@@ -81,9 +87,6 @@ export function CommunityProfilePage() {
     handleCreateInvite,
     handleRevokeInvite,
   } = useCommunityInvites({ community, setError, t });
-  const [requestAction, setRequestAction] = createSignal<
-    Record<string, boolean>
-  >({});
   const {
     memberActionError,
     updatingMemberRole,
@@ -195,7 +198,7 @@ export function CommunityProfilePage() {
         if (!name) return;
         setCommunity(null);
         setMembers([]);
-        setJoinRequests([]);
+        clearJoinRequests();
         setActiveTab("about");
         setPendingSettingsLeave(null);
         clearForRouteChange();
@@ -226,21 +229,15 @@ export function CommunityProfilePage() {
       const canManageNow =
         data.member_role === "owner" || data.member_role === "moderator";
       if (canManageNow) {
-        setLoadingRequests(true);
-        try {
-          const requestsData = await fetchCommunityJoinRequests(name);
-          if (gen !== communityLoadGen) return;
-          setJoinRequests(requestsData);
-        } finally {
-          setLoadingRequests(false);
-        }
+        if (!(await loadJoinRequests(name, () => gen === communityLoadGen)))
+          return;
         if (data.join_policy === "invite") {
           await loadInvites(name);
         } else {
           clearInvites();
         }
       } else {
-        setJoinRequests([]);
+        clearJoinRequests();
         clearInvites();
       }
     } catch (e) {
@@ -333,67 +330,6 @@ export function CommunityProfilePage() {
     } finally {
       setJoining(false);
       setConfirmLeave(false);
-    }
-  };
-
-  // Panel buttons stage the action; the shared ConfirmSheet runs it.
-  const handleAcceptRequest = (request: CommunityJoinRequest) => {
-    if (requestAction()[request.ap_id]) return;
-    setPendingRequest({ request, action: "accept" });
-  };
-
-  const handleRejectRequest = (request: CommunityJoinRequest) => {
-    if (requestAction()[request.ap_id]) return;
-    setPendingRequest({ request, action: "reject" });
-  };
-
-  const confirmRequest = async () => {
-    const pending = pendingRequest();
-    setPendingRequest(null);
-    if (!pending) return;
-    if (pending.action === "accept") {
-      await runAcceptRequest(pending.request);
-    } else {
-      await runRejectRequest(pending.request);
-    }
-  };
-
-  const runAcceptRequest = async (request: CommunityJoinRequest) => {
-    const comm = community();
-    if (!comm) return;
-    if (requestAction()[request.ap_id]) return;
-    setRequestAction((prev) => ({ ...prev, [request.ap_id]: true }));
-    try {
-      await acceptCommunityJoinRequest(comm.name, request.ap_id);
-      setJoinRequests((prev) => prev.filter((r) => r.ap_id !== request.ap_id));
-      const membersData = await fetchCommunityMembers(comm.name);
-      setMembers(membersData);
-      setCommunity((prev) =>
-        prev ? { ...prev, member_count: prev.member_count + 1 } : null,
-      );
-      pushToast(setToasts, t("feedback.requestApproved"), { kind: "success" });
-    } catch (e) {
-      console.error("Failed to accept join request:", e);
-      pushToast(setToasts, t("feedback.actionFailed"), { kind: "error" });
-    } finally {
-      setRequestAction((prev) => ({ ...prev, [request.ap_id]: false }));
-    }
-  };
-
-  const runRejectRequest = async (request: CommunityJoinRequest) => {
-    const comm = community();
-    if (!comm) return;
-    if (requestAction()[request.ap_id]) return;
-    setRequestAction((prev) => ({ ...prev, [request.ap_id]: true }));
-    try {
-      await rejectCommunityJoinRequest(comm.name, request.ap_id);
-      setJoinRequests((prev) => prev.filter((r) => r.ap_id !== request.ap_id));
-      pushToast(setToasts, t("feedback.requestRejected"), { kind: "success" });
-    } catch (e) {
-      console.error("Failed to reject join request:", e);
-      pushToast(setToasts, t("feedback.actionFailed"), { kind: "error" });
-    } finally {
-      setRequestAction((prev) => ({ ...prev, [request.ap_id]: false }));
     }
   };
 
@@ -636,7 +572,7 @@ export function CommunityProfilePage() {
         }
         destructive={pendingRequest()?.action === "reject"}
         onConfirm={confirmRequest}
-        onCancel={() => setPendingRequest(null)}
+        onCancel={cancelRequest}
       />
       <ConfirmSheet
         open={confirmLeave()}
