@@ -31,9 +31,9 @@ const REQUIRED_API_EXPORTS = [
 // portable edge.sql facade to drizzle-orm/d1 and fail at the first prepare().
 //
 // The public-origin exports are listed for the same reason even though the
-// entry imports only `withRequiredBackgroundPublicOrigin` of them. This product
-// deleted its own copy of the rule and now depends on the core owning it end to
-// end: the request path is established by the middleware
+// Worker's delivery preflight imports only `withRequiredBackgroundPublicOrigin`
+// of them. This product deleted its own copy of the rule and now depends on
+// the core owning it end to end: the request path is established by the middleware
 // `createYurucommuBackendApp` registers, which is not something an import list
 // can name. A core that carries the version but not these symbols would leave
 // the portable lane with no origin at all and mint `undefined/ap/users/...`.

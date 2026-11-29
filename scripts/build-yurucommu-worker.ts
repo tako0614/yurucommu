@@ -170,7 +170,6 @@ export function createEntrySource(
   createYurucommuBackendApp,
   handleYurucommuQueueBatch,
   runYurucommuRetention,
-  withRequiredBackgroundPublicOrigin,
   wrapRuntimeMessageBatch,
 } from "@takosjp/yurucommu-core/server";
 import type {
@@ -178,7 +177,6 @@ import type {
   DeliveryQueueMessageV1,
   EdgeQueueBatch,
   Env,
-  IQueueBatch,
 } from "@takosjp/yurucommu-core/server";
 import {
   resolveYurucommuRuntimeLane,
@@ -192,6 +190,7 @@ import { createEmbeddedAssetsFetcher } from "../scripts/yurucommu-embedded-asset
 import { BundledMigrationError } from "../scripts/yurucommu-d1-migrations.ts";
 import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
 import { createWorkerSchemaPolicy } from "../scripts/yurucommu-worker-schema.ts";
+import { prepareYurucommuDeliveryEnv } from "../scripts/yurucommu-worker-delivery.ts";
 import type {
   MessageBatch,
   ScheduledController,
@@ -223,33 +222,6 @@ async function runRetention(runtimeEnv: RuntimeEnv): Promise<void> {
   // The core retention implementation consumes DB/MEDIA/queue only. APP_URL
   // is intentionally not invented for this native scheduled invocation.
   await runYurucommuRetention(runtimeEnv as Env);
-}
-
-// Takes the ALREADY WRAPPED batch, not the raw event. Both lanes carry a queue
-// name — Cloudflare's \`MessageBatch.queue\` and the facade's
-// \`EdgeQueueBatch.queue\`. The core acknowledges an unknown queue as a
-// foreign invocation. That is unsafe for this Worker's two declared consumers:
-// a Host/name projection mismatch would otherwise silently drain delivery or
-// dead-letter messages. Validate the exact identity before entering the core.
-function withDeliveryConsumerIdentity(
-  batch: IQueueBatch<DeliveryMessage>,
-  env: RuntimeEnv,
-): RuntimeEnv {
-  if (!batch.queue.trim()) {
-    throw new Error("Queue invocation has no native identity");
-  }
-  const configuredDelivery = env.DELIVERY_QUEUE_NAME;
-  const configuredDlq = env.DELIVERY_DLQ_NAME;
-  if (!configuredDelivery?.trim() || !configuredDlq?.trim()) {
-    throw new Error("Delivery and DLQ queue identities must both be declared");
-  }
-  if (configuredDelivery === configuredDlq) {
-    throw new Error("Delivery and DLQ queue identities must be distinct");
-  }
-  if (batch.queue !== configuredDelivery && batch.queue !== configuredDlq) {
-    throw new Error("Unrecognized queue identity: " + batch.queue);
-  }
-  return env;
 }
 
 function applyProductBrowserMediaPolicy(response: Response): Response {
@@ -319,10 +291,7 @@ export default {
       queueBatch.retryAll({ delaySeconds: bundledSchema.retryDelaySeconds(queueBatch) });
       return;
     }
-    const runtimeEnv = withDeliveryConsumerIdentity(
-      queueBatch,
-      await withRequiredBackgroundPublicOrigin(bindings as Env),
-    );
+    const runtimeEnv = await prepareYurucommuDeliveryEnv(queueBatch, bindings);
     void ctx;
     return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);
   },
