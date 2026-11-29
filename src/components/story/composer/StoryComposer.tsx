@@ -29,10 +29,8 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   StoryCanvas,
-  type DrawingLayer,
   type Layer,
 } from "../../../lib/story-canvas.ts";
-import { isPointInLayer } from "../../../lib/story-canvas-transforms.ts";
 import {
   type SnapGuide,
   useCanvasInteraction,
@@ -242,9 +240,6 @@ export function StoryComposer(props: StoryComposerProps) {
         ? recoveryRoot()
         : null,
   });
-
-  // Double-tap detection for text editing
-  let lastTapTime = 0;
 
   // --- Custom hooks ---
 
@@ -511,55 +506,6 @@ export function StoryComposer(props: StoryComposerProps) {
     ),
   );
 
-  // Custom pointer down that detects double-tap for text editing
-  // With a video, which presses are the canvas's: a drawing stroke, or a
-  // press on a placed layer (the rest move the video). A drawing counts only
-  // near its strokes: its area is the whole canvas, so once something was
-  // drawn every press went to it and the video could not be moved.
-  const nearStroke = (layer: DrawingLayer, x: number, y: number) => {
-    const px = x - layer.x;
-    const py = y - layer.y;
-    return layer.paths.some((path) => {
-      // A click without a move stores one point, which is never drawn.
-      if (path.points.length < 2) return false;
-      const reach = path.width / 2 + 24;
-      return path.points.some((point, i) => {
-        const prev = path.points[i - 1] ?? point;
-        const dx = point.x - prev.x;
-        const dy = point.y - prev.y;
-        const lengthSq = dx * dx + dy * dy;
-        const t = lengthSq
-          ? Math.max(
-              0,
-              Math.min(1, ((px - prev.x) * dx + (py - prev.y) * dy) / lengthSq),
-            )
-          : 0;
-        return (
-          Math.hypot(px - (prev.x + t * dx), py - (prev.y + t * dy)) <= reach
-        );
-      });
-    });
-  };
-  const routeToCanvas = (e: PointerEvent) => {
-    if (interactionState().mode === "draw") return true;
-    const sc = storyCanvas();
-    if (!sc || !canvasContainerRef) return false;
-    const rect = canvasContainerRef.getBoundingClientRect();
-    const scale = CANVAS_WIDTH / rect.width;
-    const x = (e.clientX - rect.left) * scale;
-    const y = (e.clientY - rect.top) * scale;
-    return sc
-      .getLayers()
-      .filter(
-        (layer) =>
-          layer.visible && !layer.locked && layer.type !== "background",
-      )
-      .some((layer) =>
-        layer.type === "drawing"
-          ? nearStroke(layer, x, y)
-          : isPointInLayer(x, y, layer),
-      );
-  };
   const handleVideoPress = () => {
     overlayState.setSelectedId(null);
     selectLayer(null);
@@ -575,56 +521,6 @@ export function StoryComposer(props: StoryComposerProps) {
       }
     }),
   );
-  const wheelToCanvas = () =>
-    interactionState().mode !== "draw" && !!selectedLayer();
-
-  // A browser follows a tap with mouse events for pages that only listen to
-  // the mouse. They reached here as a second press within the double-tap
-  // window, so one tap on a text opened its editor; so did a second finger
-  // landing to pinch it.
-  let lastTouchAt = 0;
-  const handleCanvasPointerDown = (e: MouseEvent | TouchEvent) => {
-    const touch = "touches" in e;
-    if (touch) lastTouchAt = Date.now();
-    else if (Date.now() - lastTouchAt < 800) return;
-    // A tap that reaches the canvas is not on an overlay (overlays stop
-    // propagation), so clear any overlay selection / its edit toolbar.
-    overlayState.setSelectedId(null);
-    if (touch && e.touches.length > 1) {
-      lastTapTime = 0;
-      handlePointerDown(e);
-      return;
-    }
-    const clientX = "touches" in e ? e.touches[0].clientX : e.clientX;
-    const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
-    const now = Date.now();
-
-    const sc = storyCanvas();
-    if (sc && canvasContainerRef) {
-      const rect = canvasContainerRef.getBoundingClientRect();
-      const scale = CANVAS_WIDTH / rect.width;
-      const canvasX = (clientX - rect.left) * scale;
-      const canvasY = (clientY - rect.top) * scale;
-
-      const hitLayer = sc.hitTest(canvasX, canvasY);
-      if (hitLayer && hitLayer.type === "text") {
-        if (
-          now - lastTapTime < 300 &&
-          interactionState().selectedLayerId === hitLayer.id
-        ) {
-          textEditor.handleEditText(hitLayer.id);
-          lastTapTime = 0;
-          return;
-        }
-        lastTapTime = now;
-      } else {
-        lastTapTime = 0;
-      }
-    }
-
-    handlePointerDown(e);
-  };
-
   // Add emoji sticker
   const handleAddEmoji = (emoji: string) => {
     const sc = storyCanvas();
@@ -926,10 +822,14 @@ export function StoryComposer(props: StoryComposerProps) {
             videoPosition={video.videoPosition()}
             videoScale={video.videoScale()}
             videoRotation={video.videoRotation()}
-            onCanvasPointerDown={handleCanvasPointerDown}
+            storyCanvas={storyCanvas()}
+            interactionMode={interactionState().mode}
+            selectedLayerId={interactionState().selectedLayerId}
+            hasSelectedLayer={!!selectedLayer()}
+            onCanvasPress={() => overlayState.setSelectedId(null)}
+            onCanvasPointerDown={handlePointerDown}
+            onTextDoubleTap={textEditor.handleEditText}
             onCanvasWheel={handleWheel}
-            routeToCanvas={routeToCanvas}
-            wheelToCanvas={wheelToCanvas}
             onVideoPress={handleVideoPress}
             videoGesture={videoTransform}
           />
