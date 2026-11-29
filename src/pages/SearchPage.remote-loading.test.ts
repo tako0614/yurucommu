@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 
-// There is no DOM test runtime in this package. Run the real component's
-// initialization, effects and callbacks with Solid's client runtime instead.
-// The loader replaces its final JSX view with a test probe; it does not copy or
-// rewrite search logic. Module mocks remain in a child process, as in the
-// FFmpeg regressions, so they cannot leak into the rest of the portable suite.
+// Exercise the result owner directly and retain the existing page-wiring probe.
+// There is no DOM test runtime in this package; the page probe replaces only
+// its JSX return, while both modes run the real controller callbacks and effects.
+// Module mocks remain in a child process so they cannot leak into other tests.
 const childSource = String.raw`
 import { mock } from "bun:test";
 import assert from "node:assert/strict";
@@ -13,6 +12,8 @@ import ts from "typescript";
 import { createRoot, createSignal } from "solid-js";
 
 const target = __TARGET__;
+const controllerTarget = __CONTROLLER__;
+const mode = __MODE__;
 const targetUrl = pathToFileURL(target);
 const fields = [
   "performSearch", "resortUsers", "resortPosts", "toggleIncludeRemote",
@@ -28,7 +29,7 @@ globalThis.removeEventListener = events.removeEventListener.bind(events);
 let networkCalls = 0;
 globalThis.fetch = () => { networkCalls++; throw new Error("unexpected_network"); };
 
-Bun.plugin({
+if (mode === "page") Bun.plugin({
   name: "search-page-controller-probe",
   setup(builder) {
     builder.onLoad({ filter: /\/SearchPage\.tsx$/ }, async ({ path }) => {
@@ -196,7 +197,17 @@ mock.module(new URL("../components/MediaLightbox.tsx", targetUrl).pathname, () =
   useMediaLightbox: () => ({}), AttachmentGrid: () => null, MediaLightbox: () => null,
 }));
 
-const { SearchPage } = await import(target);
+const { createSearchResults } = await import(controllerTarget);
+const makeView = mode === "page"
+  ? (await import(target)).SearchPage
+  : () => createSearchResults({
+      communities: () => [],
+      t: (key) => key,
+      setToasts: (update) => {
+        const owner = fixture;
+        owner.toasts = typeof update === "function" ? update(owner.toasts) : update;
+      },
+    });
 const results = [];
 const errors = [];
 console.error = (...args) => errors.push(String(args[0]));
@@ -204,7 +215,7 @@ async function scenario(name, run) {
   fixture = { remotes: [], locals: [], localCalls: [], postCalls: [], postPages: [], toasts: [], tasks: [] };
   const owner = fixture;
   let dispose;
-  const view = createRoot((release) => { dispose = release; return SearchPage(); });
+  const view = createRoot((release) => { dispose = release; return makeView(); });
   const call = (name, ...args) => {
     const task = Promise.resolve(view[name](...args));
     owner.tasks.push(task);
@@ -371,47 +382,54 @@ await scenario("current remote failure clears loading and emits one toast", asyn
   assert.equal(context.owner.toasts[0].message, "search.remoteSearchFailed");
 });
 assert.equal(networkCalls, 0);
-assert.equal(returnReplacements, 1);
-console.log(JSON.stringify({ results, networkCalls, returnReplacements }));
+assert.equal(returnReplacements, mode === "page" ? 1 : 0);
+console.log(JSON.stringify({ mode, results, networkCalls, returnReplacements }));
 process.exitCode = results.every((item) => item.pass) ? 0 : 1;
 `;
 
-test("actual SearchPage callbacks preserve search dispatch and generation-owned remote loading", async () => {
-  const target = new URL("./SearchPage.tsx", import.meta.url).pathname;
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      "--conditions=browser",
-      "--eval",
-      childSource.replace("__TARGET__", JSON.stringify(target)),
-    ],
-    {
-      cwd: new URL("../../", import.meta.url).pathname,
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  const watchdog = setTimeout(() => child.kill(), 20_000);
-  try {
-    const [stdout, stderr, exit] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expect({ stdout, stderr, exit }).toMatchObject({ exit: 0 });
-    const result = JSON.parse(stdout) as {
-      results: { name: string; pass: boolean; message?: string }[];
-      networkCalls: number;
-      returnReplacements: number;
-    };
-    expect(result.results).toHaveLength(14);
-    expect(result.results.filter((item) => !item.pass)).toEqual([]);
-    expect(result.networkCalls).toBe(0);
-    expect(result.returnReplacements).toBe(1);
-    console.log(stdout.trim());
-  } finally {
-    clearTimeout(watchdog);
-    if (child.exitCode === null) child.kill();
-    await child.exited;
-  }
-}, 30_000);
+for (const mode of ["controller", "page"] as const)
+  test(`${mode} preserves search dispatch and generation-owned remote loading`, async () => {
+    const target = new URL("./SearchPage.tsx", import.meta.url).pathname;
+    const controller = new URL("./searchResults.ts", import.meta.url).pathname;
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--conditions=browser",
+        "--eval",
+        childSource
+          .replace("__TARGET__", JSON.stringify(target))
+          .replace("__CONTROLLER__", JSON.stringify(controller))
+          .replace("__MODE__", JSON.stringify(mode)),
+      ],
+      {
+        cwd: new URL("../../", import.meta.url).pathname,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const watchdog = setTimeout(() => child.kill(), 20_000);
+    try {
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ stdout, stderr, exit }).toMatchObject({ exit: 0 });
+      const result = JSON.parse(stdout) as {
+        results: { name: string; pass: boolean; message?: string }[];
+        networkCalls: number;
+        returnReplacements: number;
+        mode: string;
+      };
+      expect(result.results).toHaveLength(14);
+      expect(result.results.filter((item) => !item.pass)).toEqual([]);
+      expect(result.networkCalls).toBe(0);
+      expect(result.returnReplacements).toBe(mode === "page" ? 1 : 0);
+      expect(result.mode).toBe(mode);
+      console.log(stdout.trim());
+    } finally {
+      clearTimeout(watchdog);
+      if (child.exitCode === null) child.kill();
+      await child.exited;
+    }
+  }, 30_000);
