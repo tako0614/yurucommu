@@ -51,6 +51,7 @@ interface TimelinePostModalProps {
   onClose: () => void;
   onSubmitSuccess: () => void;
   draftNotice: string | null;
+  canEditDraft: boolean;
   draftRecoveryNeeded: boolean;
   legacyDraftAvailable?: boolean;
   legacyExportError?: string | null;
@@ -402,10 +403,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
             </Show>
             {/* Native disabled descendants cover even an already-open emoji panel.
               The toolbar below has its own fieldset with the same rule. */}
-            <fieldset
-              disabled={props.posting || props.draftRecoveryNeeded}
-              class="contents"
-            >
+            <fieldset disabled={!props.canEditDraft} class="contents">
               {/* Modal Content */}
               <div class="p-4">
                 <Show when={props.submitError}>
@@ -636,10 +634,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
             </fieldset>
           </div>
 
-          <fieldset
-            disabled={props.posting || props.draftRecoveryNeeded}
-            class="contents"
-          >
+          <fieldset disabled={!props.canEditDraft} class="contents">
             {/* Modal Footer */}
             <div class="flex shrink-0 items-center gap-2 px-4 py-3 border-t border-neutral-800">
               {/* The server accepts JPEG/PNG/GIF/WebP images and MP4/WebM

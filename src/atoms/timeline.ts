@@ -359,6 +359,9 @@ export const postDraftRecoveryNeededAtom = atom(
   (get) => get(postDraftRecoveryRequestedAtom) || get(postDraftWriteFailedAtom),
   (_get, set, needed: boolean) => set(postDraftRecoveryRequestedAtom, needed),
 );
+export const canEditPostDraftAtom = atom(
+  (get) => !get(postingAtom) && !get(postDraftRecoveryNeededAtom),
+);
 const acknowledgedDraftAtom = compositionField("acknowledged");
 export const recoverPostDraftAtom = atom(null, (get, set) => {
   const stored = postDraft.read(get);
@@ -1585,7 +1588,7 @@ export const reuploadMediaAtom = atom(null, async (get, set, index: number) => {
 });
 
 export const removeMediaAtom = atom(null, (get, set, index: number) => {
-  if (get(postingAtom) || get(postDraftRecoveryNeededAtom)) return;
+  if (!get(canEditPostDraftAtom)) return;
   set(uploadedMediaAtom, (prev) => {
     const media = prev[index];
     if (media?.preview) URL.revokeObjectURL(media.preview);
@@ -1597,7 +1600,7 @@ export const removeMediaAtom = atom(null, (get, set, index: number) => {
 export const setMediaAltAtom = atom(
   null,
   (get, set, payload: { index: number; alt: string }) => {
-    if (get(postingAtom) || get(postDraftRecoveryNeededAtom)) return;
+    if (!get(canEditPostDraftAtom)) return;
     set(uploadedMediaAtom, (prev) =>
       prev.map((m, i) =>
         i === payload.index ? { ...m, name: payload.alt } : m,
