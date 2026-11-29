@@ -11,6 +11,7 @@ import { tAtom } from "../../atoms/i18n.ts";
 import { createScopeOpenAtom } from "../../atoms/shell.ts";
 import { PERSONAL_SCOPE } from "../../atoms/scope.ts";
 import {
+  canEditPostDraftAtom,
   closePostModalAtom,
   closeSubmittedPostModalAtom,
   recoverPostDraftAtom,
@@ -65,6 +66,7 @@ export function GlobalPostComposer() {
   const [postVisibility, setPostVisibility] = useAtom(postVisibilityAtom);
   const posting = useAtomValue(postingAtom);
   const draftRecoveryNeeded = useAtomValue(postDraftRecoveryNeededAtom);
+  const canEditDraft = useAtomValue(canEditPostDraftAtom);
   const explicitDraftNotice = useAtomValue(postDraftNoticeAtom);
   const draftWriteFailed = useAtomValue(postDraftWriteFailedAtom);
   const legacyDraftAvailable = useAtomValue(legacyPostDraftAvailableAtom);
@@ -185,16 +187,15 @@ export function GlobalPostComposer() {
             scope={PERSONAL_SCOPE}
             postContent={postContent()}
             onPostContentChange={(value) => {
-              if (!posting() && !draftRecoveryNeeded()) setPostContent(value);
+              if (canEditDraft()) setPostContent(value);
             }}
             postSummary={postSummary()}
             onPostSummaryChange={(value) => {
-              if (!posting() && !draftRecoveryNeeded()) setPostSummary(value);
+              if (canEditDraft()) setPostSummary(value);
             }}
             postVisibility={postVisibility()}
             onPostVisibilityChange={(value) => {
-              if (!posting() && !draftRecoveryNeeded())
-                setPostVisibility(value);
+              if (canEditDraft()) setPostVisibility(value);
             }}
             placeholder={t()("posts.placeholder")}
             submitLabel={t()("posts.post")}
@@ -202,6 +203,7 @@ export function GlobalPostComposer() {
             onClose={handleClose}
             onSubmitSuccess={doCloseSubmittedPostModal}
             draftNotice={draftNotice()}
+            canEditDraft={canEditDraft()}
             draftRecoveryNeeded={draftRecoveryNeeded()}
             legacyDraftAvailable={legacyDraftAvailable()}
             legacyExportError={

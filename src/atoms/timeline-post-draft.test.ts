@@ -678,6 +678,7 @@ test("a retired A ACK cannot clear B storage or release B's in-flight post", asy
       const sendingA = store.set(timeline.createPostAtom, a);
       await arrivedA.promise;
       expect(store.get(timeline.postingAtom)).toBe(true);
+      expect(store.get(timeline.canEditPostDraftAtom)).toBe(false);
       const bob = {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
@@ -687,6 +688,7 @@ test("a retired A ACK cannot clear B storage or release B's in-flight post", asy
       expect(store.get(timeline.postContentAtom)).toBe("");
       expect(store.get(timeline.postingAtom)).toBe(false);
       expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(timeline.canEditPostDraftAtom)).toBe(true);
       store.set(timeline.postContentAtom, b.content);
       store.set(timeline.postSummaryAtom, b.summary);
       store.set(timeline.postVisibilityAtom, b.visibility);
@@ -791,6 +793,7 @@ test("returning to A preserves its acknowledged-but-unrecovered draft guard", as
       expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
       expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
       expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(false);
+      expect(store.get(timeline.canEditPostDraftAtom)).toBe(false);
       store.set(auth.actorAtom, {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
@@ -804,6 +807,7 @@ test("returning to A preserves its acknowledged-but-unrecovered draft guard", as
       storage.denyReads = false;
       store.set(timeline.recoverPostDraftAtom);
       expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(timeline.canEditPostDraftAtom)).toBe(true);
       expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
       expect(storage.draftBytes()).toEqual(originalBytes);
     },
