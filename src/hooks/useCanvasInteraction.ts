@@ -18,12 +18,7 @@
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "solid-js/jsx-runtime";
-import {
-  DrawingLayer,
-  DrawingPath,
-  Layer,
-  StoryCanvas,
-} from "../lib/story-canvas.ts";
+import type { DrawingPath, Layer, StoryCanvas } from "../lib/story-canvas.ts";
 import {
   applySnap as applySnapImpl,
   calculateSnapGuides as calculateSnapGuidesImpl,
@@ -155,9 +150,7 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
       const canvasPos = displayToCanvas(clientX, clientY);
 
       // Find or create drawing layer
-      let drawingLayer = canvas
-        .getLayers()
-        .find((l) => l.type === "drawing") as DrawingLayer | undefined;
+      let drawingLayer = canvas.getLayers().find((l) => l.type === "drawing");
       if (!drawingLayer) {
         drawingLayer = canvas.createDrawingLayer();
         canvas.addLayer(drawingLayer);
@@ -265,8 +258,8 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
         y: canvasPos.y,
       });
 
-      const drawingLayer = canvas.getLayer(drawingLayerIdRef) as DrawingLayer;
-      if (drawingLayer) {
+      const drawingLayer = canvas.getLayer(drawingLayerIdRef);
+      if (drawingLayer?.type === "drawing") {
         const paths = [...drawingLayer.paths];
         const pathIndex = paths.findIndex((p) => p === currentDrawingPath);
         if (pathIndex === -1) {
@@ -274,7 +267,7 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
         } else {
           paths[pathIndex] = currentDrawingPath;
         }
-        canvas.updateLayer(drawingLayerIdRef, { paths });
+        canvas.setDrawingPaths(drawingLayerIdRef, paths);
         onUpdate();
       }
     } else if (
@@ -417,12 +410,12 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
       drawingLayerIdRef &&
       canvas
     ) {
-      const drawingLayer = canvas.getLayer(drawingLayerIdRef) as DrawingLayer;
-      if (drawingLayer) {
+      const drawingLayer = canvas.getLayer(drawingLayerIdRef);
+      if (drawingLayer?.type === "drawing") {
         const paths = [...drawingLayer.paths];
         if (!paths.includes(currentDrawingPath)) {
           paths.push(currentDrawingPath);
-          canvas.updateLayer(drawingLayerIdRef, { paths });
+          canvas.setDrawingPaths(drawingLayerIdRef, paths);
         }
         onUpdate();
       }
@@ -460,10 +453,10 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
     const canvas = opts.canvas;
     if (!canvas || !drawingLayerIdRef || !canEdit()) return;
 
-    const drawingLayer = canvas.getLayer(drawingLayerIdRef) as DrawingLayer;
-    if (drawingLayer && drawingLayer.paths.length > 0) {
+    const drawingLayer = canvas.getLayer(drawingLayerIdRef);
+    if (drawingLayer?.type === "drawing" && drawingLayer.paths.length > 0) {
       const paths = drawingLayer.paths.slice(0, -1);
-      canvas.updateLayer(drawingLayerIdRef, { paths });
+      canvas.setDrawingPaths(drawingLayerIdRef, paths);
       onUpdate();
     }
   };

@@ -25,7 +25,9 @@ import {
   CANVAS_WIDTH,
   type BackgroundFill,
   type BackgroundLayer,
+  type BaseLayer,
   type DrawingLayer,
+  type DrawingPath,
   type ImageFilter,
   type Layer,
   type MediaLayer,
@@ -198,6 +200,29 @@ function generateLayerId(): string {
   return `layer_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 }
 
+type NewLayer = {
+  [Variant in Layer as Variant["type"]]: Omit<Variant, "id" | "zIndex">;
+}[Layer["type"]] & { id?: string };
+
+type ImmutableLayerFields = { id?: never; type?: never };
+type LayerChanges = Partial<
+  Pick<BaseLayer, "x" | "y" | "width" | "height" | "rotation" | "zIndex">
+> &
+  ImmutableLayerFields;
+type TextLayerChanges = Pick<
+  TextLayer,
+  | "content"
+  | "fontFamily"
+  | "fontSize"
+  | "fontWeight"
+  | "fontStyle"
+  | "color"
+  | "backgroundColor"
+  | "textAlign"
+  | "stroke"
+> &
+  ImmutableLayerFields;
+
 /**
  * Story Canvas class
  * Manages all layers and rendering
@@ -254,22 +279,56 @@ export class StoryCanvas {
   }
 
   // Add layer
-  addLayer(layer: Omit<Layer, "id" | "zIndex"> & { id?: string }): Layer {
+  addLayer(layer: NewLayer): Layer {
     const maxZIndex = Math.max(0, ...this.layers.map((l) => l.zIndex));
-    const newLayer = {
+    const newLayer: Layer = {
       ...layer,
       id: layer.id || generateLayerId(),
       zIndex: maxZIndex + 1,
-    } as Layer;
+    };
     this.layers.push(newLayer);
     return newLayer;
   }
 
   // Update layer
-  updateLayer(id: string, updates: Partial<Layer>): void {
+  updateLayer(id: string, updates: LayerChanges): void {
     const index = this.layers.findIndex((l) => l.id === id);
-    if (index !== -1) {
-      this.layers[index] = { ...this.layers[index], ...updates } as Layer;
+    const layer = this.layers[index];
+    if (!layer) return;
+    const {
+      x = layer.x,
+      y = layer.y,
+      width = layer.width,
+      height = layer.height,
+      rotation = layer.rotation,
+      zIndex = layer.zIndex,
+    } = updates;
+    this.layers[index] = { ...layer, x, y, width, height, rotation, zIndex };
+  }
+
+  updateTextLayer(id: string, updates: TextLayerChanges): void {
+    const index = this.layers.findIndex((l) => l.id === id);
+    const layer = this.layers[index];
+    if (layer?.type !== "text") return;
+    this.layers[index] = {
+      ...layer,
+      content: updates.content,
+      fontFamily: updates.fontFamily,
+      fontSize: updates.fontSize,
+      fontWeight: updates.fontWeight,
+      fontStyle: updates.fontStyle,
+      color: updates.color,
+      backgroundColor: updates.backgroundColor,
+      textAlign: updates.textAlign,
+      stroke: updates.stroke,
+    };
+  }
+
+  setDrawingPaths(id: string, paths: DrawingPath[]): void {
+    const index = this.layers.findIndex((l) => l.id === id);
+    const layer = this.layers[index];
+    if (layer?.type === "drawing") {
+      this.layers[index] = { ...layer, paths };
     }
   }
 

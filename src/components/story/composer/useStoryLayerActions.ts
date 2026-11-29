@@ -80,13 +80,6 @@ export function useStoryLayerActions(opts: UseStoryLayerActionsOptions) {
     return layer;
   };
 
-  const handleUpdateLayer = (updates: Partial<Layer>) => {
-    if (!opts.storyCanvas || !opts.selectedLayerId) return;
-
-    opts.storyCanvas.updateLayer(opts.selectedLayerId, updates);
-    opts.onUpdate();
-  };
-
   const handleMoveLayer = (dx: number, dy: number, layerId?: string) => {
     const layer = resolveLayer(layerId);
     if (!opts.storyCanvas || !layer) return;
@@ -145,7 +138,6 @@ export function useStoryLayerActions(opts: UseStoryLayerActionsOptions) {
   };
 
   return {
-    handleUpdateLayer,
     handleMoveLayer,
     handleResizeLayer,
     handleRotateLayer,
