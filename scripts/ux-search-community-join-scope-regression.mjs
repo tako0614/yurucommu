@@ -1,4 +1,4 @@
-// Exercise the actual SearchPage registry with isolated synthetic stores only.
+// Exercise the actual join registry with isolated synthetic stores only.
 import { createStore } from "jotai/vanilla";
 import ts from "typescript";
 
@@ -40,14 +40,28 @@ Bun.plugin({
       // Exercise the actual callback, not a separately implemented model.
       const refresh = matches[0].initializer.getText(parsed);
       return {
-        contents: `${source}\nexport { pendingSearchJoinsAtom, pendingSearchJoinOriginalsAtom, searchJoinReceiptsAtom, searchLikeSubscriptions, beginSearchLike, settleSearchLikeWhenReady, endSearchLike, rememberSearchJoinReceipt, searchJoinScopeReadAtom };\nexport const __probeActualRefresh = (store, language, setToasts) => (${refresh});`,
+        contents: `${source}\nexport { settleSearchLikeWhenReady };\nexport const __probeActualRefresh = (store, language, setToasts) => (${refresh});`,
         loader: "tsx",
       };
     });
+    build.onLoad(
+      { filter: /searchCommunityJoinRegistry\.ts$/ },
+      async (args) => ({
+        contents: `${await Bun.file(args.path).text()}\nexport { joinSubscriptions };`,
+        loader: "ts",
+      }),
+    );
   },
 });
 
-const registry = await import("../src/pages/SearchPage.tsx");
+const page = await import("../src/pages/SearchPage.tsx");
+const registry = await import("../src/pages/searchCommunityJoinRegistry.ts");
+const begin = (store, id, _kind, name, label) =>
+  registry.beginSearchCommunityJoin(store, {
+    id,
+    name: name ?? "",
+    label: label ?? name ?? "",
+  });
 const auth = await import("../src/atoms/auth.ts");
 const scope = await import("../src/atoms/scope.ts");
 const plugin = await import("../src/lib/plugin.ts");
@@ -83,13 +97,7 @@ const make = () => {
 };
 const first = make();
 const second = make();
-const original = registry.beginSearchLike(
-  first,
-  "group-a",
-  "join",
-  "alpha",
-  "Original Alpha",
-);
+const original = begin(first, "group-a", "join", "alpha", "Original Alpha");
 check("join begins in original scope", original?.sameScope());
 check(
   "in-flight metadata contains the original target",
@@ -100,26 +108,23 @@ check(
 );
 check(
   "same target cannot be sent again after remount",
-  !registry.beginSearchLike(first, "group-a", "join", "alpha"),
+  !begin(first, "group-a", "join", "alpha"),
 );
 check(
   "a different id cannot resend the same original endpoint while it is in flight",
-  !registry.beginSearchLike(first, "replacement-a", "join", "alpha"),
+  !begin(first, "replacement-a", "join", "alpha"),
 );
-check(
-  "missing original name cannot be sent",
-  !registry.beginSearchLike(first, "group-c", "join"),
-);
-const other = registry.beginSearchLike(first, "group-b", "join", "beta");
-const separate = registry.beginSearchLike(second, "group-a", "join", "alpha");
+check("missing original name cannot be sent", !begin(first, "group-c", "join"));
+const other = begin(first, "group-b", "join", "beta");
+const separate = begin(second, "group-a", "join", "alpha");
 check(
   "another target and another provider remain independent",
   other && separate,
 );
-registry.endSearchLike(first, { ...original, token: Symbol() });
+registry.endSearchCommunityJoin(first, { ...original, token: Symbol() });
 check(
   "wrong token cannot release an in-flight original",
-  !registry.beginSearchLike(first, "group-a", "join", "alpha"),
+  !begin(first, "group-a", "join", "alpha"),
 );
 check(
   "wrong token cannot remove the original identity",
@@ -131,8 +136,13 @@ check(
   "same identity refresh preserves the original scope",
   original.sameScope(),
 );
+registry.rememberSearchJoinReceipt(first, original, "renamed", "joined");
+check(
+  "a different name cannot become the original target receipt",
+  !first.get(registry.searchJoinReceiptsAtom).has(original.key),
+);
 registry.rememberSearchJoinReceipt(first, original, "alpha", "unconfirmed");
-registry.endSearchLike(first, original);
+registry.endSearchCommunityJoin(first, original);
 const receipt = first.get(registry.searchJoinReceiptsAtom).get(original.key);
 check(
   "unknown receipt keeps only the original target",
@@ -145,58 +155,75 @@ check(
 );
 check(
   "unknown receipt prevents a blind retry after remount",
-  !registry.beginSearchLike(first, "group-a", "join", "renamed"),
+  !begin(first, "group-a", "join", "renamed"),
 );
 check(
   "an unknown original blocks a different id using the same endpoint name",
-  !registry.beginSearchLike(first, "replacement-a", "join", "alpha"),
+  !begin(first, "replacement-a", "join", "alpha"),
 );
 check(
   "receipt keeps scope tracking live",
-  registry.searchLikeSubscriptions.has(first),
+  registry.joinSubscriptions.has(first),
 );
 check(
   "an unconfirmed receipt remains tied to the original target",
   first.get(registry.searchJoinReceiptsAtom).get(original.key) === receipt,
 );
+check(
+  "the original target can be looked up only through the current scope",
+  registry.searchJoinReceipt(
+    first.get(registry.searchJoinReceiptsAtom),
+    original.key,
+  ) === receipt &&
+    registry.currentSearchJoinReceipt(first, receipt) &&
+    registry.hasOtherSearchJoinWithName(
+      first.get(registry.pendingSearchJoinOriginalsAtom),
+      first.get(registry.searchJoinReceiptsAtom),
+      "replacement-a",
+      "alpha",
+    ) &&
+    registry
+      .missingSearchJoinOriginals(
+        first.get(registry.pendingSearchJoinOriginalsAtom),
+        first.get(registry.searchJoinReceiptsAtom),
+        new Set(),
+      )
+      .some((item) => item.id === "group-a" && item.status === "unconfirmed"),
+);
 first.set(auth.selectedInstanceIdAtom, "instance-b");
 first.set(auth.selectedInstanceIdAtom, "instance-a");
 check(
   "instance ABA invalidates the original receipt",
-  first.get(registry.searchJoinReceiptsAtom).size === 0 && !receipt.sameScope(),
+  first.get(registry.searchJoinReceiptsAtom).size === 0 &&
+    !receipt.sameScope() &&
+    !registry.currentSearchJoinReceipt(first, receipt) &&
+    registry.searchJoinReceipt(
+      first.get(registry.searchJoinReceiptsAtom),
+      original.key,
+    ) === null,
 );
-registry.endSearchLike(first, other);
-registry.endSearchLike(second, separate);
+registry.endSearchCommunityJoin(first, other);
+registry.endSearchCommunityJoin(second, separate);
 check(
   "settled operations release tracking",
-  !registry.searchLikeSubscriptions.has(first) &&
-    !registry.searchLikeSubscriptions.has(second),
+  !registry.joinSubscriptions.has(first) &&
+    !registry.joinSubscriptions.has(second),
 );
 
 const completed = make();
-const firstJoin = registry.beginSearchLike(
-  completed,
-  "group-a",
-  "join",
-  "alpha",
-);
+const firstJoin = begin(completed, "group-a", "join", "alpha");
 registry.rememberSearchJoinReceipt(completed, firstJoin, "alpha", "joined");
 const joinedReceipt = completed
   .get(registry.searchJoinReceiptsAtom)
   .get(firstJoin.key);
 check(
   "joined history cannot be replaced while its original lock is held",
-  !registry.beginSearchLike(completed, "group-a", "join", "alpha") &&
+  !begin(completed, "group-a", "join", "alpha") &&
     completed.get(registry.searchJoinReceiptsAtom).get(firstJoin.key) ===
       joinedReceipt,
 );
-registry.endSearchLike(completed, firstJoin);
-const deliberateJoin = registry.beginSearchLike(
-  completed,
-  "group-a",
-  "join",
-  "alpha",
-);
+registry.endSearchCommunityJoin(completed, firstJoin);
+const deliberateJoin = begin(completed, "group-a", "join", "alpha");
 check(
   "a deliberate new join replaces terminal history only after acquiring its lock",
   !!deliberateJoin &&
@@ -210,21 +237,18 @@ registry.rememberSearchJoinReceipt(
   "alpha",
   "unconfirmed",
 );
-registry.endSearchLike(completed, deliberateJoin);
+registry.endSearchCommunityJoin(completed, deliberateJoin);
 check(
   "a later unknown result cannot reuse the terminal-history exception",
-  !registry.beginSearchLike(completed, "group-a", "join", "alpha"),
+  !begin(completed, "group-a", "join", "alpha"),
 );
 
 const loading = make();
-const held = registry.beginSearchLike(loading, "group-a", "join", "alpha");
+const held = begin(loading, "group-a", "join", "alpha");
 loading.set(auth.instancesLoadingAtom, true);
-check(
-  "loading refuses a new join",
-  !registry.beginSearchLike(loading, "group-b", "join", "beta"),
-);
+check("loading refuses a new join", !begin(loading, "group-b", "join", "beta"));
 let delivered = 0;
-const pending = registry.settleSearchLikeWhenReady(
+const pending = page.settleSearchLikeWhenReady(
   loading,
   held.sameScope,
   () => delivered++,
@@ -232,17 +256,16 @@ const pending = registry.settleSearchLikeWhenReady(
 await Promise.resolve();
 check(
   "observed loading holds the outcome and pending lock",
-  delivered === 0 &&
-    !registry.beginSearchLike(loading, "group-a", "join", "alpha"),
+  delivered === 0 && !begin(loading, "group-a", "join", "alpha"),
 );
 loading.set(auth.instancesLoadingAtom, false);
 await pending;
 check("unchanged scope receives the original outcome once", delivered === 1);
-registry.endSearchLike(loading, held);
-const stale = registry.beginSearchLike(loading, "group-c", "join", "gamma");
+registry.endSearchCommunityJoin(loading, held);
+const stale = begin(loading, "group-c", "join", "gamma");
 loading.set(auth.instancesLoadingAtom, true);
 let staleDelivered = 0;
-const stalePending = registry.settleSearchLikeWhenReady(
+const stalePending = page.settleSearchLikeWhenReady(
   loading,
   stale.sameScope,
   () => staleDelivered++,
@@ -262,13 +285,8 @@ check(
   staleDelivered === 0 &&
     loading.get(registry.searchJoinReceiptsAtom).size === 0,
 );
-registry.endSearchLike(loading, stale);
-const changedUrl = registry.beginSearchLike(
-  loading,
-  "group-d",
-  "join",
-  "delta",
-);
+registry.endSearchCommunityJoin(loading, stale);
+const changedUrl = begin(loading, "group-d", "join", "delta");
 registry.rememberSearchJoinReceipt(loading, changedUrl, "delta", "pending");
 prefix = "http://two.local";
 check(
@@ -279,12 +297,12 @@ check(
       .get(changedUrl.key)
       ?.sameScope(),
 );
-registry.endSearchLike(loading, changedUrl);
+registry.endSearchCommunityJoin(loading, changedUrl);
 loading.set(auth.actorAtom, { ap_id: "actor-b" });
 check(
   "scope change clears receipt and releases tracking",
   loading.get(registry.searchJoinReceiptsAtom).size === 0 &&
-    !registry.searchLikeSubscriptions.has(loading),
+    !registry.joinSubscriptions.has(loading),
 );
 
 // Use the SDK's actual GET and the component's extracted callback, replacing
@@ -296,12 +314,7 @@ console.error = () => {};
 async function readScenario({ change, reject, loading: waitForSelection }) {
   readOrigin = "http://read-one.local";
   const store = make();
-  const attempt = registry.beginSearchLike(
-    store,
-    "group-read",
-    "join",
-    "read-name",
-  );
+  const attempt = begin(store, "group-read", "join", "read-name");
   const token = Symbol();
   store.set(registry.searchJoinScopeReadAtom, token);
   const oldRows = [{ ap_id: "original-scope-sentinel" }];
@@ -319,7 +332,7 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
       rejectRead = reject;
     });
   };
-  const callback = registry.__probeActualRefresh(
+  const callback = page.__probeActualRefresh(
     store,
     () => "en",
     (update) => {
@@ -354,7 +367,7 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
     oldRowsPreserved: store.get(scope.scopeCommunitiesAtom) === oldRows,
     toasts: toastList.length,
   };
-  registry.endSearchLike(store, attempt);
+  registry.endSearchCommunityJoin(store, attempt);
   return result;
 }
 try {
@@ -390,7 +403,8 @@ try {
 console.log(
   JSON.stringify(
     {
-      scope: "actual SearchPage registry; synthetic identity and transport",
+      scope:
+        "actual join registry and SearchPage read callback; synthetic identity and transport",
       checks,
     },
     null,
