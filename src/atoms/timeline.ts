@@ -969,53 +969,56 @@ export const loadTimelineAtom = atom(null, async (get, set) => {
   }
 });
 
-export const loadMoreTimelineAtom = atom(null, async (get, set) => {
+// Both feeds share the older-page lifecycle. Keep its ticket, bookmark read,
+// cursor, and identity fences together so either feed cannot publish a page
+// (or an error) after its request has lost ownership.
+async function loadOlderFeedPage(
+  get: Getter,
+  set: Setter,
+  kind: HomeFeedTab,
+): Promise<void> {
+  const requestsAtom =
+    kind === "all" ? timelineRequestsAtom : followingRequestsAtom;
+  const postsAtom = kind === "all" ? timelinePostsAtom : followingPostsAtom;
+  const loadingMoreAtom =
+    kind === "all" ? timelineLoadingMoreAtom : followingLoadingMoreAtom;
+  const hasMoreAtom =
+    kind === "all" ? timelineHasMoreAtom : followingHasMoreAtom;
+  const cursorAtom = kind === "all" ? timelineCursorAtom : followingCursorAtom;
+  const bookmarkReadsAtom =
+    kind === "all" ? unifiedBookmarkReadsAtom : followingBookmarkReadsAtom;
   const requestIdentityMarker = get(feedIdentityMarkerAtom);
-  const loadingMore = get(timelineLoadingMoreAtom);
-  const hasMore = get(timelineHasMoreAtom);
-  const cursor = get(timelineCursorAtom);
+  const loadingMore = get(loadingMoreAtom);
+  const hasMore = get(hasMoreAtom);
+  const cursor = get(cursorAtom);
   // No server cursor means there is no defined "next older" boundary to resume
   // from — stop rather than refetch the head (which would re-serve page 1).
-  if (
-    loadingMore ||
-    get(timelineRequestsAtom).pager !== null ||
-    !hasMore ||
-    !cursor
-  )
+  if (loadingMore || get(requestsAtom).pager !== null || !hasMore || !cursor)
     return;
 
-  const community = get(scopeQueryAtom)?.community;
+  const community = kind === "all" ? get(scopeQueryAtom)?.community : undefined;
   const ticket = {};
-  const gen = get(timelineRequestsAtom).generation;
-  set(timelineRequestsAtom, { generation: gen, pager: ticket });
-  set(timelineLoadingMoreAtom, true);
+  const gen = get(requestsAtom).generation;
+  set(requestsAtom, { generation: gen, pager: ticket });
+  set(loadingMoreAtom, true);
   const ownsPager = () => {
-    const active = get(timelineRequestsAtom);
+    const active = get(requestsAtom);
     return active.generation === gen && active.pager === ticket;
   };
-  const bookmarkRead = beginFeedBookmarkRead(
-    get,
-    set,
-    unifiedBookmarkReadsAtom,
-  );
+  const bookmarkRead = beginFeedBookmarkRead(get, set, bookmarkReadsAtom);
+  const ownsPage = () =>
+    ownsPager() &&
+    ownsBookmarkRead(get, bookmarkRead) &&
+    (kind !== "all" || community === get(scopeQueryAtom)?.community) &&
+    get(cursorAtom) === cursor;
   try {
-    const page = await fetchTimeline({
-      limit: 20,
-      // The server-issued composite cursor — NOT lastPost.ap_id, which decodes
-      // as a legacy published-only cursor that matches every row (the feed would
-      // re-serve page 1 forever and stall).
-      before: cursor,
-      community,
-    });
-    // A full reload (e.g. filter switch) happened mid-flight → these are the
-    // previous scope's next page; do not append them onto the new feed.
-    if (
-      !ownsPager() ||
-      !ownsBookmarkRead(get, bookmarkRead) ||
-      community !== get(scopeQueryAtom)?.community ||
-      get(timelineCursorAtom) !== cursor
-    )
-      return;
+    // Echo the server-issued composite cursor, never a post's ap_id: a bare
+    // ap_id decodes as a legacy cursor and can re-serve page 1 forever.
+    const page =
+      kind === "all"
+        ? await fetchTimeline({ limit: 20, before: cursor, community })
+        : await fetchFollowingTimeline({ limit: 20, before: cursor });
+    if (!ownsPage()) return;
     if (page.posts.length > 0) {
       // Cap the in-memory feed: the IntersectionObserver auto-fires load-more on
       // scroll, so an unbounded append would grow the live <For> DOM, memory, and
@@ -1028,42 +1031,40 @@ export const loadMoreTimelineAtom = atom(null, async (get, set) => {
         get,
         bookmarkRead,
         page.posts,
-        get(timelinePostsAtom),
+        get(postsAtom),
       )!;
       const survivingPage = reconciled.filter(
         (post) => !get(deletedTimelinePostIdsAtom).has(post.ap_id),
       );
-      const merged = [...get(timelinePostsAtom), ...survivingPage];
+      const merged = [...get(postsAtom), ...survivingPage];
       set(
-        timelinePostsAtom,
+        postsAtom,
         merged.length > MAX_TIMELINE_POSTS
           ? merged.slice(-MAX_TIMELINE_POSTS)
           : merged,
       );
     }
-    set(timelineCursorAtom, page.nextCursor);
-    set(timelineHasMoreAtom, page.hasMore);
+    set(cursorAtom, page.nextCursor);
+    set(hasMoreAtom, page.hasMore);
   } catch (e) {
-    if (
-      !ownsPager() ||
-      !ownsBookmarkRead(get, bookmarkRead) ||
-      community !== get(scopeQueryAtom)?.community ||
-      get(timelineCursorAtom) !== cursor
-    )
-      return;
+    if (!ownsPage()) return;
     console.error("Failed to load more:", e);
     pushToast(toastWriter(set), get(tAtom)("common.loadFailed"), {
       kind: "error",
     });
   } finally {
-    finishFeedBookmarkRead(get, set, unifiedBookmarkReadsAtom, bookmarkRead);
+    finishFeedBookmarkRead(get, set, bookmarkReadsAtom, bookmarkRead);
     if (ownsPager()) {
-      set(timelineRequestsAtom, { generation: gen, pager: null });
+      set(requestsAtom, { generation: gen, pager: null });
       if (requestIdentityMarker === get(feedIdentityMarkerAtom))
-        set(timelineLoadingMoreAtom, false);
+        set(loadingMoreAtom, false);
     }
   }
-});
+}
+
+export const loadMoreTimelineAtom = atom(null, (get, set) =>
+  loadOlderFeedPage(get, set, "all"),
+);
 
 // Following keeps its own store-scoped generation and active pager ticket.
 // Full (re)load of the following-only feed. Mirrors loadTimelineAtom minus the
@@ -1141,83 +1142,9 @@ export const loadFollowingTimelineAtom = atom(null, async (get, set) => {
   }
 });
 
-// Older-page append for the following feed. Same cursor semantics and
-// in-memory cap as loadMoreTimelineAtom.
-export const loadMoreFollowingTimelineAtom = atom(null, async (get, set) => {
-  const requestIdentityMarker = get(feedIdentityMarkerAtom);
-  const loadingMore = get(followingLoadingMoreAtom);
-  const hasMore = get(followingHasMoreAtom);
-  const cursor = get(followingCursorAtom);
-  if (
-    loadingMore ||
-    get(followingRequestsAtom).pager !== null ||
-    !hasMore ||
-    !cursor
-  )
-    return;
-
-  const ticket = {};
-  const gen = get(followingRequestsAtom).generation;
-  set(followingRequestsAtom, { generation: gen, pager: ticket });
-  set(followingLoadingMoreAtom, true);
-  const ownsPager = () => {
-    const active = get(followingRequestsAtom);
-    return active.generation === gen && active.pager === ticket;
-  };
-  const bookmarkRead = beginFeedBookmarkRead(
-    get,
-    set,
-    followingBookmarkReadsAtom,
-  );
-  try {
-    const page = await fetchFollowingTimeline({ limit: 20, before: cursor });
-    // A full reload happened mid-flight → do not append a stale older page.
-    if (
-      !ownsPager() ||
-      !ownsBookmarkRead(get, bookmarkRead) ||
-      get(followingCursorAtom) !== cursor
-    )
-      return;
-    if (page.posts.length > 0) {
-      const reconciled = reconcileBookmarkRead(
-        get,
-        bookmarkRead,
-        page.posts,
-        get(followingPostsAtom),
-      )!;
-      const survivingPage = reconciled.filter(
-        (post) => !get(deletedTimelinePostIdsAtom).has(post.ap_id),
-      );
-      const merged = [...get(followingPostsAtom), ...survivingPage];
-      set(
-        followingPostsAtom,
-        merged.length > MAX_TIMELINE_POSTS
-          ? merged.slice(-MAX_TIMELINE_POSTS)
-          : merged,
-      );
-    }
-    set(followingCursorAtom, page.nextCursor);
-    set(followingHasMoreAtom, page.hasMore);
-  } catch (e) {
-    if (
-      !ownsPager() ||
-      !ownsBookmarkRead(get, bookmarkRead) ||
-      get(followingCursorAtom) !== cursor
-    )
-      return;
-    console.error("Failed to load more:", e);
-    pushToast(toastWriter(set), get(tAtom)("common.loadFailed"), {
-      kind: "error",
-    });
-  } finally {
-    finishFeedBookmarkRead(get, set, followingBookmarkReadsAtom, bookmarkRead);
-    if (ownsPager()) {
-      set(followingRequestsAtom, { generation: gen, pager: null });
-      if (requestIdentityMarker === get(feedIdentityMarkerAtom))
-        set(followingLoadingMoreAtom, false);
-    }
-  }
-});
+export const loadMoreFollowingTimelineAtom = atom(null, (get, set) =>
+  loadOlderFeedPage(get, set, "following"),
+);
 
 export const loadStoriesAtom = atom(null, async (get, set) => {
   const marker = get(feedIdentityMarkerAtom);

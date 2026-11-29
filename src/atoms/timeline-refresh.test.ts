@@ -138,6 +138,55 @@ async function fixture(kind: "unified" | "following") {
 }
 
 for (const kind of ["unified", "following"] as const) {
+  for (const outcome of ["success", "failure"] as const) {
+    test(`${kind} older page keeps its own scope rule across a scope-only switch: ${outcome}`, async () => {
+      const f = await fixture(kind);
+      const { inhabitedScopeAtom } = await import("./scope.ts");
+      const { lane, store, requests, start, waitForRequests, toastsAtom } = f;
+      const scope = (name: string) => ({
+        kind: "community" as const,
+        ap_id: `https://example.test/ap/communities/${name}`,
+        name,
+        display_name: name,
+        member_role: "member" as const,
+      });
+      try {
+        store.set(inhabitedScopeAtom, scope("a"));
+        store.set(lane.posts, [post("retained-head")]);
+        store.set(lane.cursor, "a-cursor");
+        const older = start(lane.more);
+        await waitForRequests(1);
+        expect(requests[0].url.searchParams.get("community")).toBe(
+          kind === "unified" ? scope("a").ap_id : null,
+        );
+        store.set(inhabitedScopeAtom, scope("b"));
+        if (outcome === "success")
+          requests[0].resolve(page([post("a-older")], "next-cursor", false));
+        else requests[0].reject(new Error("scope A older page failed"));
+        await older;
+        expect(store.get(lane.posts).map((row) => row.content)).toEqual(
+          kind === "following" && outcome === "success"
+            ? ["retained-head", "a-older"]
+            : ["retained-head"],
+        );
+        expect(store.get(lane.cursor)).toBe(
+          kind === "following" && outcome === "success"
+            ? "next-cursor"
+            : "a-cursor",
+        );
+        expect(store.get(lane.hasMore)).toBe(
+          kind === "unified" || outcome === "failure",
+        );
+        expect(store.get(lane.loadingMore)).toBe(false);
+        expect(store.get(toastsAtom)).toHaveLength(
+          kind === "following" && outcome === "failure" ? 1 : 0,
+        );
+      } finally {
+        await f.cleanup();
+      }
+    });
+  }
+
   test(`${kind} obsolete pager failure is silent after a refreshed head settles`, async () => {
     const f = await fixture(kind);
     const { lane, store, requests, start, waitForRequests, toastsAtom } = f;
