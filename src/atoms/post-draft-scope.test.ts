@@ -21,7 +21,7 @@ function actor(name: string): Actor {
 type Harness = {
   values: Map<string, string>;
   auth: typeof import("./auth.ts");
-  timeline: typeof import("./timeline.ts");
+  composer: typeof import("./post-composer.ts");
   plugin: typeof import("../lib/plugin.ts");
   requests: string[];
   mount: (name: string) => ReturnType<typeof createStore>;
@@ -72,14 +72,14 @@ async function withDrafts(run: (h: Harness) => void | Promise<void>) {
       },
     });
     const auth = await import("./auth.ts");
-    const timeline = await import("./timeline.ts");
+    const composer = await import("./post-composer.ts");
     const mount = (name: string) => {
       const store = createStore();
       store.set(auth.actorAtom, actor(name));
       for (const field of [
-        timeline.postContentAtom,
-        timeline.postSummaryAtom,
-        timeline.postVisibilityAtom,
+        composer.postContentAtom,
+        composer.postSummaryAtom,
+        composer.postVisibilityAtom,
       ])
         unsubs.push(store.sub(field, () => {}));
       return store;
@@ -89,7 +89,7 @@ async function withDrafts(run: (h: Harness) => void | Promise<void>) {
       requests,
       values,
       auth,
-      timeline,
+      composer,
       mount,
       denyWrites: (value) => {
         denied = value;
@@ -108,11 +108,11 @@ async function withDrafts(run: (h: Harness) => void | Promise<void>) {
 
 const draftOf = (
   store: ReturnType<typeof createStore>,
-  timeline: Harness["timeline"],
+  composer: Harness["composer"],
 ) => ({
-  content: store.get(timeline.postContentAtom),
-  summary: store.get(timeline.postSummaryAtom),
-  visibility: store.get(timeline.postVisibilityAtom),
+  content: store.get(composer.postContentAtom),
+  summary: store.get(composer.postSummaryAtom),
+  visibility: store.get(composer.postVisibilityAtom),
 });
 const empty = { content: "", summary: "", visibility: "public" as const };
 const aliceDraft = {
@@ -122,70 +122,70 @@ const aliceDraft = {
 };
 function writeDraft(
   store: ReturnType<typeof createStore>,
-  timeline: Harness["timeline"],
+  composer: Harness["composer"],
   draft = aliceDraft,
 ) {
-  store.set(timeline.postContentAtom, draft.content);
-  store.set(timeline.postSummaryAtom, draft.summary);
-  store.set(timeline.postVisibilityAtom, draft.visibility);
+  store.set(composer.postContentAtom, draft.content);
+  store.set(composer.postSummaryAtom, draft.summary);
+  store.set(composer.postVisibilityAtom, draft.visibility);
 }
 
 test("the product composer does not hydrate another actor's text, warning or audience after reload", async () => {
-  await withDrafts(({ values, timeline, mount }) => {
+  await withDrafts(({ values, composer, mount }) => {
     const a = mount("alice");
-    writeDraft(a, timeline);
+    writeDraft(a, composer);
     const originalBytes = [...values];
     // Fresh stores exercise the actual product's reload boundary. Only the
     // browser storage port and observed identities are synthetic.
     const b = mount("bob");
-    expect(b.get(timeline.postContentAtom)).toBe("");
-    expect(b.get(timeline.postSummaryAtom)).toBe("");
-    expect(b.get(timeline.postVisibilityAtom)).toBe("public");
+    expect(b.get(composer.postContentAtom)).toBe("");
+    expect(b.get(composer.postSummaryAtom)).toBe("");
+    expect(b.get(composer.postVisibilityAtom)).toBe("public");
     expect([...values]).toEqual(originalBytes);
-    expect(draftOf(mount("alice"), timeline)).toEqual(aliceDraft);
+    expect(draftOf(mount("alice"), composer)).toEqual(aliceDraft);
   });
 });
 
 test("actor, instance and hosted-user switches immediately select only their own draft", async () => {
-  await withDrafts(({ values, auth, timeline, mount }) => {
+  await withDrafts(({ values, auth, composer, mount }) => {
     const store = mount("alice");
-    writeDraft(store, timeline);
+    writeDraft(store, composer);
     const originalBytes = [...values];
     store.set(auth.actorAtom, actor("bob"));
-    expect(draftOf(store, timeline)).toEqual(empty);
+    expect(draftOf(store, composer)).toEqual(empty);
     store.set(auth.actorAtom, actor("alice"));
-    expect(draftOf(store, timeline)).toEqual(aliceDraft);
+    expect(draftOf(store, composer)).toEqual(aliceDraft);
     store.set(auth.selectedInstanceIdAtom, "another-instance");
-    expect(draftOf(store, timeline)).toEqual(empty);
+    expect(draftOf(store, composer)).toEqual(empty);
     store.set(auth.selectedInstanceIdAtom, null);
-    expect(draftOf(store, timeline)).toEqual(aliceDraft);
+    expect(draftOf(store, composer)).toEqual(aliceDraft);
     store.set(auth.hostedUserAtom, {
       id: "another-user",
       username: "other@example.test",
     });
-    expect(draftOf(store, timeline)).toEqual(empty);
+    expect(draftOf(store, composer)).toEqual(empty);
     store.set(auth.hostedUserAtom, null);
-    expect(draftOf(store, timeline)).toEqual(aliceDraft);
+    expect(draftOf(store, composer)).toEqual(aliceDraft);
     store.set(auth.actorAtom, { ...actor("alice"), name: "Updated profile" });
-    expect(draftOf(store, timeline)).toEqual(aliceDraft);
+    expect(draftOf(store, composer)).toEqual(aliceDraft);
     expect([...values]).toEqual(originalBytes);
   });
 });
 
 test("another API origin cannot hydrate the same actor's saved draft", async () => {
-  await withDrafts(({ values, timeline, mount, origin }) => {
-    writeDraft(mount("alice"), timeline);
+  await withDrafts(({ values, composer, mount, origin }) => {
+    writeDraft(mount("alice"), composer);
     const originalBytes = [...values];
     origin("https://another.example.test/");
-    expect(draftOf(mount("alice"), timeline)).toEqual(empty);
+    expect(draftOf(mount("alice"), composer)).toEqual(empty);
     expect([...values]).toEqual(originalBytes);
     origin("https://draft.example.test/");
-    expect(draftOf(mount("alice"), timeline)).toEqual(aliceDraft);
+    expect(draftOf(mount("alice"), composer)).toEqual(aliceDraft);
   });
 });
 
 test("legacy bytes never auto-hydrate, move or disappear and can only be explicitly exported", async () => {
-  await withDrafts(({ values, timeline, mount }) => {
+  await withDrafts(({ values, composer, mount }) => {
     const legacy = {
       "compose.draft.content": JSON.stringify("unassigned secret"),
       "compose.draft.summary": JSON.stringify("unassigned warning"),
@@ -193,55 +193,55 @@ test("legacy bytes never auto-hydrate, move or disappear and can only be explici
     };
     Object.entries(legacy).forEach(([key, value]) => values.set(key, value));
     const store = mount("bob");
-    expect(draftOf(store, timeline)).toEqual(empty);
-    expect(store.get(timeline.legacyPostDraftAvailableAtom)).toBe(true);
+    expect(draftOf(store, composer)).toEqual(empty);
+    expect(store.get(composer.legacyPostDraftAvailableAtom)).toBe(true);
     expect([...values]).toEqual(Object.entries(legacy));
-    const backup = store.set(timeline.exportLegacyPostDraftAtom);
+    const backup = store.set(composer.exportLegacyPostDraftAtom);
     expect(JSON.parse(backup!).fields).toEqual(legacy);
     expect([...values]).toEqual(Object.entries(legacy));
     values.set("compose.draft.content", "damaged-json");
-    const damaged = store.set(timeline.exportLegacyPostDraftAtom);
+    const damaged = store.set(composer.exportLegacyPostDraftAtom);
     expect(JSON.parse(damaged!).fields["compose.draft.content"]).toBe(
       "damaged-json",
     );
-    expect(draftOf(store, timeline)).toEqual(empty);
+    expect(draftOf(store, composer)).toEqual(empty);
   });
 });
 
 test("unsaved memory and storage failure stay with their original actor", async () => {
-  await withDrafts(({ auth, timeline, mount, denyWrites }) => {
+  await withDrafts(({ auth, composer, mount, denyWrites }) => {
     const store = mount("alice");
     denyWrites(true);
-    writeDraft(store, timeline);
-    expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(true);
+    writeDraft(store, composer);
+    expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
     denyWrites(false);
     store.set(auth.actorAtom, actor("bob"));
-    expect(draftOf(store, timeline)).toEqual(empty);
-    expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(false);
+    expect(draftOf(store, composer)).toEqual(empty);
+    expect(store.get(composer.postDraftWriteFailedAtom)).toBe(false);
     store.set(auth.actorAtom, actor("alice"));
-    expect(draftOf(store, timeline)).toEqual(aliceDraft);
-    expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(true);
+    expect(draftOf(store, composer)).toEqual(aliceDraft);
+    expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
   });
 });
 
 test("an unbound composer cannot save, clear or export another actor's draft", async () => {
-  await withDrafts(({ values, auth, timeline, mount }) => {
+  await withDrafts(({ values, auth, composer, mount }) => {
     const store = mount("alice");
-    writeDraft(store, timeline);
+    writeDraft(store, composer);
     const originalBytes = [...values];
     store.set(auth.actorAtom, null);
-    store.set(timeline.postContentAtom, "unbound text");
-    expect(draftOf(store, timeline)).toEqual(empty);
-    expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(true);
-    expect(store.set(timeline.exportLegacyPostDraftAtom)).toBeNull();
+    store.set(composer.postContentAtom, "unbound text");
+    expect(draftOf(store, composer)).toEqual(empty);
+    expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
+    expect(store.set(composer.exportLegacyPostDraftAtom)).toBeNull();
     expect([...values]).toEqual(originalBytes);
   });
 });
 
 test("changing the API origin without a new observed owner fails closed before POST", async () => {
-  await withDrafts(async ({ values, timeline, mount, plugin, requests }) => {
+  await withDrafts(async ({ values, composer, mount, plugin, requests }) => {
     const store = mount("alice");
-    writeDraft(store, timeline);
+    writeDraft(store, composer);
     const originalBytes = [...values];
     plugin.registerYurucommuFrontendPlugin({
       apiVersion: 1,
@@ -252,9 +252,9 @@ test("changing the API origin without a new observed owner fails closed before P
         getAuthHeaders: () => ({}),
       }),
     });
-    expect(await store.set(timeline.createPostAtom, aliceDraft)).toBe(false);
+    expect(await store.set(composer.createPostAtom, aliceDraft)).toBe(false);
     expect(requests).toEqual([]);
-    expect(store.get(timeline.postSubmitErrorAtom)).toContain(
+    expect(store.get(composer.postSubmitErrorAtom)).toContain(
       "connection changed",
     );
     expect([...values]).toEqual(originalBytes);

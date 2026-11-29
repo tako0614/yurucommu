@@ -551,6 +551,7 @@ test("head poll filters masked entries before the 100-item staged cap", async ()
 test("rows stay visible until DELETE acknowledgement, then a late create ACK cannot restore them", async () => {
   ensureBrowserStorage();
   const atoms = await import("./timeline.ts");
+  const composer = await import("./post-composer.ts");
   const { actorAtom } = await import("./auth.ts");
   const createAck = deferred<Response>();
   const deleteAck = deferred<Response>();
@@ -565,12 +566,12 @@ test("rows stay visible until DELETE acknowledgement, then a late create ACK can
     async () => {
       const store = createStore();
       store.set(actorAtom, owner);
-      store.set(atoms.postContentAtom, m1.content);
-      store.set(atoms.postSummaryAtom, "");
-      store.set(atoms.postVisibilityAtom, "public");
+      store.set(composer.postContentAtom, m1.content);
+      store.set(composer.postSummaryAtom, "");
+      store.set(composer.postVisibilityAtom, "public");
       store.set(atoms.timelinePostsAtom, [m1, m2]);
       store.set(atoms.newestSeenKeyAtom, `${m2.published} ${m2.ap_id}`);
-      const posting = store.set(atoms.createPostAtom, {
+      const posting = store.set(composer.createPostAtom, {
         content: m1.content,
         visibility: "public",
       });
@@ -592,7 +593,7 @@ test("rows stay visible until DELETE acknowledgement, then a late create ACK can
       expect(store.get(atoms.newestSeenKeyAtom)).toBe(
         `${m2.published} ${m2.ap_id}`,
       );
-      expect(store.get(atoms.postingAtom)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(false);
     },
   );
 });

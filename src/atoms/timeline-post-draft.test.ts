@@ -140,7 +140,7 @@ function deferred<T>() {
 }
 
 type HarnessModules = {
-  timeline: typeof import("./timeline.ts");
+  composer: typeof import("./post-composer.ts");
   auth: typeof import("./auth.ts");
   plugin: typeof import("../lib/plugin.ts");
 };
@@ -203,13 +203,13 @@ async function withCreatePostHarness(
 
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    const [timeline, auth] = await Promise.all([
-      import("./timeline.ts"),
+    const [composer, auth] = await Promise.all([
+      import("./post-composer.ts"),
       import("./auth.ts"),
     ]);
     await run({
       storage,
-      modules: { timeline, auth, plugin },
+      modules: { composer, auth, plugin },
       store: createStore(),
       requestBodies,
       setResponder: (value) => {
@@ -228,52 +228,52 @@ async function withCreatePostHarness(
 
 function stageDraft(
   store: ReturnType<typeof createStore>,
-  timeline: HarnessModules["timeline"],
+  composer: HarnessModules["composer"],
   auth: HarnessModules["auth"],
   draft: Draft,
   media: UploadedMedia[],
 ): void {
   store.set(auth.actorAtom, actor());
-  store.set(timeline.postContentAtom, draft.content);
-  store.set(timeline.postSummaryAtom, draft.summary);
-  store.set(timeline.postVisibilityAtom, draft.visibility);
-  store.set(timeline.uploadedMediaAtom, media);
+  store.set(composer.postContentAtom, draft.content);
+  store.set(composer.postSummaryAtom, draft.summary);
+  store.set(composer.postVisibilityAtom, draft.visibility);
+  store.set(composer.uploadedMediaAtom, media);
   store.set(showPostModalAtom, true);
 }
 
 test("a fresh store retains the warning after a post response is lost", async () => {
   await withCreatePostHarness(async ({ modules, store, setResponder }) => {
-    const { timeline, auth } = modules;
+    const { composer, auth } = modules;
     const draft: Draft = {
       content: "uncertain across reload",
       summary: "CW",
       visibility: "followers",
     };
-    stageDraft(store, timeline, auth, draft, []);
+    stageDraft(store, composer, auth, draft, []);
     setResponder(async () => {
       throw new TypeError("response lost");
     });
-    expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+    expect(await store.set(composer.createPostAtom, draft)).toBe(false);
     const reloaded = createStore();
     reloaded.set(auth.actorAtom, actor());
     const unmount = [
-      timeline.postContentAtom,
-      timeline.postSummaryAtom,
-      timeline.postVisibilityAtom,
-      timeline.postSubmitErrorAtom,
+      composer.postContentAtom,
+      composer.postSummaryAtom,
+      composer.postVisibilityAtom,
+      composer.postSubmitErrorAtom,
     ].map((a) => reloaded.sub(a, () => {}));
     try {
       const { tAtom } = await import("./i18n.ts");
-      expect(reloaded.get(timeline.postContentAtom)).toBe(draft.content);
-      expect(reloaded.get(timeline.postSummaryAtom)).toBe(draft.summary);
-      expect(reloaded.get(timeline.postVisibilityAtom)).toBe(draft.visibility);
-      expect(reloaded.get(timeline.postSubmitErrorAtom)).toBe(
+      expect(reloaded.get(composer.postContentAtom)).toBe(draft.content);
+      expect(reloaded.get(composer.postSummaryAtom)).toBe(draft.summary);
+      expect(reloaded.get(composer.postVisibilityAtom)).toBe(draft.visibility);
+      expect(reloaded.get(composer.postSubmitErrorAtom)).toBe(
         reloaded.get(tAtom)("feedback.postUnconfirmed"),
       );
       reloaded.set(showPostModalAtom, true);
-      reloaded.set(timeline.closePostModalAtom);
-      expect(reloaded.get(timeline.postSubmitErrorAtom)).toBeNull();
-      expect(reloaded.get(timeline.postContentAtom)).toBe("");
+      reloaded.set(composer.closePostModalAtom);
+      expect(reloaded.get(composer.postSubmitErrorAtom)).toBeNull();
+      expect(reloaded.get(composer.postContentAtom)).toBe("");
     } finally {
       unmount.forEach((stop) => stop());
     }
@@ -283,23 +283,23 @@ test("a fresh store retains the warning after a post response is lost", async ()
 test("reload during dispatch retains caution without reviving an active request", async () => {
   await withCreatePostHarness(
     async ({ modules, store, setResponder, requestBodies }) => {
-      const { timeline, auth } = modules;
+      const { composer, auth } = modules;
       const draft: Draft = {
         content: "pending across reload",
         summary: "",
         visibility: "public",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       const response = deferred<Response>();
       setResponder(() => response.promise);
-      const attempt = store.set(timeline.createPostAtom, draft);
+      const attempt = store.set(composer.createPostAtom, draft);
       try {
         expect(requestBodies).toHaveLength(1);
         const reloaded = createStore();
         reloaded.set(auth.actorAtom, actor());
         const { tAtom } = await import("./i18n.ts");
-        expect(reloaded.get(timeline.postingAtom)).toBe(false);
-        expect(reloaded.get(timeline.postSubmitErrorAtom)).toBe(
+        expect(reloaded.get(composer.postingAtom)).toBe(false);
+        expect(reloaded.get(composer.postSubmitErrorAtom)).toBe(
           reloaded.get(tAtom)("feedback.postUnconfirmed"),
         );
         expect(requestBodies).toHaveLength(1);
@@ -314,7 +314,7 @@ test("reload during dispatch retains caution without reviving an active request"
 test("an unavailable outcome journal refuses POST without losing the draft", async () => {
   await withCreatePostHarness(
     async ({
-      modules: { timeline, auth },
+      modules: { composer, auth },
       storage,
       store,
       requestBodies,
@@ -325,18 +325,18 @@ test("an unavailable outcome journal refuses POST without losing the draft", asy
         summary: "private CW",
         visibility: "followers",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       const original = storage.draftBytes();
       storage.denyOutcomeWrites = true;
       setResponder(async () =>
         postResponse("must-not-send", actor().ap_id, draft.content),
       );
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       expect(requestBodies).toHaveLength(0);
       expect(storage.draftBytes()).toEqual(original);
-      expect(store.get(timeline.postSubmitErrorAtom)).not.toBeNull();
+      expect(store.get(composer.postSubmitErrorAtom)).not.toBeNull();
       storage.denyOutcomeWrites = false;
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(true);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(true);
       expect(requestBodies).toHaveLength(1);
       expect(storage.values.has(`${namespace}.outcome`)).toBe(false);
     },
@@ -345,25 +345,25 @@ test("an unavailable outcome journal refuses POST without losing the draft", asy
 
 test("a definite HTTP refusal clears only its intent and reload retains the draft", async () => {
   await withCreatePostHarness(
-    async ({ modules: { timeline, auth }, storage, store, setResponder }) => {
+    async ({ modules: { composer, auth }, storage, store, setResponder }) => {
       const draft: Draft = {
         content: "refused draft",
         summary: "",
         visibility: "public",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       setResponder(
         async () =>
           new Response(JSON.stringify({ error: "refused" }), { status: 403 }),
       );
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       expect(storage.values.has(`${namespace}.outcome`)).toBe(false);
       const fresh = createStore();
       fresh.set(auth.actorAtom, actor());
-      const unmount = fresh.sub(timeline.postContentAtom, () => {});
+      const unmount = fresh.sub(composer.postContentAtom, () => {});
       try {
-        expect(fresh.get(timeline.postSubmitErrorAtom)).toBeNull();
-        expect(fresh.get(timeline.postContentAtom)).toBe(draft.content);
+        expect(fresh.get(composer.postSubmitErrorAtom)).toBeNull();
+        expect(fresh.get(composer.postContentAtom)).toBe(draft.content);
       } finally {
         unmount();
       }
@@ -373,26 +373,26 @@ test("a definite HTTP refusal clears only its intent and reload retains the draf
 
 test("a restored uncertain warning belongs only to its original owner", async () => {
   await withCreatePostHarness(
-    async ({ modules: { timeline, auth }, store, setResponder }) => {
+    async ({ modules: { composer, auth }, store, setResponder }) => {
       const draft: Draft = {
         content: "owner A uncertain",
         summary: "",
         visibility: "public",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       setResponder(async () => {
         throw new TypeError("lost response");
       });
-      await store.set(timeline.createPostAtom, draft);
+      await store.set(composer.createPostAtom, draft);
       const fresh = createStore();
       fresh.set(auth.actorAtom, {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
       });
-      expect(fresh.get(timeline.postSubmitErrorAtom)).toBeNull();
+      expect(fresh.get(composer.postSubmitErrorAtom)).toBeNull();
       fresh.set(auth.actorAtom, actor());
       const { tAtom } = await import("./i18n.ts");
-      expect(fresh.get(timeline.postSubmitErrorAtom)).toBe(
+      expect(fresh.get(composer.postSubmitErrorAtom)).toBe(
         fresh.get(tAtom)("feedback.postUnconfirmed"),
       );
     },
@@ -413,7 +413,7 @@ test("createPost ACK refreshes a newer raw-only draft and retains staged media",
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -428,7 +428,7 @@ test("createPost ACK refreshes a newer raw-only draft and retains staged media",
         summary: "newer warning",
         visibility: "unlisted",
       };
-      stageDraft(store, timeline, auth, submitted, sampleMedia);
+      stageDraft(store, composer, auth, submitted, sampleMedia);
       let resolveResponse!: (response: Response) => void;
       const heldResponse = new Promise<Response>((resolve) => {
         resolveResponse = resolve;
@@ -443,7 +443,7 @@ test("createPost ACK refreshes a newer raw-only draft and retains staged media",
       });
 
       const writesBeforeAck = storage.writeAttempts;
-      const resultPromise = store.set(timeline.createPostAtom, submitted);
+      const resultPromise = store.set(composer.createPostAtom, submitted);
       await arrived;
       expect(requestBodies).toHaveLength(1);
       expect(requestBodies[0]).toMatchObject({
@@ -471,16 +471,18 @@ test("createPost ACK refreshes a newer raw-only draft and retains staged media",
       expect(await resultPromise).toBe(false);
       expect(storage.writeAttempts).toBe(writesAfterRawChange);
       expect(writesAfterRawChange).toBe(writesBeforeAck);
-      expect(store.get(timeline.postContentAtom)).toBe(newer.content);
-      expect(store.get(timeline.postSummaryAtom)).toBe(newer.summary);
-      expect(store.get(timeline.postVisibilityAtom)).toBe(newer.visibility);
+      expect(store.get(composer.postContentAtom)).toBe(newer.content);
+      expect(store.get(composer.postSummaryAtom)).toBe(newer.summary);
+      expect(store.get(composer.postVisibilityAtom)).toBe(newer.visibility);
       expect(storage.values.get(DRAFT_KEYS.content)).toBe(json(newer.content));
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
-      expect(store.get(timeline.postDraftNoticeAtom)).toBeTruthy();
-      expect(store.get(timeline.postSubmitErrorAtom)).toBeNull();
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postDraftNoticeAtom)).toBeTruthy();
+      expect(store.get(composer.postSubmitErrorAtom)).toBeNull();
       expect(
-        store.get(timeline.timelinePostsAtom).map((post) => post.ap_id),
+        store
+          .get((await import("./feed-cache.ts")).timelinePostsAtom)
+          .map((post) => post.ap_id),
       ).toEqual(["https://example.test/ap/objects/ack-1"]);
     },
   );
@@ -490,7 +492,7 @@ test("unreadable raw draft after ACK blocks resend and close until explicit reco
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -500,7 +502,7 @@ test("unreadable raw draft after ACK blocks resend and close until explicit reco
         summary: "warning",
         visibility: "direct",
       };
-      stageDraft(store, timeline, auth, submitted, sampleMedia);
+      stageDraft(store, composer, auth, submitted, sampleMedia);
       let resolveResponse!: (response: Response) => void;
       const heldResponse = new Promise<Response>((resolve) => {
         resolveResponse = resolve;
@@ -514,54 +516,54 @@ test("unreadable raw draft after ACK blocks resend and close until explicit reco
         return heldResponse;
       });
 
-      const firstSubmit = store.set(timeline.createPostAtom, submitted);
+      const firstSubmit = store.set(composer.createPostAtom, submitted);
       await arrived;
       storage.denyReads = true;
       resolveResponse(
         postResponse("ack-read-failed", actor().ap_id, submitted.content),
       );
       expect(await firstSubmit).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
       const { tAtom } = await import("./i18n.ts");
-      expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+      expect(store.get(composer.postSubmitErrorAtom)).toBe(
         store.get(tAtom)("compose.draftSaveFailed"),
       );
 
       const writesBeforeBlockedActions = storage.writeAttempts;
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
-      store.set(timeline.closePostModalAtom);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
+      store.set(composer.closePostModalAtom);
       expect(requestBodies).toHaveLength(1);
       expect(storage.writeAttempts).toBe(writesBeforeBlockedActions);
       expect(store.get(showPostModalAtom)).toBe(true);
-      store.set(timeline.hideRetainedPostModalAtom);
+      store.set(composer.hideRetainedPostModalAtom);
       expect(store.get(showPostModalAtom)).toBe(false);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
       store.set(showPostModalAtom, true);
 
-      store.set(timeline.recoverPostDraftAtom);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
+      store.set(composer.recoverPostDraftAtom);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
       storage.denyReads = false;
       putRawDraft(storage, submitted);
-      store.set(timeline.recoverPostDraftAtom);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
+      store.set(composer.recoverPostDraftAtom);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
     },
   );
 });
 
 test("partial ACK cleanup keeps draft and media for explicit save recovery", async () => {
   await withCreatePostHarness(
-    async ({ storage, modules: { timeline, auth }, store, setResponder }) => {
+    async ({ storage, modules: { composer, auth }, store, setResponder }) => {
       const submitted: Draft = {
         content: "keep after partial clear",
         summary: "keep warning",
         visibility: "followers",
       };
-      stageDraft(store, timeline, auth, submitted, sampleMedia);
+      stageDraft(store, composer, auth, submitted, sampleMedia);
       let resolveResponse!: (response: Response) => void;
       const heldResponse = new Promise<Response>((resolve) => {
         resolveResponse = resolve;
@@ -575,7 +577,7 @@ test("partial ACK cleanup keeps draft and media for explicit save recovery", asy
         return heldResponse;
       });
 
-      const submission = store.set(timeline.createPostAtom, submitted);
+      const submission = store.set(composer.createPostAtom, submitted);
       await arrived;
       storage.failOnWriteAttempt = storage.writeAttempts + 2;
       resolveResponse(
@@ -583,13 +585,13 @@ test("partial ACK cleanup keeps draft and media for explicit save recovery", asy
       );
 
       expect(await submission).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(true);
-      expect(store.get(timeline.postSubmitErrorAtom)).toBeNull();
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.postSummaryAtom)).toBe(submitted.summary);
-      expect(store.get(timeline.postVisibilityAtom)).toBe(submitted.visibility);
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(store.get(composer.postDraftWriteFailedAtom)).toBe(true);
+      expect(store.get(composer.postSubmitErrorAtom)).toBeNull();
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.postSummaryAtom)).toBe(submitted.summary);
+      expect(store.get(composer.postVisibilityAtom)).toBe(submitted.visibility);
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
       expect(storage.values.get(DRAFT_KEYS.content)).toBe(json(""));
       expect(storage.values.get(DRAFT_KEYS.summary)).toBe(
         json(submitted.summary),
@@ -598,24 +600,24 @@ test("partial ACK cleanup keeps draft and media for explicit save recovery", asy
         json(submitted.visibility),
       );
 
-      store.set(timeline.recoverPostDraftAtom);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
+      store.set(composer.recoverPostDraftAtom);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
       const writesBeforeExplicitSave = storage.writeAttempts;
       storage.failOnWriteAttempt = null;
-      store.set(timeline.saveRecoveryPostDraftAtom);
+      store.set(composer.saveRecoveryPostDraftAtom);
       expect(storage.writeAttempts).toBe(writesBeforeExplicitSave + 1);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
-      expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postDraftWriteFailedAtom)).toBe(false);
       expect(storage.draftBytes()).toEqual(jsonForDraft(submitted));
-      expect(store.get(timeline.uploadedMediaAtom)).toEqual(sampleMedia);
+      expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
     },
   );
 });
 
 test("closing an acknowledged composer does not overwrite a newer draft", async () => {
   await withCreatePostHarness(
-    async ({ storage, modules: { timeline, auth }, store, setResponder }) => {
+    async ({ storage, modules: { composer, auth }, store, setResponder }) => {
       const submitted: Draft = {
         content: "submitted",
         summary: "submitted cw",
@@ -626,20 +628,20 @@ test("closing an acknowledged composer does not overwrite a newer draft", async 
         summary: "new cw",
         visibility: "direct",
       };
-      stageDraft(store, timeline, auth, submitted, []);
+      stageDraft(store, composer, auth, submitted, []);
       setResponder(async () =>
         postResponse("ack-close", actor().ap_id, submitted.content),
       );
 
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(true);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(true);
       expect(store.get(showPostModalAtom)).toBe(true);
-      store.set(timeline.postContentAtom, newer.content);
-      store.set(timeline.postSummaryAtom, newer.summary);
-      store.set(timeline.postVisibilityAtom, newer.visibility);
+      store.set(composer.postContentAtom, newer.content);
+      store.set(composer.postSummaryAtom, newer.summary);
+      store.set(composer.postVisibilityAtom, newer.visibility);
       const rawBeforeClose = storage.draftBytes();
       const writesBeforeClose = storage.writeAttempts;
 
-      store.set(timeline.closeSubmittedPostModalAtom);
+      store.set(composer.closeSubmittedPostModalAtom);
 
       expect(store.get(showPostModalAtom)).toBe(false);
       expect(storage.writeAttempts).toBe(writesBeforeClose);
@@ -651,7 +653,7 @@ test("closing an acknowledged composer does not overwrite a newer draft", async 
 
 test("a retired A ACK cannot clear B storage or release B's in-flight post", async () => {
   await withCreatePostHarness(
-    async ({ storage, modules: { timeline, auth }, store, setResponder }) => {
+    async ({ storage, modules: { composer, auth }, store, setResponder }) => {
       const a: Draft = {
         content: "A submitted draft",
         summary: "A warning",
@@ -674,45 +676,45 @@ test("a retired A ACK cannot clear B storage or release B's in-flight post", asy
         arrivedB.resolve();
         return ackB.promise;
       });
-      stageDraft(store, timeline, auth, a, []);
+      stageDraft(store, composer, auth, a, []);
       const aBytes = storage.draftBytes();
-      const sendingA = store.set(timeline.createPostAtom, a);
+      const sendingA = store.set(composer.createPostAtom, a);
       await arrivedA.promise;
-      expect(store.get(timeline.postingAtom)).toBe(true);
-      expect(store.get(timeline.canEditPostDraftAtom)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(true);
+      expect(store.get(composer.canEditPostDraftAtom)).toBe(false);
       const bob = {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
         username: "bob@example.test",
       };
       store.set(auth.actorAtom, bob);
-      expect(store.get(timeline.postContentAtom)).toBe("");
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
-      expect(store.get(timeline.canEditPostDraftAtom)).toBe(true);
-      store.set(timeline.postContentAtom, b.content);
-      store.set(timeline.postSummaryAtom, b.summary);
-      store.set(timeline.postVisibilityAtom, b.visibility);
+      expect(store.get(composer.postContentAtom)).toBe("");
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.canEditPostDraftAtom)).toBe(true);
+      store.set(composer.postContentAtom, b.content);
+      store.set(composer.postSummaryAtom, b.summary);
+      store.set(composer.postVisibilityAtom, b.visibility);
       const beforeAck = storage.draftBytes();
-      const sendingB = store.set(timeline.createPostAtom, b);
+      const sendingB = store.set(composer.createPostAtom, b);
       await arrivedB.promise;
       const bOutcomeKey = `${postDraftNamespace({ origin: "https://example.test", actorApId: bob.ap_id, instanceId: null, hostedUserId: null })}.outcome`;
       const bOutcomeBytes = storage.values.get(bOutcomeKey);
       expect(bOutcomeBytes).toBeDefined();
       ackA.resolve(postResponse("retired-a", actor().ap_id, a.content));
       expect(await sendingA).toBe(false);
-      expect(store.get(timeline.postingAtom)).toBe(true);
-      expect(store.get(timeline.postContentAtom)).toBe(b.content);
-      expect(store.get(timeline.postSummaryAtom)).toBe(b.summary);
-      expect(store.get(timeline.postVisibilityAtom)).toBe(b.visibility);
-      expect(store.get(timeline.postSubmitErrorAtom)).toBeNull();
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(true);
+      expect(store.get(composer.postContentAtom)).toBe(b.content);
+      expect(store.get(composer.postSummaryAtom)).toBe(b.summary);
+      expect(store.get(composer.postVisibilityAtom)).toBe(b.visibility);
+      expect(store.get(composer.postSubmitErrorAtom)).toBeNull();
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
       expect(storage.draftBytes()).toEqual(beforeAck);
       expect(storage.values.get(bOutcomeKey)).toBe(bOutcomeBytes);
       ackB.resolve(postResponse("current-b", bob.ap_id, b.content));
       expect(await sendingB).toBe(true);
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postContentAtom)).toBe("");
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postContentAtom)).toBe("");
       for (const [key, value] of Object.entries(aBytes))
         expect(storage.values.get(key)).toBe(value);
     },
@@ -723,7 +725,7 @@ test("A to B to A retires the first A ACK even when all draft bytes match", asyn
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -739,29 +741,29 @@ test("A to B to A retires the first A ACK even when all draft bytes match", asyn
         arrived.resolve();
         return ack.promise;
       });
-      stageDraft(store, timeline, auth, submitted, []);
+      stageDraft(store, composer, auth, submitted, []);
       const originalBytes = storage.draftBytes();
-      const sending = store.set(timeline.createPostAtom, submitted);
+      const sending = store.set(composer.createPostAtom, submitted);
       await arrived.promise;
       store.set(auth.actorAtom, {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
       });
       store.set(auth.actorAtom, actor());
-      expect(store.get(timeline.postingAtom)).toBe(true);
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(true);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
       expect(requestBodies).toHaveLength(1);
       ack.resolve(
         postResponse("before-round-trip", actor().ap_id, submitted.content),
       );
       expect(await sending).toBe(false);
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
       expect(requestBodies).toHaveLength(1);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.postSummaryAtom)).toBe(submitted.summary);
-      expect(store.get(timeline.postVisibilityAtom)).toBe(submitted.visibility);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.postSummaryAtom)).toBe(submitted.summary);
+      expect(store.get(composer.postVisibilityAtom)).toBe(submitted.visibility);
       expect(storage.draftBytes()).toEqual(originalBytes);
     },
   );
@@ -771,7 +773,7 @@ test("returning to A preserves its acknowledged-but-unrecovered draft guard", as
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -781,7 +783,7 @@ test("returning to A preserves its acknowledged-but-unrecovered draft guard", as
         summary: "A saved warning",
         visibility: "followers",
       };
-      stageDraft(store, timeline, auth, submitted, []);
+      stageDraft(store, composer, auth, submitted, []);
       const originalBytes = storage.draftBytes();
       setResponder(async () => {
         storage.denyReads = true;
@@ -791,25 +793,25 @@ test("returning to A preserves its acknowledged-but-unrecovered draft guard", as
           submitted.content,
         );
       });
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(store.get(timeline.postDraftWriteFailedAtom)).toBe(false);
-      expect(store.get(timeline.canEditPostDraftAtom)).toBe(false);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(store.get(composer.postDraftWriteFailedAtom)).toBe(false);
+      expect(store.get(composer.canEditPostDraftAtom)).toBe(false);
       store.set(auth.actorAtom, {
         ...actor(),
         ap_id: "https://example.test/ap/users/bob",
       });
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
       store.set(auth.actorAtom, actor());
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
       expect(requestBodies).toHaveLength(1);
       expect(storage.draftBytes()).toEqual(originalBytes);
       storage.denyReads = false;
-      store.set(timeline.recoverPostDraftAtom);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
-      expect(store.get(timeline.canEditPostDraftAtom)).toBe(true);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
+      store.set(composer.recoverPostDraftAtom);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.canEditPostDraftAtom)).toBe(true);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
       expect(storage.draftBytes()).toEqual(originalBytes);
     },
   );
@@ -819,7 +821,7 @@ test("a retired unconfirmed request keeps A blocked until explicit recovery", as
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -831,13 +833,13 @@ test("a retired unconfirmed request keeps A blocked until explicit recovery", as
       };
       const response = deferred<Response>();
       const arrived = deferred<void>();
-      stageDraft(store, timeline, auth, submitted, []);
+      stageDraft(store, composer, auth, submitted, []);
       const originalBytes = storage.draftBytes();
       setResponder(async () => {
         arrived.resolve();
         return response.promise;
       });
-      const sending = store.set(timeline.createPostAtom, submitted);
+      const sending = store.set(composer.createPostAtom, submitted);
       await arrived.promise;
       store.set(auth.actorAtom, {
         ...actor(),
@@ -847,16 +849,16 @@ test("a retired unconfirmed request keeps A blocked until explicit recovery", as
         new Response("Unknown upstream outcome", { status: 500 }),
       );
       expect(await sending).toBe(false);
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
       store.set(auth.actorAtom, actor());
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(true);
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
       expect(requestBodies).toHaveLength(1);
       expect(storage.draftBytes()).toEqual(originalBytes);
-      store.set(timeline.recoverPostDraftAtom);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      store.set(composer.recoverPostDraftAtom);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
     },
   );
 });
@@ -865,7 +867,7 @@ test("a current unconfirmed post keeps its draft and allows explicit close and d
   await withCreatePostHarness(
     async ({
       storage,
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       requestBodies,
       setResponder,
@@ -875,21 +877,21 @@ test("a current unconfirmed post keeps its draft and allows explicit close and d
         summary: "retain until explicit discard",
         visibility: "followers",
       };
-      stageDraft(store, timeline, auth, submitted, []);
+      stageDraft(store, composer, auth, submitted, []);
       const originalBytes = storage.draftBytes();
       setResponder(
         async () => new Response("Lost acknowledgement", { status: 500 }),
       );
-      expect(await store.set(timeline.createPostAtom, submitted)).toBe(false);
+      expect(await store.set(composer.createPostAtom, submitted)).toBe(false);
       expect(requestBodies).toHaveLength(1);
-      expect(store.get(timeline.postContentAtom)).toBe(submitted.content);
-      expect(store.get(timeline.postSubmitErrorAtom)).not.toBeNull();
-      expect(store.get(timeline.postingAtom)).toBe(false);
-      expect(store.get(timeline.postDraftRecoveryNeededAtom)).toBe(false);
+      expect(store.get(composer.postContentAtom)).toBe(submitted.content);
+      expect(store.get(composer.postSubmitErrorAtom)).not.toBeNull();
+      expect(store.get(composer.postingAtom)).toBe(false);
+      expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(false);
       expect(storage.draftBytes()).toEqual(originalBytes);
-      store.set(timeline.closePostModalAtom);
+      store.set(composer.closePostModalAtom);
       expect(store.get(showPostModalAtom)).toBe(false);
-      expect(store.get(timeline.postContentAtom)).toBe("");
+      expect(store.get(composer.postContentAtom)).toBe("");
       expect(requestBodies).toHaveLength(1);
     },
   );
@@ -898,7 +900,7 @@ test("a current unconfirmed post keeps its draft and allows explicit close and d
 test("a rejected manual retry retains the earlier uncertain result across reload", async () => {
   await withCreatePostHarness(
     async ({
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       setResponder,
       requestBodies,
@@ -908,29 +910,29 @@ test("a rejected manual retry retains the earlier uncertain result across reload
         summary: "CW",
         visibility: "followers",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       setResponder(async () => {
         throw new TypeError("first response lost");
       });
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       setResponder(
         async () =>
           new Response(JSON.stringify({ error: "retry refused" }), {
             status: 403,
           }),
       );
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       expect(requestBodies).toHaveLength(2);
       const { tAtom } = await import("./i18n.ts");
-      expect(store.get(timeline.postDraftNoticeAtom)).toBe(
+      expect(store.get(composer.postDraftNoticeAtom)).toBe(
         store.get(tAtom)("feedback.postUnconfirmed"),
       );
       const fresh = createStore();
       fresh.set(auth.actorAtom, actor());
-      const unmount = fresh.sub(timeline.postContentAtom, () => {});
+      const unmount = fresh.sub(composer.postContentAtom, () => {});
       try {
-        expect(fresh.get(timeline.postContentAtom)).toBe(draft.content);
-        expect(fresh.get(timeline.postSubmitErrorAtom)).toBe(
+        expect(fresh.get(composer.postContentAtom)).toBe(draft.content);
+        expect(fresh.get(composer.postSubmitErrorAtom)).toBe(
           fresh.get(tAtom)("feedback.postUnconfirmed"),
         );
       } finally {
@@ -943,7 +945,7 @@ test("a rejected manual retry retains the earlier uncertain result across reload
 test("a rejected next post cannot erase the earlier confirmed retained-draft notice", async () => {
   await withCreatePostHarness(
     async ({
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       setResponder,
       requestBodies,
@@ -953,12 +955,12 @@ test("a rejected next post cannot erase the earlier confirmed retained-draft not
         summary: "",
         visibility: "public",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       const ack = deferred<Response>();
       setResponder(() => ack.promise);
-      const first = store.set(timeline.createPostAtom, draft);
+      const first = store.set(composer.createPostAtom, draft);
       const newer = { ...draft, content: "newer draft after first submission" };
-      store.set(timeline.postContentAtom, newer.content);
+      store.set(composer.postContentAtom, newer.content);
       ack.resolve(
         postResponse("first-confirmed", actor().ap_id, draft.content),
       );
@@ -969,16 +971,16 @@ test("a rejected next post cannot erase the earlier confirmed retained-draft not
             status: 403,
           }),
       );
-      expect(await store.set(timeline.createPostAtom, newer)).toBe(false);
+      expect(await store.set(composer.createPostAtom, newer)).toBe(false);
       expect(requestBodies).toHaveLength(2);
       const fresh = createStore();
       fresh.set(auth.actorAtom, actor());
-      const unmount = fresh.sub(timeline.postContentAtom, () => {});
+      const unmount = fresh.sub(composer.postContentAtom, () => {});
       try {
         const { tAtom } = await import("./i18n.ts");
-        expect(fresh.get(timeline.postContentAtom)).toBe(newer.content);
-        expect(fresh.get(timeline.postSubmitErrorAtom)).toBeNull();
-        expect(fresh.get(timeline.postDraftNoticeAtom)).toBe(
+        expect(fresh.get(composer.postContentAtom)).toBe(newer.content);
+        expect(fresh.get(composer.postSubmitErrorAtom)).toBeNull();
+        expect(fresh.get(composer.postDraftNoticeAtom)).toBe(
           fresh.get(tAtom)("feedback.postDraftKept"),
         );
       } finally {
@@ -991,7 +993,7 @@ test("a rejected next post cannot erase the earlier confirmed retained-draft not
 test("a successful retry retaining a newer draft shows both its receipt and prior caution", async () => {
   await withCreatePostHarness(
     async ({
-      modules: { timeline, auth },
+      modules: { composer, auth },
       store,
       storage,
       setResponder,
@@ -1002,14 +1004,14 @@ test("a successful retry retaining a newer draft shows both its receipt and prio
         summary: "",
         visibility: "public",
       };
-      stageDraft(store, timeline, auth, draft, []);
+      stageDraft(store, composer, auth, draft, []);
       setResponder(async () => {
         throw new TypeError("lost first response");
       });
-      expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+      expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       const ack = deferred<Response>();
       setResponder(() => ack.promise);
-      const retry = store.set(timeline.createPostAtom, draft);
+      const retry = store.set(composer.createPostAtom, draft);
       const newer = {
         ...draft,
         content: "a newer edit made while retry was pending",
@@ -1018,11 +1020,11 @@ test("a successful retry retaining a newer draft shows both its receipt and prio
       ack.resolve(postResponse("accepted-retry", actor().ap_id, draft.content));
       expect(await retry).toBe(false);
       const { tAtom } = await import("./i18n.ts");
-      expect(store.get(timeline.postContentAtom)).toBe(newer.content);
-      expect(store.get(timeline.postDraftNoticeAtom)).toBe(
+      expect(store.get(composer.postContentAtom)).toBe(newer.content);
+      expect(store.get(composer.postDraftNoticeAtom)).toBe(
         store.get(tAtom)("feedback.postDraftKept"),
       );
-      expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+      expect(store.get(composer.postSubmitErrorAtom)).toBe(
         store.get(tAtom)("feedback.postUnconfirmed"),
       );
       expect(requestBodies).toHaveLength(2);
@@ -1034,7 +1036,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
   test(`outcome fault after retained receipt stays visible: ${fault}`, async () => {
     await withCreatePostHarness(
       async ({
-        modules: { timeline, auth },
+        modules: { composer, auth },
         store,
         storage,
         setResponder,
@@ -1045,16 +1047,16 @@ for (const fault of ["unreadable", "corrupt"] as const) {
           summary: "",
           visibility: "public",
         };
-        stageDraft(store, timeline, auth, draft, []);
-        const stop = store.sub(timeline.postSubmitErrorAtom, () => {});
+        stageDraft(store, composer, auth, draft, []);
+        const stop = store.sub(composer.postSubmitErrorAtom, () => {});
         try {
           setResponder(async () => {
             throw new TypeError("lost first response");
           });
-          await store.set(timeline.createPostAtom, draft);
+          await store.set(composer.createPostAtom, draft);
           const ack = deferred<Response>();
           setResponder(() => ack.promise);
-          const retry = store.set(timeline.createPostAtom, draft);
+          const retry = store.set(composer.createPostAtom, draft);
           const newer = { ...draft, content: "retained new composition" };
           putRawDraft(storage, newer);
           ack.resolve(
@@ -1062,7 +1064,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
           );
           expect(await retry).toBe(false);
           const { tAtom } = await import("./i18n.ts");
-          expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+          expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)("feedback.postUnconfirmed"),
           );
           store.set(auth.actorAtom, {
@@ -1072,19 +1074,19 @@ for (const fault of ["unreadable", "corrupt"] as const) {
           if (fault === "unreadable") storage.denyOutcomeReads = true;
           else storage.values.set(`${namespace}.outcome`, "{broken");
           store.set(auth.actorAtom, actor());
-          expect(store.get(timeline.postDraftNoticeAtom)).toBe(
+          expect(store.get(composer.postDraftNoticeAtom)).toBe(
             store.get(tAtom)("feedback.postDraftKept"),
           );
-          expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+          expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)(
               fault === "unreadable"
                 ? "compose.draftSaveFailed"
                 : "feedback.postUnconfirmed",
             ),
           );
-          expect(store.get(timeline.postContentAtom)).toBe(newer.content);
+          expect(store.get(composer.postContentAtom)).toBe(newer.content);
           expect(requestBodies).toHaveLength(2);
-          expect(await store.set(timeline.createPostAtom, newer)).toBe(false);
+          expect(await store.set(composer.createPostAtom, newer)).toBe(false);
           expect(requestBodies).toHaveLength(2);
         } finally {
           stop();
@@ -1098,7 +1100,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
   test(`outcome fault also accompanies a newer rejection: ${fault}`, async () => {
     await withCreatePostHarness(
       async ({
-        modules: { timeline, auth },
+        modules: { composer, auth },
         store,
         storage,
         setResponder,
@@ -1109,22 +1111,22 @@ for (const fault of ["unreadable", "corrupt"] as const) {
           summary: "",
           visibility: "public",
         };
-        stageDraft(store, timeline, auth, draft, []);
-        const stop = store.sub(timeline.postSubmitErrorAtom, () => {});
+        stageDraft(store, composer, auth, draft, []);
+        const stop = store.sub(composer.postSubmitErrorAtom, () => {});
         try {
           setResponder(async () => {
             throw new TypeError("lost first reply");
           });
-          await store.set(timeline.createPostAtom, draft);
+          await store.set(composer.createPostAtom, draft);
           setResponder(
             async () =>
               new Response(JSON.stringify({ error: "retry refused" }), {
                 status: 403,
               }),
           );
-          await store.set(timeline.createPostAtom, draft);
+          await store.set(composer.createPostAtom, draft);
           const { tAtom } = await import("./i18n.ts");
-          expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+          expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)("feedback.postFailed"),
           );
           store.set(auth.actorAtom, {
@@ -1134,10 +1136,10 @@ for (const fault of ["unreadable", "corrupt"] as const) {
           if (fault === "unreadable") storage.denyOutcomeReads = true;
           else storage.values.set(`${namespace}.outcome`, "{broken");
           store.set(auth.actorAtom, actor());
-          expect(store.get(timeline.postSubmitErrorAtom)).toBe(
+          expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)("feedback.postFailed"),
           );
-          expect(store.get(timeline.postDraftNoticeAtom)).toBe(
+          expect(store.get(composer.postDraftNoticeAtom)).toBe(
             store.get(tAtom)(
               fault === "unreadable"
                 ? "compose.draftSaveFailed"
@@ -1145,7 +1147,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
             ),
           );
           expect(requestBodies).toHaveLength(2);
-          expect(await store.set(timeline.createPostAtom, draft)).toBe(false);
+          expect(await store.set(composer.createPostAtom, draft)).toBe(false);
           expect(requestBodies).toHaveLength(2);
         } finally {
           stop();
