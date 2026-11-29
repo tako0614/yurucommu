@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import { useAtomValue } from "solid-jotai";
 import type { AccountInfo } from "../../lib/api.ts";
-import { currentApIdAtom } from "../../atoms/timeline.ts";
+import { currentApIdAtom } from "../../atoms/accounts.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { UserListSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { isComposingKey } from "../ime.ts";
