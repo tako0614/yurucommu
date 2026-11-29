@@ -1,14 +1,9 @@
-export {
-  fetchAlsoKnownAs,
-  moveAccount,
-  setAlsoKnownAs,
-} from "@takosjp/yurucommu-api";
-import { apiFetch, assertOk } from "@takosjp/yurucommu-api";
+import { apiFetch, assertOk } from "./api.ts";
 
 /**
  * Trigger a download of the actor's personal-portability JSON archive.
  *
- * This is intentionally kept in the web client shim because it depends on the
+ * This is intentionally kept in the web client because it depends on the
  * browser DOM. The shared npm API package stays transport/type focused.
  */
 export async function downloadDataExport(): Promise<void> {

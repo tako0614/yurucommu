@@ -1,4 +1,4 @@
-import { uploadMedia, validateFile } from "@takosjp/yurucommu-api";
+import { uploadMedia, validateFile } from "./api.ts";
 
 const transportNames: Readonly<Record<string, string>> = {
   "image/jpeg": "media.jpg",

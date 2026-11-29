@@ -3,7 +3,7 @@ import {
   createBrowserPushConfigResolver,
   disableBrowserNotificationPush,
   type BrowserNotificationPushConfig,
-} from "@takosjp/yurucommu-api";
+} from "./api.ts";
 
 const browserPushIdentity = {
   product: "yurucommu" as const,

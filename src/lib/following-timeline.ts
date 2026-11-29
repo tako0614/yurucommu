@@ -1,18 +1,10 @@
-import {
-  apiFetch,
-  assertOk,
-  normalizePost,
-  type TimelinePage,
-} from "@takosjp/yurucommu-api";
+import { apiFetch, assertOk, normalizePost, type TimelinePage } from "./api.ts";
 
 /**
  * Fetch the following-only home feed (GET /api/timeline/following).
  *
- * Local shim: the deployed server (yurucommu-core 3.4.x) already serves this
- * endpoint, but the published @takosjp/yurucommu-api client has no function
- * for it yet. Mirrors `fetchTimeline` exactly (same transport, cursor and
- * normalization semantics) so it can be replaced by the package export once
- * one ships.
+ * Product-owned adapter for the endpoint absent from the published SDK.
+ * Mirrors `fetchTimeline` (transport, cursor and normalization semantics).
  */
 export async function fetchFollowingTimeline(options?: {
   limit?: number;

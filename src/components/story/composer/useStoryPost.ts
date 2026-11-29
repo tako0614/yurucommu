@@ -9,8 +9,11 @@ import {
 } from "../../../atoms/auth.ts";
 import type { StoryCanvas, TextLayer } from "../../../lib/story-canvas.ts";
 import type { StoryOverlay } from "../../../types/index.ts";
-import { createStory } from "../../../lib/api.ts";
-import { maxImageFileSize, maxVideoFileSize } from "@takosjp/yurucommu-api";
+import {
+  createStory,
+  maxImageFileSize,
+  maxVideoFileSize,
+} from "../../../lib/api.ts";
 import { getApiTransport, getAuthStrategy } from "../../../lib/plugin.ts";
 import {
   canRenewStoryMedia,
