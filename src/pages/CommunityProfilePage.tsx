@@ -20,9 +20,7 @@ import {
   joinCommunity,
   leaveCommunity,
   rejectCommunityJoinRequest,
-  removeCommunityMember,
   revokeCommunityInvite,
-  updateCommunityMemberRole,
 } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useSetAtom } from "solid-jotai";
@@ -36,6 +34,7 @@ import { CommunityAboutPanel } from "../components/community/CommunityAboutPanel
 import { CommunityMembersPanel } from "../components/community/CommunityMembersPanel.tsx";
 import { CommunitySettingsPanel } from "../components/community/CommunitySettingsPanel.tsx";
 import { useCommunitySettingsEditor } from "../components/community/useCommunitySettingsEditor.ts";
+import { useCommunityMemberActions } from "../components/community/useCommunityMemberActions.ts";
 import type { CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
@@ -56,9 +55,6 @@ export function CommunityProfilePage() {
   } | null>(null);
   // Leave action staged so the shared ConfirmSheet can gate the destructive op.
   const [confirmLeave, setConfirmLeave] = createSignal(false);
-  // Owner-promotion staged behind a confirm (a privilege transfer).
-  const [pendingOwnerPromotion, setPendingOwnerPromotion] =
-    createSignal<CommunityMember | null>(null);
   const params = useParams();
   const navigate = useNavigate();
   const [community, setCommunity] = createSignal<CommunityDetail | null>(null);
@@ -86,18 +82,25 @@ export function CommunityProfilePage() {
   const [requestAction, setRequestAction] = createSignal<
     Record<string, boolean>
   >({});
-  const [memberActionError, setMemberActionError] = createSignal<string | null>(
-    null,
-  );
-  const [updatingMemberRole, setUpdatingMemberRole] = createSignal<
-    Record<string, boolean>
-  >({});
-  const [removingMember, setRemovingMember] = createSignal<
-    Record<string, boolean>
-  >({});
-  // Member removal (kick) staged behind the shared ConfirmSheet.
-  const [pendingMemberRemoval, setPendingMemberRemoval] =
-    createSignal<CommunityMember | null>(null);
+  const {
+    memberActionError,
+    updatingMemberRole,
+    removingMember,
+    pendingOwnerPromotion,
+    pendingMemberRemoval,
+    handleUpdateMemberRole,
+    handleRemoveMember,
+    confirmOwnerPromotion,
+    cancelOwnerPromotion,
+    confirmMemberRemoval,
+    cancelMemberRemoval,
+  } = useCommunityMemberActions({
+    community,
+    setCommunity,
+    setMembers,
+    actorApId: () => actor.ap_id,
+    t,
+  });
   const {
     settingsForm,
     setSettingsForm,
@@ -436,73 +439,6 @@ export function CommunityProfilePage() {
     }
   };
 
-  const handleUpdateMemberRole = (
-    member: CommunityMember,
-    role: "owner" | "moderator" | "member",
-  ) => {
-    // Promoting to owner is a privilege transfer — stage it behind a confirm
-    // rather than acting on the first click.
-    if (role === "owner") {
-      setPendingOwnerPromotion(member);
-      return;
-    }
-    void doUpdateMemberRole(member, role);
-  };
-
-  const doUpdateMemberRole = async (
-    member: CommunityMember,
-    role: "owner" | "moderator" | "member",
-  ) => {
-    const comm = community();
-    if (!comm) return;
-    if (member.role === role || updatingMemberRole()[member.ap_id]) return;
-    setMemberActionError(null);
-    setUpdatingMemberRole((prev) => ({ ...prev, [member.ap_id]: true }));
-    try {
-      await updateCommunityMemberRole(comm.name, member.ap_id, role);
-      setMembers((prev) =>
-        prev.map((m) => (m.ap_id === member.ap_id ? { ...m, role } : m)),
-      );
-      if (member.ap_id === actor.ap_id) {
-        setCommunity((prev) => (prev ? { ...prev, member_role: role } : prev));
-      }
-    } catch (e) {
-      console.error("Failed to update member role:", e);
-      setMemberActionError(t("common.error"));
-    } finally {
-      setUpdatingMemberRole((prev) => ({ ...prev, [member.ap_id]: false }));
-    }
-  };
-
-  // Kick: stage behind the shared ConfirmSheet (destructive), then call the
-  // backend DELETE /members/:id, drop the member locally, and decrement the
-  // member count on success.
-  const handleRemoveMember = (member: CommunityMember) => {
-    setPendingMemberRemoval(member);
-  };
-
-  const doRemoveMember = async (member: CommunityMember) => {
-    const comm = community();
-    if (!comm) return;
-    if (removingMember()[member.ap_id]) return;
-    setMemberActionError(null);
-    setRemovingMember((prev) => ({ ...prev, [member.ap_id]: true }));
-    try {
-      await removeCommunityMember(comm.name, member.ap_id);
-      setMembers((prev) => prev.filter((m) => m.ap_id !== member.ap_id));
-      setCommunity((prev) =>
-        prev
-          ? { ...prev, member_count: Math.max(0, prev.member_count - 1) }
-          : prev,
-      );
-    } catch (e) {
-      console.error("Failed to remove member:", e);
-      setMemberActionError(t("members.removeFailed"));
-    } finally {
-      setRemovingMember((prev) => ({ ...prev, [member.ap_id]: false }));
-    }
-  };
-
   const canManage = () =>
     community()?.member_role === "owner" ||
     community()?.member_role === "moderator";
@@ -759,12 +695,8 @@ export function CommunityProfilePage() {
         title={t("community.makeOwnerTitle")}
         body={t("community.makeOwnerBody")}
         destructive
-        onConfirm={() => {
-          const member = pendingOwnerPromotion();
-          setPendingOwnerPromotion(null);
-          if (member) void doUpdateMemberRole(member, "owner");
-        }}
-        onCancel={() => setPendingOwnerPromotion(null)}
+        onConfirm={confirmOwnerPromotion}
+        onCancel={cancelOwnerPromotion}
       />
       <ConfirmSheet
         open={pendingMemberRemoval() !== null}
@@ -776,12 +708,8 @@ export function CommunityProfilePage() {
         )}
         confirmLabel={t("members.remove")}
         destructive
-        onConfirm={() => {
-          const member = pendingMemberRemoval();
-          setPendingMemberRemoval(null);
-          if (member) void doRemoveMember(member);
-        }}
-        onCancel={() => setPendingMemberRemoval(null)}
+        onConfirm={confirmMemberRemoval}
+        onCancel={cancelMemberRemoval}
       />
       <ConfirmSheet
         open={pendingSettingsLeave() !== null}
