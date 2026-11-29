@@ -14,8 +14,9 @@ import { AppMenu } from "./AppMenu.tsx";
 import { conversationOnScreen, rememberHistoryStart } from "./routeChrome.ts";
 import { GlobalPostComposer } from "./GlobalPostComposer.tsx";
 import { ToastLayer } from "../ToastLayer.tsx";
-import { useNotificationPolling } from "../../hooks/useNotificationPolling.ts";
-import { useDmUnreadPolling } from "../../hooks/useDmUnreadPolling.ts";
+import { refreshNotificationUnreadAtom } from "../../atoms/notifications.ts";
+import { useUnreadPolling } from "../../hooks/useUnreadPolling.ts";
+import { refreshDmUnreadAtom } from "../../atoms/dm-unread.ts";
 import { hydrateScopeAtom } from "../../atoms/scope.ts";
 
 export function AppLayout(props: { children?: JSX.Element }) {
@@ -25,8 +26,8 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const openComposer = useSetAtom(showPostModalAtom);
   rememberHistoryStart();
   // Single mount point for unread polling (both pause when the tab is hidden).
-  useNotificationPolling();
-  useDmUnreadPolling();
+  useUnreadPolling(refreshNotificationUnreadAtom);
+  useUnreadPolling(refreshDmUnreadAtom);
 
   // Hydrate the inhabited-scope rail once per authenticated shell: reconcile the
   // stored scope against live membership and populate the ScopeBar / switcher
