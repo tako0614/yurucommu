@@ -33,6 +33,19 @@ const MAX_CONTENT_LENGTH = 5000;
 // authority.
 const MAX_SUMMARY_LENGTH = 500;
 
+export type DraftRecoveryControls = {
+  notice: string | null;
+  legacyDraft: { exportDraft: () => void; error: string | null } | null;
+} & (
+  | { kind: "ready" }
+  | {
+      kind: "required";
+      save: () => void;
+      reload: () => void;
+      keepAndClose: () => void;
+    }
+);
+
 interface TimelinePostModalProps {
   isOpen: boolean;
   actor: Actor;
@@ -50,15 +63,8 @@ interface TimelinePostModalProps {
   submittingLabel: string;
   onClose: () => void;
   onSubmitSuccess: () => void;
-  draftNotice: string | null;
   canEditDraft: boolean;
-  draftRecoveryNeeded: boolean;
-  legacyDraftAvailable?: boolean;
-  legacyExportError?: string | null;
-  onExportLegacyDraft?: () => void;
-  onRecoverDraft: () => void;
-  onSaveRecoveryDraft: () => void;
-  onKeepDraftAndClose: () => void;
+  draftRecovery: DraftRecoveryControls;
   // True means the acknowledged composition can safely close. A successful
   // earlier post may leave a newer observed draft open instead.
   onSubmit: () => Promise<boolean>;
@@ -149,12 +155,16 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
   const summaryOverLimit = () => summaryLength() > MAX_SUMMARY_LENGTH;
   const overLimit = () => contentOverLimit() || summaryOverLimit();
 
+  const requiredRecovery = () => {
+    const recovery = props.draftRecovery;
+    return recovery.kind === "required" ? recovery : null;
+  };
   const canSubmit = createMemo(
     () =>
       (props.postContent.trim().length > 0 || props.uploadedMedia.length > 0) &&
       !props.posting &&
       !props.uploading &&
-      !props.draftRecoveryNeeded &&
+      !requiredRecovery() &&
       !props.uploadedMedia.some(requiresReupload) &&
       !overLimit(),
   );
@@ -162,7 +172,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
   // Close request: confirm first when there is unsent content, otherwise close
   // straight away. Used by Escape, the backdrop, and the header close button.
   const requestClose = () => {
-    if (props.posting || props.uploading || props.draftRecoveryNeeded) return;
+    if (props.posting || props.uploading || requiredRecovery()) return;
     if (isDirty()) {
       setShowDiscard(true);
       return;
@@ -171,7 +181,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
   };
 
   const confirmDiscard = () => {
-    if (props.posting || props.uploading || props.draftRecoveryNeeded) return;
+    if (props.posting || props.uploading || requiredRecovery()) return;
     setShowDiscard(false);
     props.onClose();
   };
@@ -292,7 +302,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
               type="button"
               onClick={requestClose}
               disabled={
-                props.posting || props.uploading || props.draftRecoveryNeeded
+                props.posting || props.uploading || requiredRecovery() !== null
               }
               aria-label={t("common.close")}
               class="-ml-2 flex min-h-11 min-w-11 items-center justify-center rounded-full p-2 md:min-h-0 md:min-w-0 text-white transition-colors hover:bg-neutral-800 hover:text-neutral-300 disabled:opacity-50"
@@ -331,73 +341,75 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
           <div class="min-h-0 overflow-y-auto">
             {/* In the scrolling part: the recovery notice can be taller than a
               short screen, and its buttons are the only way on. */}
-            <Show
-              when={props.legacyDraftAvailable && props.onExportLegacyDraft}
-            >
-              <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
-                <p>{t("compose.legacyDraftNotice")}</p>
-                <button
-                  type="button"
-                  class="mt-2 min-h-[44px] font-semibold underline"
-                  onClick={props.onExportLegacyDraft}
-                >
-                  {t("compose.exportLegacyDraft")}
-                </button>
-                <Show when={props.legacyExportError}>
-                  <p role="alert">{props.legacyExportError}</p>
-                </Show>
-              </div>
+            <Show when={props.draftRecovery.legacyDraft}>
+              {(legacyDraft) => (
+                <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                  <p>{t("compose.legacyDraftNotice")}</p>
+                  <button
+                    type="button"
+                    class="mt-2 min-h-[44px] font-semibold underline"
+                    onClick={() => legacyDraft().exportDraft()}
+                  >
+                    {t("compose.exportLegacyDraft")}
+                  </button>
+                  <Show when={legacyDraft().error}>
+                    <p role="alert">{legacyDraft().error}</p>
+                  </Show>
+                </div>
+              )}
             </Show>
-            <Show when={props.draftNotice}>
+            <Show when={props.draftRecovery.notice}>
               <div class="px-4 pt-4">
                 <p role="status" class="text-sm text-amber-300">
-                  {props.draftNotice}
+                  {props.draftRecovery.notice}
                 </p>
-                <Show when={props.draftRecoveryNeeded}>
-                  <div class="mt-3 space-y-2">
-                    <label class="block text-sm text-neutral-300">
-                      {t("compose.retainedContent")}
-                      <textarea
-                        readonly
-                        value={props.postContent}
-                        class="mt-1 w-full rounded bg-neutral-950 p-2 text-white"
-                      />
-                    </label>
-                    <label class="block text-sm text-neutral-300">
-                      {t("compose.retainedSummary")}
-                      <textarea
-                        readonly
-                        value={props.postSummary}
-                        class="mt-1 w-full rounded bg-neutral-950 p-2 text-white"
-                      />
-                    </label>
-                    <p class="text-sm text-neutral-300">
-                      {t("compose.saveRecoveryHint")}
-                    </p>
-                    <div class="flex flex-wrap gap-x-4 gap-y-1">
-                      <button
-                        type="button"
-                        onClick={props.onSaveRecoveryDraft}
-                        class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
-                      >
-                        {t("compose.saveRecoveryDraft")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={props.onRecoverDraft}
-                        class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
-                      >
-                        {t("compose.reloadDraft")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={props.onKeepDraftAndClose}
-                        class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
-                      >
-                        {t("compose.keepDraftAndClose")}
-                      </button>
+                <Show when={requiredRecovery()}>
+                  {(recovery) => (
+                    <div class="mt-3 space-y-2">
+                      <label class="block text-sm text-neutral-300">
+                        {t("compose.retainedContent")}
+                        <textarea
+                          readonly
+                          value={props.postContent}
+                          class="mt-1 w-full rounded bg-neutral-950 p-2 text-white"
+                        />
+                      </label>
+                      <label class="block text-sm text-neutral-300">
+                        {t("compose.retainedSummary")}
+                        <textarea
+                          readonly
+                          value={props.postSummary}
+                          class="mt-1 w-full rounded bg-neutral-950 p-2 text-white"
+                        />
+                      </label>
+                      <p class="text-sm text-neutral-300">
+                        {t("compose.saveRecoveryHint")}
+                      </p>
+                      <div class="flex flex-wrap gap-x-4 gap-y-1">
+                        <button
+                          type="button"
+                          onClick={() => recovery().save()}
+                          class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
+                        >
+                          {t("compose.saveRecoveryDraft")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => recovery().reload()}
+                          class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
+                        >
+                          {t("compose.reloadDraft")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => recovery().keepAndClose()}
+                          class="inline-flex min-h-11 md:min-h-0 items-center text-sm text-accent hover:underline"
+                        >
+                          {t("compose.keepDraftAndClose")}
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </Show>
               </div>
             </Show>

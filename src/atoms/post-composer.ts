@@ -208,6 +208,15 @@ export const postDraftRecoveryNeededAtom = atom(
 export const canEditPostDraftAtom = atom(
   (get) => !get(postingAtom) && !get(postDraftRecoveryNeededAtom),
 );
+export const postDraftRecoveryStatusAtom = atom((get) => ({
+  required: get(postDraftRecoveryNeededAtom),
+  notice:
+    get(postDraftNoticeAtom) ??
+    (get(postDraftWriteFailedAtom)
+      ? get(tAtom)("compose.draftSaveFailed")
+      : null),
+  legacyAvailable: get(legacyPostDraftAvailableAtom),
+}));
 const acknowledgedDraftAtom = compositionField("acknowledged");
 export const recoverPostDraftAtom = atom(null, (get, set) => {
   const stored = postDraft.read(get);
