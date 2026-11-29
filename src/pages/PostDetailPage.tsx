@@ -61,6 +61,10 @@ import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { acknowledgesPost } from "../lib/post-acknowledgement.ts";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
+import {
+  createPostDetailInteractions,
+  type InteractionSettlement,
+} from "../lib/post-detail-interactions.ts";
 import { getAuthStrategy } from "../lib/plugin.ts";
 import {
   mediaAttachmentUrl,
@@ -209,22 +213,6 @@ function clearAcknowledgedReplyDraft(
 }
 
 type InteractionKind = "like" | "repost" | "bookmark";
-type PendingInteractionKind = InteractionKind | "delete";
-type InteractionSettlement = {
-  kind: PendingInteractionKind;
-  targetId: string;
-  parentId: string;
-  sameScope: () => boolean;
-};
-type InteractionObserver = (
-  settlement: InteractionSettlement,
-) => Promise<void> | void;
-// Local to a Provider: neither map supplies a durable permission or receipt.
-const pendingInteractionsAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-const interactionObserversAtom = atom<ReadonlySet<InteractionObserver>>(
-  new Set<InteractionObserver>(),
-);
-
 const BackIcon = () => (
   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path
@@ -300,9 +288,12 @@ export function PostDetailPage() {
   let replyBindingError: string | null = null;
   // A pending send belongs to its target, even after navigating away and back.
   const [pendingReplies, setPendingReplies] = useAtom(pendingRepliesAtom);
-  const [pendingInteractions, setPendingInteractions] = useAtom(
-    pendingInteractionsAtom,
-  );
+  const interactions = createPostDetailInteractions(store, () => [
+    currentActor()?.ap_id ?? null,
+    currentInstance(),
+    currentHostedUser()?.id ?? null,
+  ]);
+  const pendingInteraction = useAtomValue(interactions.pending);
   const replying = () => {
     const id = post()?.ap_id;
     return id ? pendingReplies().has(id) : false;
@@ -561,34 +552,6 @@ export function PostDetailPage() {
       );
   };
 
-  // Keep an unresolved action locked across an uncertain logout for the same
-  // actor/instance. The original epoch is still checked before any update.
-  const interactionKey = (kind: PendingInteractionKind, id: string) =>
-    JSON.stringify([
-      currentActor()?.ap_id ?? null,
-      currentInstance(),
-      currentHostedUser()?.id ?? null,
-      kind,
-      id,
-    ]);
-  const interactionReadTokens = new Map<string, symbol>();
-  const beginInteraction = (kind: PendingInteractionKind, id: string) => {
-    const key = interactionKey(kind, id);
-    if (store.get(pendingInteractionsAtom).has(key)) return null;
-    interactionReadTokens.delete(key);
-    const token = Symbol();
-    setPendingInteractions((pending) => new Map(pending).set(key, token));
-    return { key, token };
-  };
-  const endInteraction = ({ key, token }: { key: string; token: symbol }) => {
-    setPendingInteractions((pending) => {
-      if (pending.get(key) !== token) return pending;
-      const next = new Map(pending);
-      next.delete(key);
-      return next;
-    });
-  };
-
   // If the original page was replaced while a write was pending, ask the
   // currently mounted view to read the original target after the ACK. This
   // does not carry a response into another session or authorize a retry.
@@ -612,9 +575,10 @@ export function PostDetailPage() {
       replies().some((reply) => reply.ap_id === settlement.targetId);
     if (!isMain && !isReply) return;
     const generation = postLoadGen;
-    const key = interactionKey(settlement.kind, settlement.targetId);
-    const token = Symbol();
-    interactionReadTokens.set(key, token);
+    const refreshIsCurrent = interactions.beginRefresh(
+      kind,
+      settlement.targetId,
+    );
     const refresh = Promise.resolve()
       .then(() =>
         settlement.sameScope() ? fetchPost(settlement.targetId) : null,
@@ -625,7 +589,7 @@ export function PostDetailPage() {
           !mounted ||
           !settlement.sameScope() ||
           postLoadGen !== generation ||
-          interactionReadTokens.get(key) !== token ||
+          !refreshIsCurrent() ||
           fresh.ap_id !== settlement.targetId
         )
           return;
@@ -648,7 +612,7 @@ export function PostDetailPage() {
           !mounted ||
           !settlement.sameScope() ||
           postLoadGen !== generation ||
-          interactionReadTokens.get(key) !== token
+          !refreshIsCurrent()
         )
           return;
         console.error("Failed to refresh confirmed interaction:", error);
@@ -657,28 +621,7 @@ export function PostDetailPage() {
     // A replaced page should not keep a request locked after it unmounts.
     return Promise.race([refresh, disposed]);
   };
-  store.set(interactionObserversAtom, (old) =>
-    new Set(old).add(observeInteraction),
-  );
-  onCleanup(() => {
-    store.set(interactionObserversAtom, (old) => {
-      const next = new Set(old);
-      next.delete(observeInteraction);
-      return next;
-    });
-  });
-  const notifyInteraction = async (settlement: InteractionSettlement) => {
-    const tasks: Promise<void>[] = [];
-    for (const observe of store.get(interactionObserversAtom)) {
-      try {
-        const task = observe(settlement);
-        if (task) tasks.push(task);
-      } catch (error) {
-        console.error("Failed to notify interaction observer:", error);
-      }
-    }
-    await Promise.allSettled(tasks);
-  };
+  onCleanup(interactions.observe(observeInteraction));
 
   const reportInteractionError = (
     target: Post,
@@ -710,12 +653,7 @@ export function PostDetailPage() {
   const handleRepost = async () => {
     const currentPost = post();
     if (!currentPost) return;
-    if (
-      store
-        .get(pendingInteractionsAtom)
-        .has(interactionKey("repost", currentPost.ap_id))
-    )
-      return;
+    if (interactions.isPending("repost", currentPost.ap_id)) return;
     const sameScope = captureInteractionScope(
       `/api/posts/${encodeURIComponent(currentPost.ap_id)}/repost`,
     );
@@ -744,7 +682,7 @@ export function PostDetailPage() {
             reposted,
             announce_count: Math.max(0, p.announce_count + (reposted ? 1 : -1)),
           };
-    const attempt = beginInteraction("repost", currentPost.ap_id);
+    const attempt = interactions.begin("repost", currentPost.ap_id);
     if (!attempt) return;
     try {
       if (reposted) await repostPost(currentPost.ap_id);
@@ -759,7 +697,7 @@ export function PostDetailPage() {
         reposted,
       );
       if (!samePage())
-        await notifyInteraction({
+        await interactions.notify({
           kind: "repost",
           targetId: currentPost.ap_id,
           parentId: currentPost.ap_id,
@@ -774,17 +712,12 @@ export function PostDetailPage() {
         classifyWriteFailure(e),
       );
     } finally {
-      endInteraction(attempt);
+      interactions.finish(attempt);
     }
   };
 
   const handleLike = async (targetPost: Post, isReply: boolean = false) => {
-    if (
-      store
-        .get(pendingInteractionsAtom)
-        .has(interactionKey("like", targetPost.ap_id))
-    )
-      return;
+    if (interactions.isPending("like", targetPost.ap_id)) return;
     const sameScope = captureInteractionScope(
       `/api/posts/${encodeURIComponent(targetPost.ap_id)}/like`,
     );
@@ -812,7 +745,7 @@ export function PostDetailPage() {
             liked,
             like_count: Math.max(0, p.like_count + (liked ? 1 : -1)),
           };
-    const attempt = beginInteraction("like", targetPost.ap_id);
+    const attempt = interactions.begin("like", targetPost.ap_id);
     if (!attempt) return;
     try {
       if (liked) await likePost(targetPost.ap_id);
@@ -837,7 +770,7 @@ export function PostDetailPage() {
         liked,
       );
       if (!samePage() && parentId)
-        await notifyInteraction({
+        await interactions.notify({
           kind: "like",
           targetId: targetPost.ap_id,
           parentId,
@@ -852,7 +785,7 @@ export function PostDetailPage() {
         classifyWriteFailure(e),
       );
     } finally {
-      endInteraction(attempt);
+      interactions.finish(attempt);
     }
   };
 
@@ -1019,13 +952,7 @@ export function PostDetailPage() {
 
   const handleDelete = (targetPost: Post, isReply: boolean = false) => {
     const parent = post();
-    if (
-      !parent ||
-      store
-        .get(pendingInteractionsAtom)
-        .has(interactionKey("delete", targetPost.ap_id))
-    )
-      return;
+    if (!parent || interactions.isPending("delete", targetPost.ap_id)) return;
     const sameScope = captureInteractionScope(
       "/api/posts/" + encodeURIComponent(targetPost.ap_id),
     );
@@ -1083,13 +1010,13 @@ export function PostDetailPage() {
       postLoadGen === pending.generation &&
       post()?.ap_id === pending.parentId;
     if (!samePage() || !pending.sameScope()) return;
-    const attempt = beginInteraction("delete", pending.post.ap_id);
+    const attempt = interactions.begin("delete", pending.post.ap_id);
     if (!attempt) return;
     try {
       await deleteTimelinePost(pending.post.ap_id);
       if (!pending.sameScope()) return;
       if (!samePage()) {
-        await notifyInteraction({
+        await interactions.notify({
           kind: "delete",
           targetId: pending.post.ap_id,
           parentId: pending.parentId,
@@ -1137,7 +1064,7 @@ export function PostDetailPage() {
         classifyWriteFailure(e),
       );
     } finally {
-      endInteraction(attempt);
+      interactions.finish(attempt);
     }
   };
 
@@ -1162,7 +1089,7 @@ export function PostDetailPage() {
       mounted &&
       generation === postLoadGen &&
       post()?.ap_id === currentPost.ap_id;
-    const attempt = beginInteraction("bookmark", currentPost.ap_id);
+    const attempt = interactions.begin("bookmark", currentPost.ap_id);
     if (!attempt) return;
     const mutation = beginBookmarkMutation({
       actorApId,
@@ -1170,7 +1097,7 @@ export function PostDetailPage() {
       bookmarked,
     });
     if (!mutation) {
-      endInteraction(attempt);
+      interactions.finish(attempt);
       return;
     }
     let settled = false;
@@ -1188,7 +1115,7 @@ export function PostDetailPage() {
             : latest,
         );
       } else {
-        await notifyInteraction({
+        await interactions.notify({
           kind: "bookmark",
           targetId: currentPost.ap_id,
           parentId: currentPost.ap_id,
@@ -1205,7 +1132,7 @@ export function PostDetailPage() {
       );
     } finally {
       if (!settled) settleBookmarkMutation({ mutation, success: false });
-      endInteraction(attempt);
+      interactions.finish(attempt);
     }
   };
 
@@ -1284,8 +1211,9 @@ export function PostDetailPage() {
                   <button
                     onClick={() => handleDelete(post()!)}
                     aria-label={t("common.delete")}
-                    aria-disabled={pendingInteractions().has(
-                      interactionKey("delete", post()!.ap_id),
+                    aria-disabled={pendingInteraction()(
+                      "delete",
+                      post()!.ap_id,
                     )}
                     class="flex min-h-11 min-w-11 items-center justify-center p-2 md:min-h-0 md:min-w-0 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 rounded-full transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait"
                   >
@@ -1396,9 +1324,7 @@ export function PostDetailPage() {
                     post()!.reposted ? t("posts.undoRepost") : t("posts.repost")
                   }
                   aria-pressed={post()!.reposted}
-                  aria-disabled={pendingInteractions().has(
-                    interactionKey("repost", post()!.ap_id),
-                  )}
+                  aria-disabled={pendingInteraction()("repost", post()!.ap_id)}
                   class={`flex min-h-11 min-w-11 items-center justify-center gap-2 p-2.5 md:min-h-0 md:min-w-0 md:p-2 transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait ${
                     post()!.reposted
                       ? "text-green-500"
@@ -1412,9 +1338,7 @@ export function PostDetailPage() {
                 onClick={() => handleLike(post()!)}
                 aria-label={post()!.liked ? t("posts.unlike") : t("posts.like")}
                 aria-pressed={post()!.liked}
-                aria-disabled={pendingInteractions().has(
-                  interactionKey("like", post()!.ap_id),
-                )}
+                aria-disabled={pendingInteraction()("like", post()!.ap_id)}
                 class={`flex min-h-11 min-w-11 items-center justify-center gap-2 p-2.5 md:min-h-0 md:min-w-0 md:p-2 transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait ${
                   post()!.liked
                     ? "text-pink-500"
@@ -1431,9 +1355,7 @@ export function PostDetailPage() {
                     : t("posts.bookmark")
                 }
                 aria-pressed={post()!.bookmarked}
-                aria-disabled={pendingInteractions().has(
-                  interactionKey("bookmark", post()!.ap_id),
-                )}
+                aria-disabled={pendingInteraction()("bookmark", post()!.ap_id)}
                 class={`flex min-h-11 min-w-11 items-center justify-center gap-2 p-2.5 md:min-h-0 md:min-w-0 md:p-2 transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait ${
                   post()!.bookmarked
                     ? "text-accent"
@@ -1608,8 +1530,9 @@ export function PostDetailPage() {
                           type="button"
                           onClick={() => handleDelete(reply, true)}
                           aria-label={t("common.delete")}
-                          aria-disabled={pendingInteractions().has(
-                            interactionKey("delete", reply.ap_id),
+                          aria-disabled={pendingInteraction()(
+                            "delete",
+                            reply.ap_id,
                           )}
                           class="flex min-h-11 min-w-11 items-center justify-center p-2 md:min-h-0 md:min-w-0 md:p-1 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 rounded-full transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait"
                         >
@@ -1650,9 +1573,7 @@ export function PostDetailPage() {
                         reply.liked ? t("posts.unlike") : t("posts.like")
                       }
                       aria-pressed={reply.liked}
-                      aria-disabled={pendingInteractions().has(
-                        interactionKey("like", reply.ap_id),
-                      )}
+                      aria-disabled={pendingInteraction()("like", reply.ap_id)}
                       class={`-my-2 -mx-1.5 flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2.5 py-2 md:m-0 md:min-h-0 md:min-w-0 md:gap-2 md:p-0 transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait ${
                         reply.liked
                           ? "text-pink-500"
