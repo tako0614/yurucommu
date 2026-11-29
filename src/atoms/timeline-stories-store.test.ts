@@ -67,21 +67,21 @@ async function fixture() {
     },
   });
   let plugin: typeof import("../lib/plugin.ts");
-  let timeline: typeof import("./timeline.ts");
+  let stories: typeof import("./stories.ts");
   try {
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    timeline = await import("./timeline.ts");
+    stories = await import("./stories.ts");
   } catch (error) {
     restoreGlobals();
     throw error;
   }
   const work: Promise<unknown>[] = [];
   return {
-    timeline,
+    stories,
     requests,
     load(store: ReturnType<typeof createStore>) {
-      const promise = store.set(timeline.loadStoriesAtom);
+      const promise = store.set(stories.loadStoriesAtom);
       work.push(promise);
       return promise;
     },
@@ -132,10 +132,10 @@ test("concurrent story loads in separate stores settle independently", async () 
     h.requests[1]!(Response.json({ actor_stories: [secondStory] }));
     await second;
 
-    expect(firstStore.get(h.timeline.actorStoriesAtom)).toEqual([firstStory]);
-    expect(firstStore.get(h.timeline.storiesLoadingAtom)).toBe(false);
-    expect(secondStore.get(h.timeline.actorStoriesAtom)).toEqual([secondStory]);
-    expect(secondStore.get(h.timeline.storiesLoadingAtom)).toBe(false);
+    expect(firstStore.get(h.stories.actorStoriesAtom)).toEqual([firstStory]);
+    expect(firstStore.get(h.stories.storiesLoadingAtom)).toBe(false);
+    expect(secondStore.get(h.stories.actorStoriesAtom)).toEqual([secondStory]);
+    expect(secondStore.get(h.stories.storiesLoadingAtom)).toBe(false);
   } finally {
     await h.cleanup();
   }
@@ -155,9 +155,9 @@ test("an older story response cannot replace a newer response in one store", asy
     h.requests[0]!(Response.json({ actor_stories: [oldStory] }));
     await older;
 
-    expect(store.get(h.timeline.actorStoriesAtom)).toEqual([newStory]);
-    expect(store.get(h.timeline.storiesLoadingAtom)).toBe(false);
-    expect(store.get(h.timeline.storiesErrorAtom)).toBeNull();
+    expect(store.get(h.stories.actorStoriesAtom)).toEqual([newStory]);
+    expect(store.get(h.stories.storiesLoadingAtom)).toBe(false);
+    expect(store.get(h.stories.storiesErrorAtom)).toBeNull();
   } finally {
     await h.cleanup();
   }
@@ -174,13 +174,13 @@ test("an older response cannot end loading while the newer load is pending", asy
     const newStory = { actor: actor("new"), stories: [], has_unviewed: false };
     h.requests[0]!(Response.json({ actor_stories: [oldStory] }));
     await older;
-    expect(store.get(h.timeline.actorStoriesAtom)).toEqual([]);
-    expect(store.get(h.timeline.storiesLoadingAtom)).toBe(true);
+    expect(store.get(h.stories.actorStoriesAtom)).toEqual([]);
+    expect(store.get(h.stories.storiesLoadingAtom)).toBe(true);
 
     h.requests[1]!(Response.json({ actor_stories: [newStory] }));
     await newer;
-    expect(store.get(h.timeline.actorStoriesAtom)).toEqual([newStory]);
-    expect(store.get(h.timeline.storiesLoadingAtom)).toBe(false);
+    expect(store.get(h.stories.actorStoriesAtom)).toEqual([newStory]);
+    expect(store.get(h.stories.storiesLoadingAtom)).toBe(false);
   } finally {
     await h.cleanup();
   }
@@ -199,9 +199,9 @@ test("an older story failure cannot hide a newer successful response", async () 
     h.requests[0]!(new Response("unavailable", { status: 503 }));
     await older;
 
-    expect(store.get(h.timeline.actorStoriesAtom)).toEqual([story]);
-    expect(store.get(h.timeline.storiesLoadingAtom)).toBe(false);
-    expect(store.get(h.timeline.storiesErrorAtom)).toBeNull();
+    expect(store.get(h.stories.actorStoriesAtom)).toEqual([story]);
+    expect(store.get(h.stories.storiesLoadingAtom)).toBe(false);
+    expect(store.get(h.stories.storiesErrorAtom)).toBeNull();
   } finally {
     await h.cleanup();
   }
