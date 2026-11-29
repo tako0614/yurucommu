@@ -2,7 +2,7 @@ import { atom, type Getter, type Setter } from "jotai/vanilla";
 import { feedItemKey, type Post } from "../types/index.ts";
 import { tAtom } from "./i18n.ts";
 import { fetchTimeline, unbookmarkPost, deletePost } from "../lib/api.ts";
-import { fetchFollowingTimeline } from "../lib/api/posts.ts";
+import { fetchFollowingTimeline } from "../lib/following-timeline.ts";
 import {
   actorAtom,
   authSessionEpochAtom,

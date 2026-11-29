@@ -4,11 +4,11 @@ import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
 import { CloseIcon, PlusIcon } from "./SettingsIcons.tsx";
 import {
-  downloadDataExport,
   fetchAlsoKnownAs,
   moveAccount,
   setAlsoKnownAs,
-} from "../../lib/api/account.ts";
+} from "../../lib/api.ts";
+import { downloadDataExport } from "../../lib/download-data-export.ts";
 import { actorAtom } from "../../atoms/auth.ts";
 import type { Translate } from "../../lib/i18n.tsx";
 

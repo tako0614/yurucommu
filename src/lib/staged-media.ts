@@ -1,4 +1,4 @@
-import type { ApiTransport } from "@takosjp/yurucommu-api";
+import type { ApiTransport } from "./api.ts";
 import type { AuthStrategy } from "./plugin.ts";
 
 /** Memory-only ownership of a staged upload, never an authentication token. */
