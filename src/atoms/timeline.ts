@@ -3,7 +3,6 @@ import {
   type Getter,
   type Setter,
   type PrimitiveAtom,
-  type SetStateAction,
 } from "jotai/vanilla";
 import {
   createScopedPostDraftAtoms,
@@ -12,12 +11,7 @@ import {
 } from "./post-draft.ts";
 import { createPostOutcomeAtoms } from "./post-outcome.ts";
 export type { PostVisibility } from "./post-draft.ts";
-import {
-  feedItemKey,
-  type ActorStories,
-  type Post,
-  type PostWithRepost,
-} from "../types/index.ts";
+import { feedItemKey, type ActorStories, type Post } from "../types/index.ts";
 import { tAtom } from "./i18n.ts";
 import {
   allowedMimeTypes,
@@ -43,8 +37,6 @@ import { acknowledgesPost } from "../lib/post-acknowledgement.ts";
 import {
   actorAtom,
   authSessionEpochAtom,
-  observedActorIdentityVersionAtom,
-  observedHostedIdentityVersionAtom,
   hostedUserAtom,
   instancesLoadingAtom,
   selectedInstanceIdAtom,
@@ -54,6 +46,57 @@ import { pushToast, toastWriter } from "./toast.ts";
 import { toggleBookmark } from "./posts.ts";
 import { scopeQueryAtom } from "./scope.ts";
 import { showPostModalAtom } from "./shell.ts";
+import {
+  timelinePostsAtom,
+  timelineLoadingAtom,
+  timelineLoadingMoreAtom,
+  timelineHasMoreAtom,
+  timelineCursorAtom,
+  timelineLoadedAtAtom,
+  timelineScrollTopAtom,
+  timelineLoadErrorAtom,
+  followingPostsAtom,
+  followingLoadingAtom,
+  followingLoadingMoreAtom,
+  followingHasMoreAtom,
+  followingCursorAtom,
+  followingLoadedAtAtom,
+  followingScrollTopAtom,
+  followingLoadErrorAtom,
+  pendingNewPostsAtom,
+  newestSeenKeyAtom,
+  MAX_TIMELINE_POSTS,
+  feedIdentityMarkerAtom,
+  scopedFeedAtom,
+  deletedTimelinePostIdsAtom,
+  postKey,
+  bumpNewestSeen,
+  timelineHeadWindowAtom,
+  followingHeadWindowAtom,
+  reconcileHeadAcknowledgements,
+  acknowledgeCreatedPostAtom,
+  markDeletedFeedPostAtom,
+} from "./feed-cache.ts";
+export {
+  timelinePostsAtom,
+  timelineLoadingAtom,
+  timelineLoadingMoreAtom,
+  timelineHasMoreAtom,
+  timelineCursorAtom,
+  timelineLoadedAtAtom,
+  timelineScrollTopAtom,
+  timelineLoadErrorAtom,
+  followingPostsAtom,
+  followingLoadingAtom,
+  followingLoadingMoreAtom,
+  followingHasMoreAtom,
+  followingCursorAtom,
+  followingLoadedAtAtom,
+  followingScrollTopAtom,
+  followingLoadErrorAtom,
+  pendingNewPostsAtom,
+  newestSeenKeyAtom,
+} from "./feed-cache.ts";
 import {
   type BookmarkMutation,
   type BookmarkRead,
@@ -71,11 +114,6 @@ import {
 // Mirrors the backend MAX_POST_CONTENT_LENGTH (posts/transformers.ts), used to
 // surface a specific message when the server rejects an over-length post.
 const MAX_POST_CONTENT_LENGTH = 5000;
-// Ceiling on the in-memory infinite-scroll feed (auto-loaded on scroll). Keeps
-// the live <For> DOM + memory bounded; older posts drop out of the window and
-// re-load on a fresh scroll/reload.
-const MAX_TIMELINE_POSTS = 300;
-
 export type CreatePostOptions = {
   content: string;
   summary?: string;
@@ -87,94 +125,6 @@ export type CreatePostOptions = {
   community_ap_id?: string;
 };
 
-// Keep cached feed display state with its observed actor, hosted user, and
-// selected instance. Attempt epochs separately fence in-flight requests.
-const feedIdentityAtom = atom((get) =>
-  JSON.stringify([
-    get(actorAtom)?.ap_id ?? null,
-    get(observedActorIdentityVersionAtom),
-    get(selectedInstanceIdAtom),
-    get(hostedUserAtom)?.id ?? null,
-    get(observedHostedIdentityVersionAtom),
-  ]),
-);
-const feedInstanceMarkerAtom = atom((get) => {
-  get(selectedInstanceIdAtom);
-  return {};
-});
-const feedIdentityMarkerAtom = atom((get) => {
-  get(feedIdentityAtom);
-  get(feedInstanceMarkerAtom);
-  return {};
-});
-function scopedFeedAtom<T>(initial: T) {
-  const value = atom<{ marker: object; value: T } | null>(null);
-  return atom(
-    (get) => {
-      const prior = get(value);
-      return prior?.marker === get(feedIdentityMarkerAtom)
-        ? prior.value
-        : initial;
-    },
-    (get, set, update: SetStateAction<T>) => {
-      const marker = get(feedIdentityMarkerAtom);
-      const prior = get(value);
-      const current = prior?.marker === marker ? prior.value : initial;
-      const next =
-        typeof update === "function"
-          ? (update as (prev: T) => T)(current)
-          : update;
-      set(value, { marker, value: next });
-    },
-  );
-}
-
-// --- Post state ---
-// A successful DELETE establishes a fact about a globally unique canonical AP
-// object, including its boost entries. Retain only IDs in this Jotai store for
-// its lifetime (no TTL/LRU or storage): delayed reads/ACKs must not undo that
-// fact. Persona/scope switches do not create a new object with the same ID.
-// A page reload creates a fresh store and relies on the server's durable state.
-const deletedTimelinePostIdsAtom = atom<ReadonlySet<string>>(new Set<string>());
-function createFeedPostsAtom() {
-  const rows = scopedFeedAtom<Post[]>([]);
-  return atom(
-    (get) => get(rows),
-    (get, set, update: SetStateAction<Post[]>) => {
-      const next = typeof update === "function" ? update(get(rows)) : update;
-      const deleted = get(deletedTimelinePostIdsAtom);
-      set(
-        rows,
-        deleted.size === 0
-          ? next
-          : next.filter((post) => !deleted.has(post.ap_id)),
-      );
-    },
-  );
-}
-// All writes pass through this boundary: full/older/head reads, pending apply,
-// composer ACKs and page-level updater functions. Filter at commit time, while
-// keeping the server's original cursor/hasMore and unrelated rows.
-export const timelinePostsAtom = createFeedPostsAtom();
-export const timelineLoadingAtom = scopedFeedAtom(true);
-export const timelineLoadingMoreAtom = scopedFeedAtom(false);
-export const timelineHasMoreAtom = scopedFeedAtom(true);
-// Server-issued composite cursor (`published apId`) for the next older page.
-// loadMore echoes this back as `before`; a post's ap_id must NOT be used (it
-// decodes as a legacy published-only cursor that matches every row → the feed
-// re-serves page 1 forever). Reset on every full reload.
-export const timelineCursorAtom = scopedFeedAtom<string | null>(null);
-// Timestamp of the last successful full timeline load. A home re-mount (e.g.
-// back from a post detail) skips the head refetch while the in-memory feed is
-// still fresh, so loaded pages and the reading position survive the round trip
-// instead of resetting to page 1.
-export const timelineLoadedAtAtom = scopedFeedAtom<number | null>(null);
-// Scroll offset of the home feed's scroll container, captured on unmount and
-// restored on the next mount when the fresh in-memory feed is reused.
-export const timelineScrollTopAtom = scopedFeedAtom(0);
-// Primary-load failure (shown inline with a Retry button).
-export const timelineLoadErrorAtom = scopedFeedAtom<string | null>(null);
-
 // --- Home feed tab ---
 //
 // "all" = the unified home (own + follows + communities, optionally narrowed
@@ -183,24 +133,6 @@ export const timelineLoadErrorAtom = scopedFeedAtom<string | null>(null);
 // route round trips (post detail and back) but resets to "all" on reload.
 export type HomeFeedTab = "all" | "following";
 export const homeFeedTabAtom = atom<HomeFeedTab>("all");
-
-// --- Following feed state ---
-//
-// The following tab keeps its OWN page/cursor/scroll state (mirroring the
-// unified atoms above) so switching tabs never resets the other tab's loaded
-// pages or reading position, and the unified feed's 60s freshness-reuse
-// semantics stay untouched.
-export const followingPostsAtom = createFeedPostsAtom();
-export const followingLoadingAtom = scopedFeedAtom(true);
-export const followingLoadingMoreAtom = scopedFeedAtom(false);
-export const followingHasMoreAtom = scopedFeedAtom(true);
-// Server-issued composite cursor — same semantics as timelineCursorAtom.
-export const followingCursorAtom = scopedFeedAtom<string | null>(null);
-// Freshness timestamp — same reuse semantics as timelineLoadedAtAtom.
-export const followingLoadedAtAtom = scopedFeedAtom<number | null>(null);
-// Reading position of the following tab, captured on tab switch / unmount.
-export const followingScrollTopAtom = scopedFeedAtom(0);
-export const followingLoadErrorAtom = scopedFeedAtom<string | null>(null);
 
 // --- Post composition ---
 //
@@ -430,29 +362,13 @@ export const uploadingAtom = atom(false);
 export const uploadSelectionsPendingAtom = atom(0);
 export const uploadErrorAtom = atom<string | null>(null);
 
-// --- New-posts indicator ---
-// Posts fetched from the timeline head that are newer than what is currently
-// displayed. They are staged here (not prepended automatically) so the user
-// keeps their scroll position; a pill surfaces the count and prepends on click.
-export const pendingNewPostsAtom = createFeedPostsAtom();
-
 // Keep both deletion entrypoints on the same success-only cache transition.
 // A refusal or missing ACK throws without registering a deletion or hiding rows.
 export const deleteTimelinePostAtom = atom(
   null,
   async (get, set, apId: string) => {
     await deletePost(apId);
-    set(
-      deletedTimelinePostIdsAtom,
-      new Set([...get(deletedTimelinePostIdsAtom), apId]),
-    );
-    for (const feed of [
-      timelinePostsAtom,
-      followingPostsAtom,
-      pendingNewPostsAtom,
-    ]) {
-      set(feed, (prev) => prev.filter((post) => post.ap_id !== apId));
-    }
+    set(markDeletedFeedPostAtom, apId);
   },
 );
 
@@ -587,30 +503,6 @@ export const toggleTimelineBookmarkAtom = atom(
     }
   },
 );
-
-// Ordering key of the newest post ever incorporated into the visible feed,
-// mirroring the server feed order `desc(published), desc(apId)`. "Newer" = a
-// lexically greater key. Tracked SEPARATELY from timelinePostsAtom because the
-// feed cap (MAX_TIMELINE_POSTS) evicts the newest head once the user scrolls
-// deep; without this watermark, checkNewPosts would re-stage already-seen head
-// posts (they fall out of the known-id set) and the "N new" pill would lie.
-// A boost entry (forward-compat, see PostWithRepost) sorts at the ANNOUNCE's
-// timestamp on the server, so its sort key uses repost_published when present
-// — identical to `published` for every entry the current server emits.
-const postKey = (p: Post): string =>
-  `${(p as PostWithRepost).repost_published ?? p.published} ${p.ap_id}`;
-export const newestSeenKeyAtom = scopedFeedAtom<string | null>(null);
-// Advance the watermark to the newest of its current value and the given post.
-const bumpNewestSeen = (
-  get: (a: typeof newestSeenKeyAtom) => string | null,
-  set: (a: typeof newestSeenKeyAtom, v: string | null) => void,
-  head: Post | undefined,
-): void => {
-  if (!head) return;
-  const k = postKey(head);
-  const cur = get(newestSeenKeyAtom);
-  if (cur === null || k > cur) set(newestSeenKeyAtom, k);
-};
 
 // Poll the timeline head and stage any posts newer than the current top one.
 // Cheap and idempotent: it only stages posts not already shown or staged, and
@@ -774,103 +666,6 @@ function retireFeedBookmarkReads(
   for (const read of get(readsAtom)) finishBookmarkRead(get, set, read);
   set(readsAtom, new Set<BookmarkRead>());
 }
-type HeadAcknowledgement = { post: Post; shown: boolean };
-type HeadWindow = {
-  ticket: object;
-  community?: string;
-  actorApId?: string;
-  acknowledged: HeadAcknowledgement[];
-};
-// Only ACKs received during this full request may supplement its earlier
-// snapshot. The next full request starts empty; no persistent overlay is kept.
-const timelineHeadWindowAtom = atom<HeadWindow | null>(null);
-const followingHeadWindowAtom = atom<HeadWindow | null>(null);
-
-function acknowledgeFeedPost(
-  get: Getter,
-  set: Setter,
-  postsAtom: typeof timelinePostsAtom,
-  windowAtom: PrimitiveAtom<HeadWindow | null>,
-  post: Post,
-  show: boolean,
-): void {
-  if (get(deletedTimelinePostIdsAtom).has(post.ap_id)) return;
-  const key = feedItemKey(post);
-  if (show) {
-    set(postsAtom, (rows) => {
-      const position = rows.findIndex((row) => feedItemKey(row) === key);
-      if (position < 0) return [post, ...rows].slice(0, MAX_TIMELINE_POSTS);
-      // A GET can show the committed post before the POST ACK arrives. Keep
-      // its server position and current local fields, with only one entry.
-      return rows.filter(
-        (row, index) => feedItemKey(row) !== key || index === position,
-      );
-    });
-  }
-  const window = get(windowAtom);
-  if (!window) return;
-  if (
-    windowAtom === timelineHeadWindowAtom &&
-    window.community !== get(scopeQueryAtom)?.community
-  )
-    return;
-  const previous = window.acknowledged.find(
-    (entry) => feedItemKey(entry.post) === key,
-  );
-  set(windowAtom, {
-    ...window,
-    acknowledged: [
-      { post, shown: show || previous?.shown === true },
-      ...window.acknowledged.filter((entry) => feedItemKey(entry.post) !== key),
-    ].slice(0, MAX_TIMELINE_POSTS),
-  });
-}
-
-function reconcileHeadAcknowledgements(
-  server: Post[],
-  current: Post[],
-  window: HeadWindow,
-  deleted: ReadonlySet<string>,
-): Post[] {
-  const currentRows = new Map(current.map((post) => [feedItemKey(post), post]));
-  const acknowledged = new Map<string, Post>();
-  const displayed = new Set<string>();
-  const removed = new Set<string>();
-  for (const entry of window.acknowledged) {
-    const key = feedItemKey(entry.post);
-    const visible = currentRows.get(key);
-    if (deleted.has(entry.post.ap_id) || (entry.shown && !visible)) {
-      removed.add(key);
-    } else {
-      acknowledged.set(key, visible ?? entry.post);
-      if (visible) displayed.add(key);
-    }
-  }
-  const seen = new Set<string>();
-  const merged: Post[] = [];
-  for (const post of server) {
-    const key = feedItemKey(post);
-    if (seen.has(key) || removed.has(key) || deleted.has(post.ap_id)) continue;
-    seen.add(key);
-    // Keep server order, replacing only this window's ACK entries with their
-    // latest displayed fields. Unrelated server rows stay authoritative.
-    merged.push(displayed.has(key) ? acknowledged.get(key)! : post);
-  }
-  const missing = [...acknowledged].filter(([key]) => !seen.has(key));
-  missing.sort(([, left], [, right]) =>
-    postKey(left) > postKey(right)
-      ? -1
-      : postKey(left) < postKey(right)
-        ? 1
-        : 0,
-  );
-  for (const [, post] of missing) {
-    const position = merged.findIndex((row) => postKey(row) < postKey(post));
-    merged.splice(position < 0 ? merged.length : position, 0, post);
-  }
-  return merged.slice(0, MAX_TIMELINE_POSTS);
-}
-
 export const loadTimelineAtom = atom(null, async (get, set) => {
   const requestIdentityMarker = get(feedIdentityMarkerAtom);
   const requestAuthEpoch = get(authSessionEpochAtom);
@@ -1279,51 +1074,11 @@ export const createPostAtom = atom(
         throw new Error("Post response did not acknowledge the submitted Note");
       }
       if (newPost) {
-        // Optimistically prepend ONLY when the post would actually appear in the
-        // feed the timeline is currently observing, so it can't show then vanish
-        // on the next reload:
-        //  - unified/personal home (no active community filter): the author's own
-        //    post always belongs here.
-        //  - community-narrowed view (filter = C): a post narrowed to C belongs;
-        //    a PERSONAL post (no community) only surfaces in C's member feed when
-        //    it is public/unlisted — a followers-only/private personal post does
-        //    NOT (it lives in the unified home), so don't prepend it here.
-        const activeFilter = get(scopeQueryAtom)?.community;
-        const vis = options.visibility ?? "public";
-        const showsInActiveFeed = !activeFilter
-          ? true
-          : options.community_ap_id === activeFilter
-            ? true
-            : !options.community_ap_id &&
-              (vis === "public" || vis === "unlisted");
-        if (showsInActiveFeed) {
-          acknowledgeFeedPost(
-            get,
-            set,
-            timelinePostsAtom,
-            timelineHeadWindowAtom,
-            newPost,
-            true,
-          );
-          // The own post is now the freshest head; advance the watermark so a
-          // head-poll doesn't later re-stage it as "new" if it gets evicted.
-          if (!get(deletedTimelinePostIdsAtom).has(newPost.ap_id))
-            bumpNewestSeen(get, set, newPost);
-        }
-        // The following feed's own-posts leg includes every personal
-        // (non-community, non-direct) post of yours, so mirror the prepend
-        // there only once that tab has loaded. During its initial full load,
-        // record the ACK for reconciliation without inventing a visible head.
-        if (!options.community_ap_id && vis !== "direct") {
-          acknowledgeFeedPost(
-            get,
-            set,
-            followingPostsAtom,
-            followingHeadWindowAtom,
-            newPost,
-            get(followingLoadedAtAtom) !== null,
-          );
-        }
+        set(acknowledgeCreatedPostAtom, {
+          post: newPost,
+          communityApId: options.community_ap_id,
+          visibility: options.visibility ?? "public",
+        });
         // A storage event may still be queued when this ACK arrives. Check the
         // actual saved values too, not just this tab's observed atoms. This is
         // a synchronous reread, not cross-tab atomic compare-and-swap.
