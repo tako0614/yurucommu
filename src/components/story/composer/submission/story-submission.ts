@@ -1,5 +1,5 @@
-import type { StoryOverlay } from "../types/index.ts";
-import type { VideoTransform } from "./ffmpeg.ts";
+import type { StoryOverlay } from "../../../../types/index.ts";
+import type { VideoTransform } from "../../../../lib/ffmpeg.ts";
 
 export interface StorySubmissionDraft {
   caption?: string;

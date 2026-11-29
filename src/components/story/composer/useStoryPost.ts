@@ -21,15 +21,15 @@ import {
   type StoryIntentRecord,
   type StoryIntentSnapshot,
   type StoryIntentOutcome,
-} from "../../../lib/story-intent.ts";
+} from "./submission/story-intent.ts";
 import { uploadProductMedia } from "../../../lib/media-upload.ts";
-import { runAcknowledgedStoryEffects } from "../../../lib/story-ack-lifecycle.ts";
+import { runAcknowledgedStoryEffects } from "./submission/story-ack-lifecycle.ts";
 import { useI18n } from "../../../lib/i18n.tsx";
 import {
   captureStorySubmission,
   copyStorySubmissionCanvas,
   type StorySubmissionDraft,
-} from "../../../lib/story-submission.ts";
+} from "./submission/story-submission.ts";
 import { exportCanvasWithVideo, FFmpegError } from "../../../lib/ffmpeg.ts";
 
 interface UseStoryPostOptions {

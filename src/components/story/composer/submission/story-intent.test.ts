@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ApiError } from "./api.ts";
+import { ApiError } from "../../../../lib/api.ts";
 import {
   acknowledgesStory,
   createStoryIntentCoordinator,

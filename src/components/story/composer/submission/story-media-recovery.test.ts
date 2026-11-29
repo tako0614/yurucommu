@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { createStory } from "./api.ts";
-import { ApiError } from "./api.ts";
+import { createStory } from "../../../../lib/api.ts";
+import { ApiError } from "../../../../lib/api.ts";
 import {
   canRenewStoryMedia,
   createStoryIntentCoordinator,

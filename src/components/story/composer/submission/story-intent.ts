@@ -1,5 +1,5 @@
-import type { Story, StoryOverlay } from "../types/index.ts";
-import { ApiError } from "./api.ts";
+import type { Story, StoryOverlay } from "../../../../types/index.ts";
+import { ApiError } from "../../../../lib/api.ts";
 
 /** Only rendered media references and user-visible metadata are stored. */
 export interface StoryCreatePayload {
