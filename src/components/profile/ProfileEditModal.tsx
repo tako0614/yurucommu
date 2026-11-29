@@ -7,6 +7,12 @@ import { uploadProductMedia } from "../../lib/media-upload.ts";
 import { useDialog } from "../../lib/useDialog.ts";
 import { WordBreakText } from "../WordBreakText.tsx";
 import type { Translate } from "../../lib/i18n.tsx";
+import type { Actor } from "../../types/index.ts";
+import {
+  createProfileEditDraft,
+  MAX_PROFILE_FIELDS,
+  type ProfileEditSubmission,
+} from "./profileEditDraft.ts";
 
 // Map an upload failure to a LOCALIZED message key. FileValidationError carries
 // raw English in `.message` (e.g. "File too large: 21.34MB..."), so rendering
@@ -26,8 +32,6 @@ function uploadErrorKey(err: unknown): Parameters<Translate>[0] {
   return "common.uploadFailed";
 }
 
-// Mastodon-parity cap on structured profile fields.
-const MAX_PROFILE_FIELDS = 4;
 // Mirror the backend PUT /me caps (actors-helpers.ts) so the inputs stop the
 // user at the limit instead of accepting an over-length value the save then
 // rejects with a 400.
@@ -36,31 +40,30 @@ const MAX_BIO_LENGTH = 500;
 
 interface ProfileEditModalProps {
   isOpen: boolean;
-  editName: string;
-  editSummary: string;
-  editIsPrivate: boolean;
-  editIconUrl?: string;
-  editHeaderUrl?: string;
-  // Structured PropertyValue rows (label + content), capped at 4.
-  editFields: { name: string; value: string }[];
+  profile: Actor;
   saving: boolean;
   onClose: () => void;
-  onSave: () => void;
-  onChangeName: (
-    event: InputEvent & { currentTarget: HTMLInputElement },
-  ) => void;
-  onChangeSummary: (
-    event: InputEvent & { currentTarget: HTMLTextAreaElement },
-  ) => void;
-  onTogglePrivate: () => void;
-  onChangeIconUrl: (url: string) => void;
-  onChangeHeaderUrl: (url: string) => void;
-  onChangeFields: (fields: { name: string; value: string }[]) => void;
+  onSave: (submitted: ProfileEditSubmission) => void;
   t: Translate;
 }
 
 export function ProfileEditModal(props: ProfileEditModalProps) {
   let dialogRef: HTMLDivElement | undefined;
+  const {
+    editName,
+    setEditName,
+    editSummary,
+    setEditSummary,
+    editIsPrivate,
+    setEditIsPrivate,
+    editIconUrl,
+    setEditIconUrl,
+    editHeaderUrl,
+    setEditHeaderUrl,
+    editFields,
+    setEditFields,
+    submitted,
+  } = createProfileEditDraft(props.profile);
   const [uploadingIcon, setUploadingIcon] = createSignal(false);
   const [uploadingHeader, setUploadingHeader] = createSignal(false);
   const [uploadError, setUploadError] = createSignal<string | null>(null);
@@ -96,8 +99,8 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
     index: number,
     patch: Partial<{ name: string; value: string }>,
   ) => {
-    props.onChangeFields(
-      props.editFields.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+    setEditFields(
+      editFields().map((f, i) => (i === index ? { ...f, ...patch } : f)),
     );
   };
 
@@ -115,13 +118,13 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
     });
 
   const addField = () => {
-    if (props.editFields.length >= MAX_PROFILE_FIELDS) return;
-    props.onChangeFields([...props.editFields, { name: "", value: "" }]);
-    focusFieldRow(props.editFields.length - 1);
+    if (editFields().length >= MAX_PROFILE_FIELDS) return;
+    setEditFields([...editFields(), { name: "", value: "" }]);
+    focusFieldRow(editFields().length - 1);
   };
 
   const removeField = (index: number) => {
-    props.onChangeFields(props.editFields.filter((_, i) => i !== index));
+    setEditFields(editFields().filter((_, i) => i !== index));
     focusFieldRow(index);
   };
 
@@ -198,7 +201,7 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                 type="button"
                 onClick={() => {
                   if (!props.saving && !uploadingIcon() && !uploadingHeader())
-                    props.onSave();
+                    props.onSave(submitted());
                 }}
                 disabled={props.saving || uploadingIcon() || uploadingHeader()}
                 class="shrink-0 min-h-11 md:min-h-0 whitespace-nowrap px-4 py-1.5 bg-white text-black rounded-full font-bold text-sm hover:bg-neutral-200 disabled:bg-neutral-600 transition-colors"
@@ -235,9 +238,9 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                     uploading, which dropped focus to <body>: a second pick is
                     refused on click instead. */}
                   <label class="relative block h-28 w-full cursor-pointer overflow-hidden rounded-lg bg-neutral-800 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent">
-                    <Show when={props.editHeaderUrl}>
+                    <Show when={editHeaderUrl()}>
                       <img
-                        src={props.editHeaderUrl}
+                        src={editHeaderUrl()}
                         alt=""
                         class="h-full w-full object-cover"
                       />
@@ -267,7 +270,7 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                         void handleUpload(
                           e.currentTarget.files?.[0],
                           setUploadingHeader,
-                          props.onChangeHeaderUrl,
+                          setEditHeaderUrl,
                         );
                         e.currentTarget.value = "";
                       }}
@@ -285,8 +288,8 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                   </label>
                   <label class="relative inline-flex h-20 w-20 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-neutral-800 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-accent">
                     <UserAvatar
-                      avatarUrl={props.editIconUrl ?? null}
-                      name={props.editName || "?"}
+                      avatarUrl={editIconUrl() ?? null}
+                      name={editName() || "?"}
                       size={80}
                       decorative
                     />
@@ -315,7 +318,7 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                         void handleUpload(
                           e.currentTarget.files?.[0],
                           setUploadingIcon,
-                          props.onChangeIconUrl,
+                          setEditIconUrl,
                         );
                         e.currentTarget.value = "";
                       }}
@@ -333,8 +336,8 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                   <input
                     id="profile-edit-name"
                     type="text"
-                    value={props.editName}
-                    onInput={props.onChangeName}
+                    value={editName()}
+                    onInput={(event) => setEditName(event.currentTarget.value)}
                     maxlength={MAX_NAME_LENGTH}
                     placeholder={props.t("profile.editNamePlaceholder")}
                     class="w-full min-h-11 md:min-h-0 bg-neutral-800 rounded-lg px-3 py-2 text-white placeholder-neutral-500 outline-none focus:ring-2 focus:ring-accent"
@@ -349,8 +352,10 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                   </label>
                   <textarea
                     id="profile-edit-bio"
-                    value={props.editSummary}
-                    onInput={props.onChangeSummary}
+                    value={editSummary()}
+                    onInput={(event) =>
+                      setEditSummary(event.currentTarget.value)
+                    }
                     maxlength={MAX_BIO_LENGTH}
                     placeholder={props.t("profile.editBioPlaceholder")}
                     rows={4}
@@ -366,7 +371,7 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                     {props.t("profile.fieldsHint")}
                   </p>
                   <div ref={fieldsRef} class="space-y-2">
-                    <Index each={props.editFields}>
+                    <Index each={editFields()}>
                       {(field, index) => (
                         <div class="flex items-start gap-2">
                           <div class="flex-1 space-y-2">
@@ -407,7 +412,7 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                       )}
                     </Index>
                   </div>
-                  <Show when={props.editFields.length < MAX_PROFILE_FIELDS}>
+                  <Show when={editFields().length < MAX_PROFILE_FIELDS}>
                     <button
                       type="button"
                       ref={addFieldRef}
@@ -435,16 +440,16 @@ export function ProfileEditModal(props: ProfileEditModalProps) {
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={props.editIsPrivate}
+                    aria-checked={editIsPrivate()}
                     aria-label={props.t("profile.followApproval")}
-                    onClick={props.onTogglePrivate}
+                    onClick={() => setEditIsPrivate(!editIsPrivate())}
                     class={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      props.editIsPrivate ? "bg-accent" : "bg-neutral-600"
+                      editIsPrivate() ? "bg-accent" : "bg-neutral-600"
                     }`}
                   >
                     <span
                       class={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        props.editIsPrivate ? "translate-x-6" : "translate-x-1"
+                        editIsPrivate() ? "translate-x-6" : "translate-x-1"
                       }`}
                     />
                   </button>

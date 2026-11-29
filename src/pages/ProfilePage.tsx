@@ -38,6 +38,7 @@ import { ProfileHeader } from "../components/profile/ProfileHeader.tsx";
 import { ProfileSummary } from "../components/profile/ProfileSummary.tsx";
 import { ProfilePostsSection } from "../components/profile/ProfilePostsSection.tsx";
 import { ProfileEditModal } from "../components/profile/ProfileEditModal.tsx";
+import type { ProfileEditSubmission } from "../components/profile/profileEditDraft.ts";
 import { ProfileFollowModal } from "../components/profile/ProfileFollowModal.tsx";
 // Lazy: the QR modal (its QR display + scanner-trigger UI, ~static qrcode-
 // generator) is only mounted when the user opens it, so keep it out of the
@@ -80,23 +81,11 @@ export function ProfilePage() {
   // remains available.
   const [postsView, setPostsView] = createSignal<"grid" | "list">("list");
   const [showEditModal, setShowEditModal] = createSignal(false);
-  const [editName, setEditName] = createSignal("");
-  const [editSummary, setEditSummary] = createSignal("");
-  const [editIconUrl, setEditIconUrl] = createSignal<string | undefined>(
-    undefined,
-  );
-  const [editHeaderUrl, setEditHeaderUrl] = createSignal<string | undefined>(
-    undefined,
-  );
-  const [editFields, setEditFields] = createSignal<
-    { name: string; value: string }[]
-  >([]);
   const [saving, setSaving] = createSignal(false);
   const [showMenu, setShowMenu] = createSignal(false);
   const [showFollowModal, setShowFollowModal] = createSignal<
     "followers" | "following" | null
   >(null);
-  const [editIsPrivate, setEditIsPrivate] = createSignal(false);
   const [followModalActors, setFollowModalActors] = createSignal<Actor[]>([]);
   const [followModalLoading, setFollowModalLoading] = createSignal(false);
   const [followModalHasMore, setFollowModalHasMore] = createSignal(false);
@@ -327,17 +316,11 @@ export function ProfilePage() {
   const openEditModal = () => {
     const p = profile();
     if (p && isOwnProfile() && !saving()) {
-      setEditName(p.name || "");
-      setEditSummary(p.summary || "");
-      setEditIsPrivate(p.is_private || false);
-      setEditIconUrl(p.icon_url || undefined);
-      setEditHeaderUrl(p.header_url || undefined);
-      setEditFields((p.fields ?? []).map((f) => ({ ...f })));
       setShowEditModal(true);
     }
   };
 
-  const handleSaveProfile = async () => {
+  const handleSaveProfile = async (submitted: ProfileEditSubmission) => {
     const currentProfile = profile();
     if (
       saving() ||
@@ -349,22 +332,8 @@ export function ProfilePage() {
     const gen = profileLoadGen;
     const target = targetActorId();
     setSaving(true);
-    // Keep only fully-populated label/value pairs; the backend replaces the
-    // stored set with this array and caps it at 4.
-    const cleanFields = editFields()
-      .map((f) => ({ name: f.name.trim(), value: f.value.trim() }))
-      .filter((f) => f.name && f.value)
-      .slice(0, 4);
-    // Use the same snapshot for the request and its acknowledged UI state.
-    // A late response must not re-read a newer editor or another profile.
-    const submitted = {
-      name: editName().trim(),
-      summary: editSummary().trim(),
-      icon_url: editIconUrl() || undefined,
-      header_url: editHeaderUrl() || undefined,
-      is_private: editIsPrivate(),
-      fields: cleanFields,
-    };
+    // The editor supplies one immutable request snapshot. A late response must
+    // not re-read a newer editor or another profile.
     try {
       // Empty name/bio are deliberate clears; keep them in the payload.
       await updateProfile(submitted);
@@ -596,27 +565,20 @@ export function ProfilePage() {
             t={t}
           />
         </div>
-        <ProfileEditModal
-          isOpen={showEditModal()}
-          editName={editName()}
-          editSummary={editSummary()}
-          editIsPrivate={editIsPrivate()}
-          editIconUrl={editIconUrl()}
-          editHeaderUrl={editHeaderUrl()}
-          editFields={editFields()}
-          saving={saving()}
-          onClose={() => {
-            if (!saving()) setShowEditModal(false);
-          }}
-          onSave={handleSaveProfile}
-          onChangeName={(event) => setEditName(event.currentTarget.value)}
-          onChangeSummary={(event) => setEditSummary(event.currentTarget.value)}
-          onTogglePrivate={() => setEditIsPrivate(!editIsPrivate())}
-          onChangeIconUrl={setEditIconUrl}
-          onChangeHeaderUrl={setEditHeaderUrl}
-          onChangeFields={setEditFields}
-          t={t}
-        />
+        {/* Mount per edit session so the modal seeds its draft before rendering;
+            unmount also invalidates any pending upload result. */}
+        <Show when={showEditModal()}>
+          <ProfileEditModal
+            isOpen={showEditModal()}
+            profile={profile()!}
+            saving={saving()}
+            onClose={() => {
+              if (!saving()) setShowEditModal(false);
+            }}
+            onSave={handleSaveProfile}
+            t={t}
+          />
+        </Show>
         <ProfileFollowModal
           type={showFollowModal()}
           actors={followModalActors()}
