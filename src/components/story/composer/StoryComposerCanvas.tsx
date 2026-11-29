@@ -1,6 +1,9 @@
 import { onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
+import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { InteractionMode } from "../../../hooks/useCanvasInteraction.ts";
+import { routesToCanvas, stageCanvasPoint } from "./storyStageHit.ts";
 
 interface VideoGestureHandlers {
   handlePointerDown: JSX.EventHandler<HTMLDivElement, PointerEvent>;
@@ -24,13 +27,14 @@ interface StoryComposerCanvasProps {
   videoPosition: { x: number; y: number };
   videoScale: number;
   videoRotation: number;
+  storyCanvas: StoryCanvas | null;
+  interactionMode: InteractionMode;
+  selectedLayerId: string | null;
+  hasSelectedLayer: boolean;
+  onCanvasPress: () => void;
   onCanvasPointerDown: (e: MouseEvent | TouchEvent) => void;
+  onTextDoubleTap: (id: string) => void;
   onCanvasWheel: (e: WheelEvent) => void;
-  /** With a video: whether a press here belongs to the canvas (drawing, or
-   *  a placed layer under it) rather than to moving the video. */
-  routeToCanvas: (e: PointerEvent) => boolean;
-  /** With a video: whether the wheel resizes the selected layer. */
-  wheelToCanvas: () => boolean;
   /** With a video: a press that moves the video clears the selection. */
   onVideoPress: () => void;
   videoGesture: VideoGestureHandlers;
@@ -46,21 +50,80 @@ export function StoryComposerCanvas(props: StoryComposerCanvasProps) {
   // follows it (pinching the selected layer, or the video).
   let container: HTMLDivElement | undefined;
   let toCanvas = false;
+  let lastTouchAt = 0;
+  let lastTapTime = 0;
+
+  const routeToCanvas = (e: PointerEvent) => {
+    if (props.interactionMode === "draw") return true;
+    return routesToCanvas(
+      props.interactionMode,
+      props.storyCanvas?.getLayers() ?? null,
+      container?.getBoundingClientRect() ?? null,
+      e.clientX,
+      e.clientY,
+    );
+  };
+
+  // A browser may follow a touch with mouse events. Ignore that duplicate
+  // before it can register as a second tap on text.
+  const handleCanvasPointerDown = (e: MouseEvent | TouchEvent) => {
+    const touch = "touches" in e;
+    if (touch) lastTouchAt = Date.now();
+    else if (Date.now() - lastTouchAt < 800) return;
+    // Overlays stop propagation before this press reaches the canvas.
+    props.onCanvasPress();
+    if (touch && e.touches.length > 1) {
+      lastTapTime = 0;
+      props.onCanvasPointerDown(e);
+      return;
+    }
+    const clientX = touch ? e.touches[0].clientX : e.clientX;
+    const clientY = touch ? e.touches[0].clientY : e.clientY;
+    const now = Date.now();
+
+    const sc = props.storyCanvas;
+    if (sc && container) {
+      const { x, y } = stageCanvasPoint(
+        clientX,
+        clientY,
+        container.getBoundingClientRect(),
+      );
+      const hitLayer = sc.hitTest(x, y);
+      if (hitLayer && hitLayer.type === "text") {
+        if (now - lastTapTime < 300 && props.selectedLayerId === hitLayer.id) {
+          props.onTextDoubleTap(hitLayer.id);
+          lastTapTime = 0;
+          return;
+        }
+        lastTapTime = now;
+      } else {
+        lastTapTime = 0;
+      }
+    }
+
+    props.onCanvasPointerDown(e);
+  };
+
   onMount(() => {
     const el = container;
     if (!el) return;
     const onPointerDown = (e: PointerEvent) => {
       if (!props.videoPreview) return;
-      if (e.isPrimary) toCanvas = props.routeToCanvas(e);
+      if (e.isPrimary) toCanvas = routeToCanvas(e);
       if (toCanvas) e.stopPropagation();
     };
     const onPress = (e: MouseEvent | TouchEvent) => {
       if (!props.videoPreview || !toCanvas) return;
       e.stopPropagation();
-      props.onCanvasPointerDown(e);
+      handleCanvasPointerDown(e);
     };
     const onWheel = (e: WheelEvent) => {
-      if (!props.videoPreview || !props.wheelToCanvas()) return;
+      if (
+        !props.videoPreview ||
+        props.interactionMode === "draw" ||
+        !props.hasSelectedLayer
+      )
+        return;
       e.stopPropagation();
       props.onCanvasWheel(e);
     };
@@ -90,10 +153,10 @@ export function StoryComposerCanvas(props: StoryComposerCanvasProps) {
       // selection (the canvas's own hit test would grab the drawing, whose
       // area is the whole canvas, and drag it along with the video).
       onMouseDown={(e) =>
-        props.videoPreview ? props.onVideoPress() : props.onCanvasPointerDown(e)
+        props.videoPreview ? props.onVideoPress() : handleCanvasPointerDown(e)
       }
       onTouchStart={(e) =>
-        props.videoPreview ? props.onVideoPress() : props.onCanvasPointerDown(e)
+        props.videoPreview ? props.onVideoPress() : handleCanvasPointerDown(e)
       }
       onWheel={(e) => {
         if (!props.videoPreview) props.onCanvasWheel(e);
