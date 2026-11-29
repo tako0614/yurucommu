@@ -1,11 +1,4 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createSignal, on, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
@@ -19,7 +12,6 @@ import {
   CommunityDetail,
   CommunityInvite,
   CommunityJoinRequest,
-  CommunitySettings,
   createCommunityInvite,
   fetchCommunity,
   fetchCommunityInvites,
@@ -31,9 +23,7 @@ import {
   removeCommunityMember,
   revokeCommunityInvite,
   updateCommunityMemberRole,
-  updateCommunitySettings,
 } from "../lib/api.ts";
-import { uploadProductMedia } from "../lib/media-upload.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useSetAtom } from "solid-jotai";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
@@ -45,10 +35,7 @@ import { CommunityProfileSummary } from "../components/community/CommunityProfil
 import { CommunityAboutPanel } from "../components/community/CommunityAboutPanel.tsx";
 import { CommunityMembersPanel } from "../components/community/CommunityMembersPanel.tsx";
 import { CommunitySettingsPanel } from "../components/community/CommunitySettingsPanel.tsx";
-import {
-  initialCommunitySettingsForm,
-  isCommunitySettingsDirty,
-} from "../components/community/communitySettingsDirty.ts";
+import { useCommunitySettingsEditor } from "../components/community/useCommunitySettingsEditor.ts";
 import type { CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
@@ -111,42 +98,43 @@ export function CommunityProfilePage() {
   // Member removal (kick) staged behind the shared ConfirmSheet.
   const [pendingMemberRemoval, setPendingMemberRemoval] =
     createSignal<CommunityMember | null>(null);
-  // Settings state
-  const [settingsForm, setSettingsForm] = createSignal<CommunitySettings>({});
-  const [savingSettings, setSavingSettings] = createSignal(false);
-  const [settingsError, setSettingsError] = createSignal<string | null>(null);
-  const [uploadingIcon, setUploadingIcon] = createSignal(false);
-  const [iconPreview, setIconPreview] = createSignal<string | null>(null);
+  const {
+    settingsForm,
+    setSettingsForm,
+    savingSettings,
+    settingsError,
+    uploadingIcon,
+    iconPreview,
+    isSettingsDirty,
+    resetCommunitySettings,
+    clearForRouteChange,
+    handleIconUpload,
+    handleSaveSettings,
+  } = useCommunitySettingsEditor({
+    community,
+    onAcknowledged: (updatedComm) => {
+      setCommunity((prev) =>
+        prev
+          ? {
+              ...prev,
+              display_name: updatedComm.display_name,
+              summary: updatedComm.summary,
+              icon_url: updatedComm.icon_url,
+              visibility: updatedComm.visibility,
+              join_policy: updatedComm.join_policy,
+              post_policy: updatedComm.post_policy,
+            }
+          : null,
+      );
+    },
+    t,
+    writeToast: setToasts,
+  });
   // Tab switch or back navigation staged behind ConfirmSheet when the settings
   // tab holds unsaved changes.
   const [pendingSettingsLeave, setPendingSettingsLeave] = createSignal<
     "about" | "members" | "back" | null
   >(null);
-
-  const isSettingsDirty = createMemo(() =>
-    isCommunitySettingsDirty(
-      community(),
-      settingsForm(),
-      Boolean(iconPreview()),
-    ),
-  );
-
-  const clearIconPreview = () => {
-    const preview = iconPreview();
-    if (preview) {
-      URL.revokeObjectURL(preview);
-      setIconPreview(null);
-    }
-  };
-
-  const resetCommunitySettings = () => {
-    const comm = community();
-    if (comm) {
-      setSettingsForm(initialCommunitySettingsForm(comm));
-    }
-    clearIconPreview();
-    setSettingsError(null);
-  };
 
   const requestTabChange = (next: "about" | "members" | "settings") => {
     if (next === activeTab()) return;
@@ -181,11 +169,6 @@ export function CommunityProfilePage() {
     }
   };
 
-  // Cleanup iconPreview ObjectURL on unmount
-  onCleanup(() => {
-    clearIconPreview();
-  });
-
   // Esc / backdrop handling for the invite-code prompt sheet.
   let invitePromptRef: HTMLFormElement | undefined;
   useDialog({
@@ -210,8 +193,7 @@ export function CommunityProfilePage() {
         setJoinRequests([]);
         setActiveTab("about");
         setPendingSettingsLeave(null);
-        clearIconPreview();
-        setSettingsError(null);
+        clearForRouteChange();
         setError(null);
         setInviteCode(null);
         setLoading(true);
@@ -518,105 +500,6 @@ export function CommunityProfilePage() {
       setMemberActionError(t("members.removeFailed"));
     } finally {
       setRemovingMember((prev) => ({ ...prev, [member.ap_id]: false }));
-    }
-  };
-
-  // Seed the settings form when the community IDENTITY changes (first load or
-  // navigating to a different community) — NOT on every `community()` object
-  // identity change. The latter re-ran on any sibling mutation that produces a
-  // fresh community object (join / leave / accept-request bumping member_count
-  // / save-settings), silently overwriting unsaved edits a manager had typed in
-  // the settings tab. Keying on `ap_id` re-seeds only on a real community switch.
-  createEffect(
-    on(
-      () => community()?.ap_id,
-      () => {
-        const comm = community();
-        if (comm) {
-          setSettingsForm(initialCommunitySettingsForm(comm));
-        }
-      },
-    ),
-  );
-
-  const handleIconUpload = async (
-    e: Event & { currentTarget: HTMLInputElement },
-  ) => {
-    const input = e.currentTarget;
-    const file = input.files?.[0];
-    if (!file || uploadingIcon()) {
-      input.value = "";
-      return;
-    }
-
-    setUploadingIcon(true);
-    try {
-      const result = await uploadProductMedia(file);
-      setSettingsForm((prev) => ({ ...prev, icon_url: result.url }));
-      // Revoke old ObjectURL before creating a new one
-      const oldPreview = iconPreview();
-      if (oldPreview) {
-        URL.revokeObjectURL(oldPreview);
-      }
-      setIconPreview(URL.createObjectURL(file));
-    } catch {
-      setSettingsError(t("community.iconUploadFailed"));
-    } finally {
-      input.value = "";
-      setUploadingIcon(false);
-    }
-  };
-
-  const handleSaveSettings = async () => {
-    const comm = community();
-    if (!comm || savingSettings()) return;
-    setSavingSettings(true);
-    setSettingsError(null);
-    try {
-      const normalizedSettings: CommunitySettings = {
-        ...settingsForm(),
-        display_name:
-          settingsForm().display_name !== undefined
-            ? settingsForm().display_name!.trim()
-            : undefined,
-        summary:
-          settingsForm().summary !== undefined
-            ? settingsForm().summary!.trim()
-            : undefined,
-      };
-      await updateCommunitySettings(comm.name, normalizedSettings);
-      // Update local community state
-      const updatedComm: CommunityDetail = {
-        ...comm,
-        display_name: normalizedSettings.display_name ?? comm.display_name,
-        summary: normalizedSettings.summary ?? comm.summary,
-        icon_url: normalizedSettings.icon_url ?? comm.icon_url,
-        visibility: normalizedSettings.visibility ?? comm.visibility,
-        join_policy: normalizedSettings.join_policy ?? comm.join_policy,
-        post_policy: normalizedSettings.post_policy ?? comm.post_policy,
-      };
-      setCommunity((prev) =>
-        prev
-          ? {
-              ...prev,
-              display_name: updatedComm.display_name,
-              summary: updatedComm.summary,
-              icon_url: updatedComm.icon_url,
-              visibility: updatedComm.visibility,
-              join_policy: updatedComm.join_policy,
-              post_policy: updatedComm.post_policy,
-            }
-          : null,
-      );
-      setSettingsForm(initialCommunitySettingsForm(updatedComm));
-      // Cleanup ObjectURL and clear preview after successful save
-      clearIconPreview();
-      pushToast(setToasts, t("feedback.settingsSaved"), { kind: "success" });
-    } catch {
-      setSettingsError(t("feedback.settingsFailed"));
-      pushToast(setToasts, t("feedback.settingsFailed"), { kind: "error" });
-    } finally {
-      setSavingSettings(false);
     }
   };
 
