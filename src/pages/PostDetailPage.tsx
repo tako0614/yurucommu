@@ -29,7 +29,6 @@ import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { decodeApIdParam } from "../lib/routeApId.ts";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "solid-jotai";
-import { atom } from "jotai/vanilla";
 import {
   actorAtom,
   authSessionEpochAtom,
@@ -67,6 +66,19 @@ import {
 } from "../lib/post-detail-interactions.ts";
 import { getAuthStrategy } from "../lib/plugin.ts";
 import {
+  pendingRepliesAtom,
+  replyDraftScopeAtom,
+  replyDraftStateAtom,
+  stopReplyDraftTrackingIfIdle,
+  trackReplyDraftScope,
+  replyDraftBinding,
+  sameReplyDraftBinding,
+  readReplyDraft,
+  saveReplyDraft,
+  clearAcknowledgedReplyDraft,
+  type ReplyDraftBinding,
+} from "../atoms/reply-draft.ts";
+import {
   mediaAttachmentUrl,
   MediaLightbox,
   useMediaLightbox,
@@ -77,141 +89,6 @@ import {
 // only powers the counter + a local submit gate so the user sees the limit
 // before the round-trip instead of an opaque error.
 const MAX_REPLY_LENGTH = 5000;
-// Provider-scoped so leaving and reopening a post cannot duplicate an in-flight send.
-const pendingRepliesAtom = atom<ReadonlyMap<string, symbol>>(new Map());
-
-type ReplyDraft = { text: string; revision: object };
-type ReplyDraftBinding = {
-  scope: symbol;
-  strategy: ReturnType<typeof getAuthStrategy>;
-  transport: ReturnType<typeof getYurucommuApiTransport>;
-  postUrl: string;
-};
-type ReplyDraftState = ReplyDraftBinding & {
-  entries: ReadonlyMap<string, ReplyDraft>;
-};
-type ReplyDraftStore = ReturnType<typeof useStore>;
-
-// A new Actor object for the same ID is an ordinary auth refresh. Subscribing
-// to these scalar identities while drafts or sends exist also observes an
-// A → B → A switch while the detail page itself is unmounted.
-const replyActorIdAtom = atom((get) => get(actorAtom)?.ap_id ?? null);
-const replyHostedUserIdAtom = atom((get) => get(hostedUserAtom)?.id ?? null);
-const replyDraftScopeAtom = atom((get) => {
-  get(replyActorIdAtom);
-  get(replyHostedUserIdAtom);
-  get(authSessionEpochAtom);
-  get(selectedInstanceIdAtom);
-  return Symbol();
-});
-const replyDraftStateAtom = atom<ReplyDraftState | null>(null);
-const replyDraftSubscriptions = new WeakMap<ReplyDraftStore, () => void>();
-const MAX_REPLY_DRAFTS = 32;
-const MAX_REPLY_DRAFT_CHARACTERS = 250_000;
-
-function stopReplyDraftTrackingIfIdle(store: ReplyDraftStore) {
-  if (
-    store.get(replyDraftStateAtom)?.entries.size ||
-    store.get(pendingRepliesAtom).size
-  )
-    return;
-  const stop = replyDraftSubscriptions.get(store);
-  replyDraftSubscriptions.delete(store);
-  stop?.();
-}
-
-function trackReplyDraftScope(store: ReplyDraftStore) {
-  if (replyDraftSubscriptions.has(store)) return;
-  const stop = store.sub(replyDraftScopeAtom, () => {
-    const saved = store.get(replyDraftStateAtom);
-    if (saved && saved.scope !== store.get(replyDraftScopeAtom)) {
-      store.set(replyDraftStateAtom, null);
-    }
-    stopReplyDraftTrackingIfIdle(store);
-  });
-  replyDraftSubscriptions.set(store, stop);
-}
-
-function replyDraftBinding(store: ReplyDraftStore): ReplyDraftBinding | null {
-  try {
-    if (!store.get(replyActorIdAtom) || store.get(logoutBusyAtom)) return null;
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    return {
-      scope: store.get(replyDraftScopeAtom),
-      strategy,
-      transport,
-      postUrl: transport.resolveUrl("/api/posts"),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function sameReplyDraftBinding(
-  state: ReplyDraftBinding | null,
-  binding: ReplyDraftBinding | null,
-) {
-  return (
-    state !== null &&
-    binding !== null &&
-    state.scope === binding.scope &&
-    state.strategy === binding.strategy &&
-    state.transport === binding.transport &&
-    state.postUrl === binding.postUrl
-  );
-}
-
-function currentReplyDraftState(store: ReplyDraftStore) {
-  const saved = store.get(replyDraftStateAtom);
-  if (!saved || sameReplyDraftBinding(saved, replyDraftBinding(store)))
-    return saved;
-  store.set(replyDraftStateAtom, null);
-  stopReplyDraftTrackingIfIdle(store);
-  return null;
-}
-
-// False means the current textarea remains usable, but cannot be retained
-// across navigation; the caller must make that limitation visible.
-function saveReplyDraft(store: ReplyDraftStore, id: string, text: string) {
-  trackReplyDraftScope(store);
-  const binding = replyDraftBinding(store);
-  if (!binding) {
-    store.set(replyDraftStateAtom, null);
-    stopReplyDraftTrackingIfIdle(store);
-    return false;
-  }
-  const prior = currentReplyDraftState(store);
-  const entries = new Map(prior?.entries ?? []);
-  entries.delete(id);
-  const total = [...entries.values()].reduce(
-    (sum, entry) => sum + entry.text.length,
-    text.length,
-  );
-  const retained =
-    !text ||
-    (entries.size < MAX_REPLY_DRAFTS && total <= MAX_REPLY_DRAFT_CHARACTERS);
-  if (text && retained) entries.set(id, { text, revision: {} });
-  if (entries.size) trackReplyDraftScope(store);
-  store.set(replyDraftStateAtom, entries.size ? { ...binding, entries } : null);
-  stopReplyDraftTrackingIfIdle(store);
-  return retained;
-}
-
-function clearAcknowledgedReplyDraft(
-  store: ReplyDraftStore,
-  id: string,
-  expected: ReplyDraft | undefined,
-) {
-  const current = currentReplyDraftState(store);
-  if (!expected || current?.entries.get(id) !== expected) return false;
-  const entries = new Map(current.entries);
-  entries.delete(id);
-  store.set(replyDraftStateAtom, entries.size ? { ...current, entries } : null);
-  stopReplyDraftTrackingIfIdle(store);
-  return true;
-}
-
 type InteractionKind = "like" | "repost" | "bookmark";
 const BackIcon = () => (
   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -424,7 +301,7 @@ export function PostDetailPage() {
     displayedReplyId = id;
     displayedReplyBinding = binding;
     setReplyDraftNotRetained(false);
-    setReplyContent(currentReplyDraftState(store)?.entries.get(id)?.text ?? "");
+    setReplyContent(readReplyDraft(store, id)?.text ?? "");
   });
 
   // Append the next page of replies. Guarded against a post→post navigation
@@ -797,9 +674,7 @@ export function PostDetailPage() {
     const generation = postLoadGen;
     const draftRevision = replyDraftRevision;
     const draftScope = store.get(replyDraftScopeAtom);
-    const submittedDraft = currentReplyDraftState(store)?.entries.get(
-      target.ap_id,
-    );
+    const submittedDraft = readReplyDraft(store, target.ap_id);
     const olderTimelinePost = timelineBeforePostLoad;
     const sessionEpoch = store.get(authSessionEpochAtom);
     const instanceId = store.get(selectedInstanceIdAtom);

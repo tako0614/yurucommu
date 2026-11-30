@@ -1,5 +1,4 @@
-// Isolate the browser-only imports and expose the actual page's private
-// registry to this process, without changing the product module's exports.
+// Exercise the same provider-scoped draft owner used by the detail page.
 import { createStore } from "jotai/vanilla";
 
 globalThis.window = {
@@ -18,17 +17,8 @@ globalThis.localStorage = {
   setItem() {},
 };
 globalThis.navigator = { language: "en" };
-Bun.plugin({
-  name: "reply-draft-registry-observer",
-  setup(build) {
-    build.onLoad({ filter: /PostDetailPage\.tsx$/ }, async (args) => ({
-      contents: `${await Bun.file(args.path).text()}\nexport { replyDraftScopeAtom, replyDraftStateAtom, replyDraftSubscriptions, pendingRepliesAtom, trackReplyDraftScope, stopReplyDraftTrackingIfIdle, saveReplyDraft, currentReplyDraftState, clearAcknowledgedReplyDraft };`,
-      loader: "tsx",
-    }));
-  },
-});
-
-const registry = await import("../src/pages/PostDetailPage.tsx");
+const registry = await import("../src/atoms/reply-draft.ts");
+await import("../src/pages/PostDetailPage.tsx");
 const auth = await import("../src/atoms/auth.ts");
 const plugin = await import("../src/lib/plugin.ts");
 const checks = [];
@@ -45,16 +35,27 @@ plugin.registerYurucommuFrontendPlugin({
   name: "synthetic-scope-test",
   createAuthStrategy: () => strategy,
 });
+const subscriptionCounts = new WeakMap();
 const setup = () => {
   const store = createStore();
+  const subscribe = store.sub;
+  let activeSubscriptions = 0;
+  store.sub = (atom, callback) => {
+    const unsubscribe = subscribe(atom, callback);
+    activeSubscriptions++;
+    return () => {
+      unsubscribe();
+      activeSubscriptions--;
+    };
+  };
+  subscriptionCounts.set(store, () => activeSubscriptions);
   store.set(auth.actorAtom, actor("actor-a"));
   store.set(auth.selectedInstanceIdAtom, "instance-a");
   store.set(auth.hostedUserAtom, { id: "hosted-a" });
   return store;
 };
-const read = (store, id) =>
-  registry.currentReplyDraftState(store)?.entries.get(id);
-const tracked = (store) => registry.replyDraftSubscriptions.has(store);
+const read = (store, id) => registry.readReplyDraft(store, id);
+const tracked = (store) => subscriptionCounts.get(store)();
 
 const first = setup();
 const second = setup();
@@ -113,7 +114,7 @@ for (let i = 0; i < 32; i++)
 check(
   "capacity refuses a new draft without evicting old ones",
   !registry.saveReplyDraft(first, "post-extra", "extra") &&
-    registry.currentReplyDraftState(first)?.entries.size === 32 &&
+    first.get(registry.replyDraftStateAtom)?.entries.size === 32 &&
     read(first, "post-0")?.text === "draft 0",
 );
 for (let i = 0; i < 32; i++) registry.saveReplyDraft(first, `post-${i}`, "");
@@ -133,7 +134,9 @@ plugin.registerYurucommuFrontendPlugin({
 });
 check(
   "observed strategy change invalidates saved drafts",
-  !registry.currentReplyDraftState(first) && !tracked(first),
+  !read(first, "post-a") &&
+    !first.get(registry.replyDraftStateAtom) &&
+    !tracked(first),
 );
 
 registry.trackReplyDraftScope(first);
@@ -152,7 +155,7 @@ check("settled empty scope releases subscription", !tracked(first));
 console.log(
   JSON.stringify(
     {
-      scope: "actual page registry and Jotai stores; synthetic auth only",
+      scope: "actual page draft owner and Jotai stores; synthetic auth only",
       checks,
     },
     null,
