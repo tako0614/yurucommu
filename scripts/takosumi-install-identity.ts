@@ -27,6 +27,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  LEGACY_REPOSITORY_URL,
+  RELEASE_REPOSITORY_URL,
+} from "./release-source-followup.mjs";
+import {
   REPO_ROOT,
   findProviderRelease,
   inspectHostSupportProfile,
@@ -35,7 +39,7 @@ import {
   type HostSupportProfile,
 } from "./takoform-host-support-profile.ts";
 
-export const YURUCOMMU_REPOSITORY = "https://github.com/tako0614/yurucommu.git";
+export const YURUCOMMU_REPOSITORY = `${RELEASE_REPOSITORY_URL}.git`;
 export const YURUCOMMU_RELEASE_ASSET = "yurucommu-worker.js";
 export const YURUCOMMU_RELEASE_MANIFEST = "takosumi-artifact.json";
 export const TCS_PATH = ".well-known/tcs.json";
@@ -411,7 +415,14 @@ export function evaluateInstallIdentity(
       `release identity: main.tf worker_release_tag is ${repository.tag} but package.json is ${repository.version}`,
     );
   }
-  const releaseAssetUrl = `${facts.repositoryUrl.replace(/\.git$/u, "")}/releases/download/${repository.tag}/${YURUCOMMU_RELEASE_ASSET}`;
+  const assetPath = `/releases/download/${repository.tag}/${YURUCOMMU_RELEASE_ASSET}`;
+  const legacyAssetUrl = `${LEGACY_REPOSITORY_URL}${assetPath}`;
+  // An existing release keeps the immutable URL in its recorded release pin.
+  const releaseAssetUrl =
+    facts.repositoryUrl === YURUCOMMU_REPOSITORY &&
+    release?.artifact.url === legacyAssetUrl
+      ? legacyAssetUrl
+      : `${facts.repositoryUrl.replace(/\.git$/u, "")}${assetPath}`;
   if (repository.bundleUrl !== releaseAssetUrl) {
     failures.push(
       `release identity: main.tf worker_bundle_url is ${repository.bundleUrl || "<empty>"}, expected ${releaseAssetUrl}`,
@@ -546,7 +557,13 @@ export function evaluateInstallIdentity(
     const git = url.searchParams.get("git");
     const path = url.searchParams.get("path");
     const ref = url.searchParams.get("ref");
-    if (git !== facts.repositoryUrl) {
+    if (
+      git !== facts.repositoryUrl &&
+      !(
+        facts.repositoryUrl === YURUCOMMU_REPOSITORY &&
+        git === `${LEGACY_REPOSITORY_URL}.git`
+      )
+    ) {
       failures.push(
         `install identity: ${SITE_INDEX_PATH} install link points at ${git ?? "<missing git>"} instead of ${facts.repositoryUrl}`,
       );

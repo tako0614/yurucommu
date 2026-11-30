@@ -34,6 +34,8 @@ import process from "node:process";
 
 import {
   decodeReleaseSourceBytes,
+  RELEASE_REPOSITORY,
+  RELEASE_REPOSITORY_URL,
   reportPublishedReleaseSourceFollowup,
 } from "./release-source-followup.mjs";
 
@@ -57,7 +59,8 @@ const IA = {
 
 const R = {
   surface: "yurucommu-worker-release",
-  repository: "tako0614/yurucommu",
+  repository: RELEASE_REPOSITORY,
+  ghRepository: `github.com/${RELEASE_REPOSITORY}`,
   bundle: W.bundle,
   manifest: "takosumi-artifact.json",
   checksum: "yurucommu-worker.js.sha256",
@@ -226,15 +229,14 @@ const CONTRACT = {
         "independent-review":
           "before publishing the authentication-enforcement artifact, requires independent review of the exact commit, required secret custody and regression/native/CI evidence; publication does not authorize any consumer installation or live secret change",
         provenance:
-          "refuses a dirty, detached, or unpushed worktree; requires main for publication and rechecks fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check`; builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 in the release manifest; and projects the exact version's checked-in CHANGELOG.md section into Release notes",
+          "refuses a dirty, detached, or unpushed worktree; requires origin to fetch from and push to the canonical github.com repository with one URL each; requires main for publication and rechecks the origin URLs and fresh origin/main parity after the owner gate and candidate smoke; runs `bun run check`; builds and boots the embedded Worker from that exact commit; requires the repository manifest's default deploy/takoform module and sourceBuild-generated Worker/migration assets, plus direct-Cloudflare module release pins, to align with the same tag and artifact digest; records the source commit plus SHA-256 in the release manifest; and projects the exact version's checked-in CHANGELOG.md section into Release notes",
         "post-conditions":
           "derives the prerelease lane from the SemVer suffix and creates prereleases with --prerelease --latest=false; reads the create-only tag and GitHub Release back, requires the tag to resolve to the source commit, isImmutable:true, the exact expected isPrerelease boolean, and exactly three unique expected assets; downloads all three assets, requires their exact SHA-256 digests, and boots the downloaded Worker in workerd with runtime-native DB/KV/MEDIA/queue bindings; after the unchanged PUBLISHED stdout receipt emits a bounded review-only source-follow-up record on stderr from that same call, binding ledger/site suggestions to exact local committed preimages without writing source or consumer pins",
         reversal:
           "the release identity is never replaced or deleted by this entrypoint; consumers remain able to pin the preceding release, and a defect is repaired by publishing a higher version",
         "failure-handling":
           "fails before mutation when the tag or release already exists; after release creation starts it reports an indeterminate publication and requires authoritative tag/release readback before any retry; local source-follow-up read/identity/output failures after PUBLISHED are separate non-secret diagnostics and do not change the completed publication result or authorize a publication retry",
-        "no-overwrite":
-          "derives one SemVer tag from package.json, refuses any existing local/remote tag or GitHub Release and rechecks their absence after the owner gate and candidate smoke, reads repos/tako0614/yurucommu/immutable-releases immediately before create and requires enabled:true, requires post-readback isImmutable:true, and uses GitHub create-only release publication without update or delete paths",
+        "no-overwrite": `derives one SemVer tag from package.json, refuses any existing local/remote tag or GitHub Release and rechecks their absence after the owner gate and candidate smoke, reads repos/${R.repository}/immutable-releases immediately before create and requires enabled:true, requires post-readback isImmutable:true, and uses GitHub create-only release publication without update or delete paths`,
       },
     },
     {
@@ -462,6 +464,31 @@ function smokeReleaseArtifact(artifactPath, expectedDigest, publishedTag) {
 }
 
 function requireCleanPushedSource(execute) {
+  const canonical = [
+    RELEASE_REPOSITORY_URL,
+    `git@github.com:${R.repository}`,
+    `ssh://git@github.com/${R.repository}`,
+  ];
+  const fetchUrl = run("git", ["remote", "get-url", "--all", "origin"]).replace(
+    /\r?\n$/u,
+    "",
+  );
+  const pushUrl = run("git", [
+    "remote",
+    "get-url",
+    "--push",
+    "--all",
+    "origin",
+  ]).replace(/\r?\n$/u, "");
+  if (
+    ![fetchUrl, pushUrl].every((value) =>
+      canonical.some((url) => value === url || value === `${url}.git`),
+    )
+  ) {
+    die(
+      `release origin must use exactly one fetch URL and one push URL for ${R.ghRepository}`,
+    );
+  }
   const dirty = git("status", "--porcelain");
   if (dirty !== "") {
     die(
@@ -512,7 +539,7 @@ function requireRepositoryImmutableReleases() {
   const endpoint = `repos/${R.repository}/immutable-releases`;
   let body;
   try {
-    body = run("gh", ["api", endpoint]);
+    body = run("gh", ["api", endpoint, "--hostname", "github.com"]);
   } catch (error) {
     const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
     die(
@@ -560,7 +587,7 @@ function requireReleaseIdentityAbsent(tag) {
   ]).trim();
   if (remoteTag !== "") die(`remote tag ${tag} already exists`);
   try {
-    run("gh", ["release", "view", tag, "--repo", R.repository]);
+    run("gh", ["release", "view", tag, "--repo", R.ghRepository]);
     die(`GitHub Release ${tag} already exists`);
   } catch (error) {
     const stderr = String(error.stderr ?? "");
@@ -599,8 +626,8 @@ function publishWorkerRelease() {
   if (!existsSync(bundlePath)) die(`${R.bundle} is missing after the build`);
   const bundleBytes = readFileSync(bundlePath);
   const bundleDigest = digest(bundleBytes);
-  const assetUrl = `https://github.com/${R.repository}/releases/download/${tag}/yurucommu-worker.js`;
-  const manifestUrl = `https://github.com/${R.repository}/releases/download/${tag}/${R.manifest}`;
+  const assetUrl = `${RELEASE_REPOSITORY_URL}/releases/download/${tag}/yurucommu-worker.js`;
+  const manifestUrl = `${RELEASE_REPOSITORY_URL}/releases/download/${tag}/${R.manifest}`;
   requireReleaseIdentity(tag, assetUrl, bundleDigest);
   const manifest = {
     kind: "takosumi.worker-artifact@v1",
@@ -672,7 +699,7 @@ function publishWorkerRelease() {
       manifestPath,
       checksumPath,
       "--repo",
-      R.repository,
+      R.ghRepository,
       "--target",
       commit,
       "--title",
@@ -708,11 +735,16 @@ function publishWorkerRelease() {
       "view",
       tag,
       "--repo",
-      R.repository,
+      R.ghRepository,
       "--json",
       "isDraft,isPrerelease,isImmutable,tagName,url,assets",
     ]),
   );
+  if (release.url !== `${RELEASE_REPOSITORY_URL}/releases/tag/${tag}`) {
+    die(
+      `POST_PUBLICATION_INDETERMINATE: published Release ${tag} does not name the canonical repository; inspect the immutable Release before any forward repair`,
+    );
+  }
   if (
     release.isDraft ||
     release.isPrerelease !== prerelease ||
@@ -758,7 +790,7 @@ function publishWorkerRelease() {
     "download",
     tag,
     "--repo",
-    R.repository,
+    R.ghRepository,
     "--dir",
     downloadDir,
   ]);

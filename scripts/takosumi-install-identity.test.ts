@@ -212,16 +212,27 @@ describe("install identity", () => {
     async () => {
       const facts = await collectFacts();
       const releaseLock = { releases: {} };
+      const bundleUrl = `https://github.com/takos-inc/yurucommu/releases/download/${facts.repository.tag}/yurucommu-worker.js`;
+      const repository = { ...facts.repository, bundleUrl, releaseLock };
       const unpublished = evaluateInstallIdentity({
         ...facts,
-        repository: { ...facts.repository, releaseLock },
+        repository,
         remote: { ...facts.remote, tagCommit: null },
       });
       expect(unpublished).toEqual([]);
+      const legacyWithoutPin = evaluateInstallIdentity({
+        ...facts,
+        repository: {
+          ...repository,
+          bundleUrl: bundleUrl.replace("takos-inc", "tako0614"),
+        },
+        remote: { ...facts.remote, tagCommit: null },
+      });
+      expect(legacyWithoutPin.join("\n")).toContain(`expected ${bundleUrl}`);
       const publishedCommit = "2".repeat(40);
       const published = evaluateInstallIdentity({
         ...facts,
-        repository: { ...facts.repository, releaseLock },
+        repository,
         remote: { ...facts.remote, tagCommit: publishedCommit },
       });
       expect(published.join("\n")).toContain(
@@ -299,7 +310,10 @@ describe("release identity", () => {
   test("pins the declared tag to the release the website hands out", () => {
     const repository = readRepositoryIdentity();
     const link = readSiteInstallLinks(repository.siteHtml)[0]!;
-    expect(link.url.searchParams.get("git")).toBe(YURUCOMMU_REPOSITORY);
+    expect([
+      YURUCOMMU_REPOSITORY,
+      "https://github.com/tako0614/yurucommu.git",
+    ]).toContain(link.url.searchParams.get("git") ?? "");
     expect(link.url.searchParams.get("path")).toBe("deploy/takoform");
     expect(repository.tcs.modulePath).toBe("deploy/takoform");
     expect(repository.tcs.provider).toBe("takoform");
