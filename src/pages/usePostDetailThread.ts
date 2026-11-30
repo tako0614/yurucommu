@@ -1,0 +1,157 @@
+import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
+import { ApiError, fetchPost, fetchReplies } from "../lib/api.ts";
+import { decodeApIdParam } from "../lib/routeApId.ts";
+import type { Post } from "../types/index.ts";
+
+type PostDetailThreadOptions = {
+  routePostId: Accessor<string | undefined>;
+  isMounted: () => boolean;
+  getFeedPost: (apId: string) => Post | undefined;
+  beforeLoad: () => void;
+  clearError: () => void;
+  reportLoadMoreError: () => void;
+};
+
+export function usePostDetailThread({
+  routePostId,
+  isMounted,
+  getFeedPost,
+  beforeLoad,
+  clearError,
+  reportLoadMoreError,
+}: PostDetailThreadOptions) {
+  const [post, setPost] = createSignal<Post | null>(null);
+  const [replyTarget, setReplyTarget] = createSignal<{
+    requested: string;
+    canonical: string;
+  } | null>(null);
+  const [replies, setReplies] = createSignal<Post[]>([]);
+  const [repliesCursor, setRepliesCursor] = createSignal<string | null>(null);
+  const [repliesHasMore, setRepliesHasMore] = createSignal(false);
+  const [loadingMoreReplies, setLoadingMoreReplies] = createSignal(false);
+  const [loading, setLoading] = createSignal(true);
+  // Network failures offer a retry. A missing post has its own view, and
+  // a replies-only failure keeps the loaded post visible.
+  const [loadFailed, setLoadFailed] = createSignal(false);
+  const [repliesFailed, setRepliesFailed] = createSignal(false);
+  // Bumping this re-runs the load effect for the current post (retry).
+  const [reloadKey, setReloadKey] = createSignal(0);
+  const retryLoad = () => setReloadKey((k) => k + 1);
+
+  // Generation guard: a fast post→post navigation must not let a slow prior
+  // load land its post/replies under the new post.
+  let loadGeneration = 0;
+  let feedPostAtLoad: Post | undefined;
+  createEffect(() => {
+    const postId = routePostId();
+    reloadKey();
+    if (!postId) return;
+
+    const decodedPostId = decodeApIdParam(postId);
+    const gen = ++loadGeneration;
+    beforeLoad();
+    setPost(null);
+    if (untrack(replyTarget)?.requested !== decodedPostId) setReplyTarget(null);
+    setReplies([]);
+    // Pagination belongs to this post/load, not the previous generation.
+    setRepliesCursor(null);
+    setRepliesHasMore(false);
+    setLoadingMoreReplies(false);
+    clearError();
+    setLoadFailed(false);
+    setRepliesFailed(false);
+    setLoading(true);
+
+    feedPostAtLoad = getFeedPost(decodedPostId);
+    Promise.allSettled([fetchPost(decodedPostId), fetchReplies(decodedPostId)])
+      .then(([postResult, repliesResult]) => {
+        if (
+          !isMounted() ||
+          gen !== loadGeneration ||
+          decodeApIdParam(routePostId()) !== decodedPostId
+        )
+          return;
+        if (postResult.status === "rejected") {
+          const e = postResult.reason;
+          console.error("Failed to load post:", e);
+          if (!(e instanceof ApiError && e.status === 404)) {
+            setLoadFailed(true);
+          }
+          return;
+        }
+        setReplyTarget({
+          requested: decodedPostId,
+          canonical: postResult.value.ap_id,
+        });
+        setPost(postResult.value);
+        if (repliesResult.status === "rejected") {
+          console.error("Failed to load replies:", repliesResult.reason);
+          setRepliesFailed(true);
+          return;
+        }
+        setReplies(repliesResult.value.replies);
+        setRepliesCursor(repliesResult.value.nextCursor);
+        setRepliesHasMore(repliesResult.value.hasMore);
+      })
+      .finally(() => {
+        if (gen === loadGeneration) setLoading(false);
+      });
+  });
+
+  // Append the next page of replies. Guarded against a post→post navigation
+  // mid-flight (capture the load generation) and deduped by ap_id.
+  const loadMoreReplies = async () => {
+    const cursor = repliesCursor();
+    if (loadingMoreReplies() || !repliesHasMore() || !cursor) return;
+    const decodedPostId = decodeApIdParam(routePostId());
+    const gen = loadGeneration;
+    setLoadingMoreReplies(true);
+    try {
+      const next = await fetchReplies(decodedPostId, { before: cursor });
+      if (gen !== loadGeneration) return;
+      setReplies((prev) => {
+        const seen = new Set(prev.map((r) => r.ap_id));
+        return [...prev, ...next.replies.filter((r) => !seen.has(r.ap_id))];
+      });
+      setRepliesCursor(next.nextCursor);
+      setRepliesHasMore(next.hasMore);
+    } catch (e) {
+      console.error("Failed to load more replies:", e);
+      if (gen === loadGeneration) reportLoadMoreError();
+    } finally {
+      if (gen === loadGeneration) setLoadingMoreReplies(false);
+    }
+  };
+
+  // A same-ID reload retires the previous load as well. The captured feed row
+  // identifies the snapshot that existed before the detail read started.
+  const captureLoad = () => {
+    const generation = loadGeneration;
+    return {
+      isCurrent: () => loadGeneration === generation,
+      feedPostAtLoad,
+    };
+  };
+
+  const captureVisiblePost = (apId: string | undefined) => {
+    const { isCurrent } = captureLoad();
+    return () => isMounted() && isCurrent() && post()?.ap_id === apId;
+  };
+
+  return {
+    post,
+    setPost,
+    replies,
+    setReplies,
+    replyTarget,
+    loading,
+    loadFailed,
+    repliesFailed,
+    repliesHasMore,
+    loadingMoreReplies,
+    retryLoad,
+    loadMoreReplies,
+    captureLoad,
+    captureVisiblePost,
+  };
+}
