@@ -1,37 +1,30 @@
-import {
-  createEffect,
-  createSignal,
-  For,
-  onCleanup,
-  Show,
-  untrack,
-} from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { MediaAttachment, Post } from "../types/index.ts";
 import {
   bookmarkPost,
-  createPost,
   fetchPost,
-  getYurucommuApiTransport,
   likePost,
   repostPost,
   unbookmarkPost,
   unlikePost,
   unrepostPost,
 } from "../lib/api.ts";
-import { ApiError } from "../lib/api.ts";
 import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
 import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { decodeApIdParam } from "../lib/routeApId.ts";
+import {
+  capturePostDetailWriteScope,
+  usePostDetailReply,
+} from "./usePostDetailReply.ts";
 import { usePostDetailThread } from "./usePostDetailThread.ts";
-import { useAtom, useAtomValue, useSetAtom, useStore } from "solid-jotai";
+import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import {
   actorAtom,
-  authSessionEpochAtom,
   hostedUserAtom,
   logoutBusyAtom,
   selectedInstanceIdAtom,
@@ -63,37 +56,17 @@ import {
 } from "../components/icons/SocialIcons.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
-import { acknowledgesPost } from "../lib/post-acknowledgement.ts";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
 import {
   createPostDetailInteractions,
   type InteractionSettlement,
 } from "../lib/post-detail-interactions.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
-import {
-  pendingRepliesAtom,
-  replyDraftScopeAtom,
-  replyDraftStateAtom,
-  stopReplyDraftTrackingIfIdle,
-  trackReplyDraftScope,
-  replyDraftBinding,
-  sameReplyDraftBinding,
-  readReplyDraft,
-  saveReplyDraft,
-  clearAcknowledgedReplyDraft,
-  type ReplyDraftBinding,
-} from "../atoms/reply-draft.ts";
 import {
   mediaAttachmentUrl,
   MediaLightbox,
   useMediaLightbox,
 } from "../components/MediaLightbox.tsx";
 
-// Mirrors the backend MAX_POST_CONTENT_LENGTH (posts/transformers.ts). The
-// server stays the authority (it rejects an over-length reply with 400); this
-// only powers the counter + a local submit gate so the user sees the limit
-// before the round-trip instead of an opaque error.
-const MAX_REPLY_LENGTH = 5000;
 type InteractionKind = "like" | "repost" | "bookmark";
 const BackIcon = () => (
   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -153,27 +126,12 @@ export function PostDetailPage() {
     const author = p.author.name || p.author.preferred_username;
     return `${author} — ${t("postDetail.title")}`;
   });
-  const [replyContent, setReplyContent] = createSignal("");
-  const [replyDraftNotRetained, setReplyDraftNotRetained] = createSignal(false);
-  const replyDraftScope = useAtomValue(replyDraftScopeAtom);
-  const savedReplyDrafts = useAtomValue(replyDraftStateAtom);
-  let localOnlyReplyDraft: { id: string; scope: symbol } | null = null;
-  let displayedReplyId = "";
-  let displayedReplyBinding: ReplyDraftBinding | null = null;
-  let replyBindingError: string | null = null;
-  // A pending send belongs to its target, even after navigating away and back.
-  const [pendingReplies, setPendingReplies] = useAtom(pendingRepliesAtom);
   const interactions = createPostDetailInteractions(store, () => [
     currentActor()?.ap_id ?? null,
     currentInstance(),
     currentHostedUser()?.id ?? null,
   ]);
   const pendingInteraction = useAtomValue(interactions.pending);
-  const replying = () => {
-    const id = post()?.ap_id;
-    return id ? pendingReplies().has(id) : false;
-  };
-  let replyDraftRevision = 0;
   let mounted = true;
   let resolveDisposed: () => void = () => {};
   const disposed = new Promise<void>((resolve) => {
@@ -219,35 +177,51 @@ export function PostDetailPage() {
     reportLoadMoreError: () => setError(t("common.error")),
   });
 
-  // The Provider outlives this route. Keep each in-memory draft associated
-  // with its original target without refetching when the user types.
-  createEffect(() => {
-    const requested = decodeApIdParam(params.postId);
-    const target = replyTarget();
-    const scope = replyDraftScope();
-    // solid-jotai reconciles object values in place, so observe the changed
-    // Map property rather than only the containing proxy.
-    savedReplyDrafts()?.entries;
-    if (!target || target.requested !== requested) return;
-    const id = target.canonical;
-    if (localOnlyReplyDraft?.id === id && localOnlyReplyDraft.scope === scope)
-      return;
-    const binding = replyDraftBinding(store);
-    if (
-      displayedReplyId === id &&
-      displayedReplyBinding?.scope === scope &&
-      !sameReplyDraftBinding(displayedReplyBinding, binding) &&
-      untrack(replyContent)
-    ) {
-      localOnlyReplyDraft = { id, scope };
-      setReplyDraftNotRetained(true);
-      return;
-    }
-    localOnlyReplyDraft = null;
-    displayedReplyId = id;
-    displayedReplyBinding = binding;
-    setReplyDraftNotRetained(false);
-    setReplyContent(readReplyDraft(store, id)?.text ?? "");
+  const {
+    replyContent,
+    replyDraftNotRetained,
+    replyOverLimit,
+    replyLimit,
+    canSubmitReply,
+    updateReplyContent,
+    handleReply,
+  } = usePostDetailReply({
+    store,
+    routePostId: () => params.postId,
+    post,
+    replyTarget,
+    captureProjection: (target) => {
+      const { isCurrent, feedPostAtLoad } = captureLoad();
+      return {
+        isVisible: (sameScope) =>
+          mounted &&
+          sameScope() &&
+          isCurrent() &&
+          post()?.ap_id === target.ap_id,
+        acknowledgeFeed: () => acknowledgeFeedReply(target, feedPostAtLoad),
+        appendReply: (newReply) => {
+          if (!replies().some((reply) => reply.ap_id === newReply.ap_id)) {
+            setReplies((prev) => [...prev, newReply]);
+            setPost((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    reply_count:
+                      prev.reply_count === target.reply_count
+                        ? prev.reply_count + 1
+                        : prev.reply_count,
+                  }
+                : null,
+            );
+          }
+        },
+      };
+    },
+    error,
+    setError,
+    language,
+    t,
+    setToasts,
   });
 
   // A repost is an Announce to Public, so only a publicly-reachable post may be
@@ -256,34 +230,11 @@ export function PostDetailPage() {
     (p.visibility === "public" || p.visibility === "unlisted") &&
     !p.community_ap_id;
 
-  // The Provider store outlives this page. Read it again after an await so a
-  // response from an older session cannot update the new session's feed.
   const captureInteractionScope = (path: string) => {
     try {
       const actorApId = store.get(actorAtom)?.ap_id;
       if (!actorApId || store.get(logoutBusyAtom)) return null;
-      const epoch = store.get(authSessionEpochAtom);
-      const instanceId = store.get(selectedInstanceIdAtom);
-      const hostedUserId = store.get(hostedUserAtom)?.id ?? null;
-      const strategy = getAuthStrategy();
-      const transport = getYurucommuApiTransport();
-      const url = transport.resolveUrl(path);
-      return () => {
-        try {
-          return (
-            !store.get(logoutBusyAtom) &&
-            store.get(actorAtom)?.ap_id === actorApId &&
-            store.get(authSessionEpochAtom) === epoch &&
-            store.get(selectedInstanceIdAtom) === instanceId &&
-            (store.get(hostedUserAtom)?.id ?? null) === hostedUserId &&
-            getAuthStrategy() === strategy &&
-            getYurucommuApiTransport() === transport &&
-            transport.resolveUrl(path) === url
-          );
-        } catch {
-          return false;
-        }
-      };
+      return capturePostDetailWriteScope(store, actorApId, path);
     } catch {
       return null;
     }
@@ -498,151 +449,6 @@ export function PostDetailPage() {
 
   const handleLike = (targetPost: Post, isReply = false) =>
     toggleDetailInteraction("like", targetPost, isReply);
-
-  const replyOverLimit = () => replyContent().length > MAX_REPLY_LENGTH;
-
-  const handleReply = async () => {
-    const target = post();
-    const content = replyContent().trim();
-    const actorApId = store.get(actorAtom)?.ap_id;
-    if (
-      !content ||
-      !target ||
-      !actorApId ||
-      replyOverLimit() ||
-      store.get(pendingRepliesAtom).has(target.ap_id) ||
-      store.get(logoutBusyAtom)
-    )
-      return;
-    if (
-      !sameReplyDraftBinding(displayedReplyBinding, replyDraftBinding(store))
-    ) {
-      setReplyDraftNotRetained(true);
-      replyBindingError =
-        language() === "ja"
-          ? "接続が変わったため、この下書きは送信できません。必要ならコピーし、内容を消してから書き直してください。"
-          : "The connection changed. Copy this draft if needed, then clear it before writing again.";
-      setError(replyBindingError);
-      return;
-    }
-    const { isCurrent, feedPostAtLoad } = captureLoad();
-    const draftRevision = replyDraftRevision;
-    const draftScope = store.get(replyDraftScopeAtom);
-    const submittedDraft = readReplyDraft(store, target.ap_id);
-    const sessionEpoch = store.get(authSessionEpochAtom);
-    const instanceId = store.get(selectedInstanceIdAtom);
-    const hostedUserId = store.get(hostedUserAtom)?.id ?? null;
-    let strategy: ReturnType<typeof getAuthStrategy>;
-    let transport: ReturnType<typeof getYurucommuApiTransport>;
-    let postUrl: string;
-    try {
-      strategy = getAuthStrategy();
-      transport = getYurucommuApiTransport();
-      postUrl = transport.resolveUrl("/api/posts");
-    } catch (e) {
-      console.error("Failed to prepare reply:", e);
-      setError(t("feedback.postFailed"));
-      return;
-    }
-    const sameScope = () => {
-      try {
-        return (
-          !store.get(logoutBusyAtom) &&
-          store.get(actorAtom)?.ap_id === actorApId &&
-          store.get(authSessionEpochAtom) === sessionEpoch &&
-          store.get(replyDraftScopeAtom) === draftScope &&
-          store.get(selectedInstanceIdAtom) === instanceId &&
-          (store.get(hostedUserAtom)?.id ?? null) === hostedUserId &&
-          getAuthStrategy() === strategy &&
-          getYurucommuApiTransport() === transport &&
-          transport.resolveUrl("/api/posts") === postUrl
-        );
-      } catch {
-        return false;
-      }
-    };
-    const samePage = () =>
-      mounted && sameScope() && isCurrent() && post()?.ap_id === target.ap_id;
-    const attempt = Symbol();
-    setPendingReplies((pending) => new Map(pending).set(target.ap_id, attempt));
-    trackReplyDraftScope(store);
-    setError(null);
-    try {
-      const newReply = await createPost({
-        content,
-        in_reply_to: target.ap_id,
-      });
-      if (!sameScope()) return;
-      if (!acknowledgesPost(newReply, actorApId, content)) {
-        throw new Error(
-          "Post response did not acknowledge the submitted reply",
-        );
-      }
-      const clearedDraft = clearAcknowledgedReplyDraft(
-        store,
-        target.ap_id,
-        submittedDraft,
-      );
-      acknowledgeFeedReply(target, feedPostAtLoad);
-      if (!samePage()) {
-        pushToast(setToasts, t("feedback.postCreated"), { kind: "success" });
-        return;
-      }
-      if (!replies().some((reply) => reply.ap_id === newReply.ap_id)) {
-        setReplies((prev) => [...prev, newReply]);
-        setPost((prev) =>
-          prev
-            ? {
-                ...prev,
-                reply_count:
-                  prev.reply_count === target.reply_count
-                    ? prev.reply_count + 1
-                    : prev.reply_count,
-              }
-            : null,
-        );
-      }
-      if (
-        clearedDraft ||
-        (!submittedDraft && replyDraftRevision === draftRevision)
-      ) {
-        localOnlyReplyDraft = null;
-        setReplyDraftNotRetained(false);
-        setReplyContent("");
-      } else {
-        pushToast(setToasts, t("feedback.postDraftKept"), {
-          kind: "info",
-          timeout: 0,
-        });
-      }
-    } catch (e) {
-      if (!sameScope()) return;
-      console.error("Failed to reply:", e);
-      const failure = classifyWriteFailure(e);
-      const message =
-        failure === "unconfirmed"
-          ? t("feedback.postUnconfirmed")
-          : e instanceof ApiError && /too long/i.test(e.message)
-            ? t("posts.tooLong").replace("{max}", String(MAX_REPLY_LENGTH))
-            : t("feedback.postFailed");
-      if (samePage()) {
-        setError(message);
-      } else {
-        pushToast(setToasts, message, {
-          kind: "error",
-          ...(failure === "unconfirmed" ? { timeout: 0 } : {}),
-        });
-      }
-    } finally {
-      setPendingReplies((pending) => {
-        if (pending.get(target.ap_id) !== attempt) return pending;
-        const next = new Map(pending);
-        next.delete(target.ap_id);
-        return next;
-      });
-      stopReplyDraftTrackingIfIdle(store);
-    }
-  };
 
   const handleDelete = (targetPost: Post, isReply: boolean = false) => {
     const parent = post();
@@ -1044,45 +850,9 @@ export function PostDetailPage() {
                 <textarea
                   ref={replyInputRef}
                   value={replyContent()}
-                  onInput={(e) => {
-                    const id = post()?.ap_id;
-                    const target = replyTarget();
-                    if (
-                      !id ||
-                      !target ||
-                      target.requested !== decodeApIdParam(params.postId) ||
-                      target.canonical !== id
-                    )
-                      return;
-                    replyDraftRevision++;
-                    const value = e.currentTarget.value;
-                    const binding = replyDraftBinding(store);
-                    localOnlyReplyDraft = {
-                      id,
-                      scope: store.get(replyDraftScopeAtom),
-                    };
-                    if (
-                      value &&
-                      !sameReplyDraftBinding(displayedReplyBinding, binding)
-                    ) {
-                      setReplyDraftNotRetained(true);
-                      setReplyContent(value);
-                      return;
-                    }
-                    if (!value) {
-                      displayedReplyBinding = binding;
-                      if (
-                        replyBindingError &&
-                        untrack(error) === replyBindingError
-                      )
-                        setError(null);
-                      replyBindingError = null;
-                    }
-                    const retained = saveReplyDraft(store, id, value);
-                    if (retained) localOnlyReplyDraft = null;
-                    setReplyDraftNotRetained(!retained);
-                    setReplyContent(value);
-                  }}
+                  onInput={(e) =>
+                    updateReplyContent(() => e.currentTarget.value)
+                  }
                   onKeyDown={(e) => {
                     if (
                       (e.metaKey || e.ctrlKey) &&
@@ -1090,13 +860,7 @@ export function PostDetailPage() {
                       !isComposingKey(e)
                     ) {
                       e.preventDefault();
-                      if (
-                        replyContent().trim() &&
-                        !replying() &&
-                        !replyOverLimit()
-                      ) {
-                        void handleReply();
-                      }
+                      if (canSubmitReply()) void handleReply();
                     }
                   }}
                   placeholder={t("posts.replyPlaceholder")}
@@ -1126,15 +890,13 @@ export function PostDetailPage() {
                     >
                       {t("posts.charCount")
                         .replace("{count}", String(replyContent().length))
-                        .replace("{max}", String(MAX_REPLY_LENGTH))}
+                        .replace("{max}", String(replyLimit))}
                     </span>
                   </Show>
                   <button
                     type="button"
                     onClick={handleReply}
-                    disabled={
-                      !replyContent().trim() || replying() || replyOverLimit()
-                    }
+                    disabled={!canSubmitReply()}
                     class="min-h-11 md:min-h-0 px-4 py-1.5 bg-accent disabled:bg-neutral-800 disabled:text-neutral-600 rounded-full text-sm font-bold transition-colors"
                   >
                     {t("posts.reply")}
