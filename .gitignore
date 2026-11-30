@@ -11,6 +11,7 @@ dist/
 .wrangler/
 .terraform/
 deploy/takoform/.generated/
+deploy/takoform-v2/.generated/
 deploy/cloudflare/.generated/
 deploy/takoform/actor-candidate/.generated/
 

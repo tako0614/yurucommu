@@ -7,8 +7,8 @@ import {
 } from "./bundled-d1-migrations.ts";
 
 const ENTRYPOINT = "yurucommu-worker.js";
-const WORKER_PATH = new URL(
-  "../dist/takoform-v2/" + ENTRYPOINT,
+export const TAKOFORM_V2_WORKER_PATH = new URL(
+  "../deploy/takoform-v2/.generated/" + ENTRYPOINT,
   import.meta.url,
 );
 const SCHEMA_PATH = new URL(
@@ -68,7 +68,7 @@ function artifactRoot(baseUrl: string): URL {
 export async function prepareTakoformV2Publication(
   output: string,
   baseUrl: string,
-  worker = WORKER_PATH,
+  worker = TAKOFORM_V2_WORKER_PATH,
   schema = SCHEMA_PATH,
 ) {
   const base = artifactRoot(baseUrl);

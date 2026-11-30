@@ -8,6 +8,7 @@ import {
   stageActorCandidateCore,
 } from "./actor-candidate-core.ts";
 import { readBundledD1Migrations } from "./bundled-d1-migrations.ts";
+import { TAKOFORM_V2_WORKER_PATH } from "./prepare-takoform-v2-artifacts.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
 
 type StaticAsset = {
@@ -22,6 +23,11 @@ const tempEntryFile = new URL(
   import.meta.url,
 );
 const outputFile = new URL("../dist/yurucommu-worker.js", import.meta.url);
+const takoformV2ClientDir = new URL("./client/", TAKOFORM_V2_WORKER_PATH);
+const takoformV2EntryFile = new URL(
+  "./yurucommu-entry.generated.ts",
+  TAKOFORM_V2_WORKER_PATH,
+);
 const dispatcherCandidateEntryFile = new URL(
   "../actor-candidate/yurucommu-call-dispatcher.ts",
   import.meta.url,
@@ -162,14 +168,15 @@ type ActorBindings = YurucommuWorkerBindings & Pick<Env, "REALTIME_STREAM" | "CA
       : "";
   // This shim serializes build data and selects the explicit Actor-only type
   // and exports. The imported authored module owns all runtime behavior.
+  const scripts = takoformV2 ? "../../../scripts" : "../scripts";
   const entryImport = takoformV2
-    ? 'import { createTakoformV2WorkerEntry } from "../scripts/yurucommu-takoform-v2-worker.ts";'
+    ? `import { createTakoformV2WorkerEntry } from "${scripts}/yurucommu-takoform-v2-worker.ts";`
     : 'import { createYurucommuWorkerEntry } from "../scripts/yurucommu-worker-entry.ts";';
   const factory = takoformV2
     ? "createTakoformV2WorkerEntry"
     : `createYurucommuWorkerEntry${actorTypeArgument}`;
   return `${entryImport}
-import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
+import type { BundledD1Migration } from "${scripts}/yurucommu-d1-migrations.ts";
 ${actorBindingTypes}
 const EMBEDDED_ASSETS = ${JSON.stringify(assets, null, 2)};
 const BUNDLED_D1_MIGRATIONS: readonly BundledD1Migration[] = ${JSON.stringify(migrations)};
@@ -179,21 +186,27 @@ ${actorExports}`;
 
 export async function main(takoformV2 = false): Promise<void> {
   resolveWorkerEntryProfile();
+  const clientDir = takoformV2 ? takoformV2ClientDir : distDir;
+  const entryFile = takoformV2 ? takoformV2EntryFile : tempEntryFile;
+  const workerFile = takoformV2 ? TAKOFORM_V2_WORKER_PATH : outputFile;
+  if (takoformV2) await rm(workerFile, { force: true });
   const migrations = await readBundledD1Migrations();
-  await run(["bun", "run", "build:client"]);
+  await run([
+    "bun",
+    "run",
+    "build:client",
+    ...(takoformV2 ? ["--outDir", clientDir.pathname] : []),
+  ]);
   const assets: Record<string, StaticAsset> = {};
-  await collectAssets(distDir, assets);
+  await collectAssets(clientDir, assets);
   await writeFile(
-    tempEntryFile,
+    entryFile,
     createEntrySource(assets, "default", migrations, takoformV2),
   );
   try {
     await build({
-      entryPoints: [tempEntryFile.pathname],
-      outfile: (takoformV2
-        ? new URL("takoform-v2/yurucommu-worker.js", distDir)
-        : outputFile
-      ).pathname,
+      entryPoints: [entryFile.pathname],
+      outfile: workerFile.pathname,
       bundle: true,
       format: "esm",
       platform: "browser",
@@ -203,7 +216,7 @@ export async function main(takoformV2 = false): Promise<void> {
     });
   } finally {
     stop();
-    await rm(tempEntryFile).catch(() => undefined);
+    await rm(entryFile).catch(() => undefined);
   }
 }
 

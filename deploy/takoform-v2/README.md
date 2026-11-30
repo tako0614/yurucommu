@@ -27,6 +27,8 @@ The command writes the Worker and its `worker-manifest.json`, ordered SQL and
 not upload anything. The publishing authority must serve those exact bytes
 at the listed URLs within the selected Host's permitted artifact origins.
 Each manifest and file has its own SHA-256.
+The v2 build uses `deploy/takoform-v2/.generated/`, so it can run in the same
+checkout as the ordinary Worker build in `dist/`.
 
 For a release handoff, add `--publication-inventory` after the HTTPS directory
 argument and save stdout beside the artifact directory. The inventory carries
