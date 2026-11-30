@@ -7,6 +7,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  type ComponentProps,
 } from "solid-js";
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router";
 import { useAtomValue, useSetAtom } from "solid-jotai";
@@ -21,6 +22,7 @@ import {
   notesLoadingAtom,
   saveNoteAtom,
 } from "../atoms/notes.ts";
+import { changeMountedConversationCountAtom } from "../atoms/shell.ts";
 import {
   DMContact,
   DMRequest,
@@ -143,6 +145,15 @@ function RequestItem(props: RequestItemProps) {
 }
 
 type TabType = "all" | "friends" | "communities" | "requests" | "archived";
+
+// A URL can name a pending or missing contact. Only the rendered conversation
+// takes over the shell.
+function DMConversation(props: ComponentProps<typeof DMChatPanel>) {
+  const changeCount = useSetAtom(changeMountedConversationCountAtom);
+  onMount(() => changeCount(1));
+  onCleanup(() => changeCount(-1));
+  return <DMChatPanel {...props} />;
+}
 
 export function DMPage() {
   const actor = useRequiredActor();
@@ -1078,7 +1089,7 @@ export function DMPage() {
           </Show>
         }
       >
-        <DMChatPanel
+        <DMConversation
           contact={selectedContact()!}
           actor={actor}
           onBack={handleBack}

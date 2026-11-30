@@ -2,8 +2,8 @@ import { Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useAtomValue } from "solid-jotai";
 import { isOnlineAtom } from "../atoms/connectivity.ts";
+import { conversationOnScreenAtom } from "../atoms/shell.ts";
 import { useI18n } from "../lib/i18n.tsx";
-import { conversationOnScreen } from "./layout/routeChrome.ts";
 
 /**
  * App-wide offline indicator. Renders nothing while online (no layout shift),
@@ -16,6 +16,7 @@ import { conversationOnScreen } from "./layout/routeChrome.ts";
  */
 export function OfflineBanner() {
   const online = useAtomValue(isOnlineAtom);
+  const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
   const { t } = useI18n();
 
   return (

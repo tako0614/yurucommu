@@ -3,13 +3,12 @@ import { useLocation } from "@solidjs/router";
 import { useAtomValue, useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { actorAtom } from "../../atoms/auth.ts";
-import { appMenuOpenAtom } from "../../atoms/shell.ts";
-import { UserAvatar } from "../UserAvatar.tsx";
 import {
-  backHeaderOnScreen,
-  conversationOnScreen,
-  hasOwnBackHeader,
-} from "./routeChrome.ts";
+  appMenuOpenAtom,
+  conversationOnScreenAtom,
+} from "../../atoms/shell.ts";
+import { UserAvatar } from "../UserAvatar.tsx";
+import { backHeaderOnScreen, hasOwnBackHeader } from "./routeChrome.ts";
 
 // Minimal app-shell mobile header, mounted once in AppLayout so the AppMenu
 // trigger (avatar) is reachable from secondary mobile routes. Home owns its
@@ -20,6 +19,7 @@ export function AppHeaderMobile() {
   const { t } = useI18n();
   const actor = useAtomValue(actorAtom);
   const openMenu = useSetAtom(appMenuOpenAtom);
+  const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
   const location = useLocation();
 
   // On the home route the ScopeHeader owns the menu trigger, and a screen with
