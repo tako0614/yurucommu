@@ -2,12 +2,11 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { Post } from "../types/index.ts";
-import { toggleLike } from "../atoms/posts.ts";
 import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
 import { createBookmarksState } from "../atoms/bookmarks.ts";
 import {
-  timelinePostsAtom,
+  togglePostListLikeAtom,
   unbookmarkTimelinePostAtom,
 } from "../atoms/timeline.ts";
 import { formatRelativeTime } from "../lib/datetime.ts";
@@ -44,7 +43,7 @@ export function BookmarksPage() {
   const loadBookmarks = useSetAtom(bookmarks.load);
   const loadMore = useSetAtom(bookmarks.loadMore);
   const disposeBookmarks = useSetAtom(bookmarks.dispose);
-  const setTimelinePosts = useSetAtom(timelinePostsAtom);
+  const togglePostListLike = useSetAtom(togglePostListLikeAtom);
   const unbookmarkTimelinePost = useSetAtom(unbookmarkTimelinePostAtom);
   let disposed = false;
   onCleanup(() => {
@@ -59,14 +58,7 @@ export function BookmarksPage() {
 
   const handleLike = async (post: Post) => {
     try {
-      // Apply the toggle (and its rollback on failure) to the timeline's
-      // cached copy of the post too, so navigating back to the feed within its
-      // reuse window doesn't show stale like state. The updater merges by
-      // ap_id, so it is a no-op for posts not in the feed.
-      await toggleLike(post, (fn) => {
-        setPosts(fn);
-        setTimelinePosts(fn);
-      });
+      await togglePostListLike(post, setPosts);
     } catch (e) {
       console.error("Failed to toggle like:", e);
       setError(t("common.error"));

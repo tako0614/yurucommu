@@ -135,6 +135,149 @@ export const followingLoadErrorAtom = scopedFeedAtom<string | null>(null);
 // keeps their scroll position; a pill surfaces the count and prepends on click.
 export const pendingNewPostsAtom = createFeedPostsAtom();
 
+type UpdateFeedPosts = (posts: Post[]) => Post[];
+
+function updateAllFeedPosts(set: Setter, update: UpdateFeedPosts): void {
+  set(timelinePostsAtom, update);
+  set(followingPostsAtom, update);
+  set(pendingNewPostsAtom, update);
+}
+
+// A Home toggle updates both visible feeds. A like from Profile or Saved
+// mirrors into the unified feed while its local list updates independently.
+export const projectOptimisticFeedInteractionAtom = atom(
+  null,
+  (_get, set, source: "home" | "post-list", update: UpdateFeedPosts) => {
+    set(timelinePostsAtom, update);
+    if (source === "home") set(followingPostsAtom, update);
+  },
+);
+
+export const acknowledgeFeedBookmarkAtom = atom(
+  null,
+  (_get, set, change: { apId: string; bookmarked: boolean }) => {
+    updateAllFeedPosts(set, (posts) =>
+      posts.map((post) =>
+        post.ap_id === change.apId
+          ? { ...post, bookmarked: change.bookmarked }
+          : post,
+      ),
+    );
+  },
+);
+
+export const acknowledgeFeedEditAtom = atom(
+  null,
+  (_get, set, apId: string, edit: Pick<Post, "content" | "summary">) => {
+    updateAllFeedPosts(set, (posts) =>
+      posts.map((post) =>
+        post.ap_id === apId
+          ? { ...post, content: edit.content, summary: edit.summary }
+          : post,
+      ),
+    );
+  },
+);
+
+export const hideFeedAuthorAtom = atom(
+  null,
+  (_get, set, authorApId: string) => {
+    updateAllFeedPosts(set, (posts) =>
+      posts.filter((post) => post.author.ap_id !== authorApId),
+    );
+  },
+);
+
+// Detail captures the first matching unified row as a version to compare
+// against after the request settles.
+export function getCachedTimelinePost(get: Getter, apId: string) {
+  return get(timelinePostsAtom).find((post) => post.ap_id === apId);
+}
+
+type DetailInteraction = "like" | "repost";
+
+function matchesDetailInteraction(
+  post: Post,
+  kind: DetailInteraction,
+  desired: boolean,
+): boolean {
+  return (kind === "like" ? post.liked : post.reposted) === desired;
+}
+
+export function applyAcknowledgedDetailInteraction(
+  post: Post,
+  kind: DetailInteraction,
+  desired: boolean,
+): Post {
+  if (matchesDetailInteraction(post, kind, desired)) return post;
+  const delta = desired ? 1 : -1;
+  return kind === "like"
+    ? {
+        ...post,
+        liked: desired,
+        like_count: Math.max(0, post.like_count + delta),
+      }
+    : {
+        ...post,
+        reposted: desired,
+        announce_count: Math.max(0, post.announce_count + delta),
+      };
+}
+
+export const acknowledgeDetailInteractionAtom = atom(
+  null,
+  (
+    get,
+    set,
+    apId: string,
+    kind: DetailInteraction,
+    original: Post | undefined,
+    desired: boolean,
+  ): boolean => {
+    const current = getCachedTimelinePost(get, apId);
+    if (!current) return false;
+    // A changed row may contain a newer optimistic action still in flight.
+    // Report a conflict to the caller if that row has a different flag.
+    if (current !== original)
+      return !matchesDetailInteraction(current, kind, desired);
+    set(timelinePostsAtom, (rows) =>
+      rows.map((post) =>
+        post === current
+          ? applyAcknowledgedDetailInteraction(post, kind, desired)
+          : post,
+      ),
+    );
+    return false;
+  },
+);
+
+export const acknowledgeFeedReplyAtom = atom(
+  null,
+  (
+    _get,
+    set,
+    target: Pick<Post, "ap_id" | "reply_count">,
+    beforeDetailLoad: Post | undefined,
+  ) => {
+    set(timelinePostsAtom, (rows) =>
+      rows.map((post) =>
+        post.ap_id === target.ap_id
+          ? {
+              ...post,
+              // A row replaced since the detail read may already include
+              // this reply. Keep its count if it differs from the target.
+              reply_count:
+                post === beforeDetailLoad ||
+                post.reply_count === target.reply_count
+                  ? target.reply_count + 1
+                  : post.reply_count,
+            }
+          : post,
+      ),
+    );
+  },
+);
+
 // Ordering key of the newest post ever incorporated into the visible feed,
 // mirroring the server feed order `desc(published), desc(apId)`. "Newer" = a
 // lexically greater key. Tracked SEPARATELY from timelinePostsAtom because the
@@ -313,11 +456,7 @@ export const markDeletedFeedPostAtom = atom(null, (get, set, apId: string) => {
     deletedTimelinePostIdsAtom,
     new Set([...get(deletedTimelinePostIdsAtom), apId]),
   );
-  for (const feed of [
-    timelinePostsAtom,
-    followingPostsAtom,
-    pendingNewPostsAtom,
-  ]) {
-    set(feed, (prev) => prev.filter((post) => post.ap_id !== apId));
-  }
+  updateAllFeedPosts(set, (posts) =>
+    posts.filter((post) => post.ap_id !== apId),
+  );
 });

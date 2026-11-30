@@ -41,8 +41,13 @@ import {
   beginTimelineBookmarkMutationAtom,
   deleteTimelinePostAtom,
   settleTimelineBookmarkMutationAtom,
-  timelinePostsAtom,
 } from "../atoms/timeline.ts";
+import {
+  acknowledgeDetailInteractionAtom,
+  acknowledgeFeedReplyAtom,
+  applyAcknowledgedDetailInteraction,
+  getCachedTimelinePost,
+} from "../atoms/feed-cache.ts";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { isComposingKey } from "../lib/ime.ts";
 import { submitShortcutLabel } from "../lib/shortcuts.ts";
@@ -135,7 +140,10 @@ export function PostDetailPage() {
   const navigate = useNavigate();
   const { t, language } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
-  const setTimelinePosts = useSetAtom(timelinePostsAtom);
+  const acknowledgeFeedInteraction = useSetAtom(
+    acknowledgeDetailInteractionAtom,
+  );
+  const acknowledgeFeedReply = useSetAtom(acknowledgeFeedReplyAtom);
   const deleteTimelinePost = useSetAtom(deleteTimelinePostAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
@@ -232,9 +240,7 @@ export function PostDetailPage() {
     setRepliesFailed(false);
     setLoading(true);
 
-    timelineBeforePostLoad = store
-      .get(timelinePostsAtom)
-      .find((item) => item.ap_id === decodedPostId);
+    timelineBeforePostLoad = getCachedTimelinePost(store.get, decodedPostId);
     Promise.allSettled([fetchPost(decodedPostId), fetchReplies(decodedPostId)])
       .then(([postResult, repliesResult]) => {
         if (
@@ -335,16 +341,6 @@ export function PostDetailPage() {
     (p.visibility === "public" || p.visibility === "unlisted") &&
     !p.community_ap_id;
 
-  // Mirror an interaction-state change onto the timeline's cached copy of the
-  // same post — the delete and reply-count paths already do this. Without it a
-  // like/repost/bookmark toggled here shows stale on navigating back within
-  // the feed's reuse window.
-  const syncTimelinePost = (apId: string, patch: (p: Post) => Post) => {
-    setTimelinePosts((prev) =>
-      prev.map((p) => (p.ap_id === apId ? patch(p) : p)),
-    );
-  };
-
   // The Provider store outlives this page. Read it again after an await so a
   // response from an older session cannot update the new session's feed.
   const captureInteractionScope = (path: string) => {
@@ -400,34 +396,14 @@ export function PostDetailPage() {
         : "The action was accepted, but the post could not be refreshed. Reopen the post to check it.",
       { kind: "error", timeout: 0 },
     );
-  const syncInteractionTimeline = (
-    id: string,
-    kind: Exclude<InteractionKind, "bookmark">,
-    original: Post | undefined,
-    patch: (post: Post) => Post,
-    desired: boolean,
-  ) => {
-    const current = store.get(timelinePostsAtom).find((p) => p.ap_id === id);
-    if (!current) return;
-    if (current === original) {
-      setTimelinePosts((old) => old.map((p) => (p === current ? patch(p) : p)));
-      return;
-    }
-    // A changed row may contain a newer optimistic action still in flight.
-    // Even a GET after this ACK could precede that newer action's commit.
-    const matches =
-      kind === "like"
-        ? current.liked === desired
-        : current.reposted === desired;
-    if (!matches)
-      pushToast(
-        setToasts,
-        language() === "ja"
-          ? `操作は受け付けられました。表示が更新されているため、最新状態は元の投稿を開き直して確認してください。 (${id})`
-          : `The action was accepted. This post changed; reopen the original post to check its latest state. (${id})`,
-        { kind: "info", timeout: 0 },
-      );
-  };
+  const reportFeedInteractionConflict = (id: string) =>
+    pushToast(
+      setToasts,
+      language() === "ja"
+        ? `操作は受け付けられました。表示が更新されているため、最新状態は元の投稿を開き直して確認してください。 (${id})`
+        : `The action was accepted. This post changed; reopen the original post to check its latest state. (${id})`,
+      { kind: "info", timeout: 0 },
+    );
 
   // The view decides which thread owns the target. The interaction controller
   // guards the asynchronous read and its application to this view.
@@ -527,17 +503,12 @@ export function PostDetailPage() {
       generation === postLoadGen &&
       post()?.ap_id === currentPost.ap_id;
     const reposted = !currentPost.reposted;
-    const originalTimelinePost = store
-      .get(timelinePostsAtom)
-      .find((p) => p.ap_id === currentPost.ap_id);
-    const patch = (p: Post): Post =>
-      p.reposted === reposted
-        ? p
-        : {
-            ...p,
-            reposted,
-            announce_count: Math.max(0, p.announce_count + (reposted ? 1 : -1)),
-          };
+    const originalTimelinePost = getCachedTimelinePost(
+      store.get,
+      currentPost.ap_id,
+    );
+    const patch = (p: Post) =>
+      applyAcknowledgedDetailInteraction(p, "repost", reposted);
     const attempt = interactions.begin("repost", currentPost.ap_id);
     if (!attempt) return;
     try {
@@ -545,13 +516,15 @@ export function PostDetailPage() {
       else await unrepostPost(currentPost.ap_id);
       if (!sameScope()) return;
       if (samePage()) setPost((prev) => (prev ? patch(prev) : prev));
-      syncInteractionTimeline(
-        currentPost.ap_id,
-        "repost",
-        originalTimelinePost,
-        patch,
-        reposted,
-      );
+      if (
+        acknowledgeFeedInteraction(
+          currentPost.ap_id,
+          "repost",
+          originalTimelinePost,
+          reposted,
+        )
+      )
+        reportFeedInteractionConflict(currentPost.ap_id);
       if (!samePage())
         await interactions.notify({
           kind: "repost",
@@ -590,17 +563,12 @@ export function PostDetailPage() {
     const samePage = () =>
       mounted && generation === postLoadGen && post()?.ap_id === parentId;
     const liked = !targetPost.liked;
-    const originalTimelinePost = store
-      .get(timelinePostsAtom)
-      .find((p) => p.ap_id === targetPost.ap_id);
-    const patch = (p: Post): Post =>
-      p.liked === liked
-        ? p
-        : {
-            ...p,
-            liked,
-            like_count: Math.max(0, p.like_count + (liked ? 1 : -1)),
-          };
+    const originalTimelinePost = getCachedTimelinePost(
+      store.get,
+      targetPost.ap_id,
+    );
+    const patch = (p: Post) =>
+      applyAcknowledgedDetailInteraction(p, "like", liked);
     const attempt = interactions.begin("like", targetPost.ap_id);
     if (!attempt) return;
     try {
@@ -618,13 +586,15 @@ export function PostDetailPage() {
           );
         }
       }
-      syncInteractionTimeline(
-        targetPost.ap_id,
-        "like",
-        originalTimelinePost,
-        patch,
-        liked,
-      );
+      if (
+        acknowledgeFeedInteraction(
+          targetPost.ap_id,
+          "like",
+          originalTimelinePost,
+          liked,
+        )
+      )
+        reportFeedInteractionConflict(targetPost.ap_id);
       if (!samePage() && parentId)
         await interactions.notify({
           kind: "like",
@@ -733,17 +703,7 @@ export function PostDetailPage() {
         target.ap_id,
         submittedDraft,
       );
-      // A feed row retained from before the detail read is older. A replaced
-      // row may already include this reply, so preserve a changed count.
-      syncTimelinePost(target.ap_id, (p) => ({
-        ...p,
-        reply_count:
-          p === olderTimelinePost
-            ? target.reply_count + 1
-            : p.reply_count === target.reply_count
-              ? p.reply_count + 1
-              : p.reply_count,
-      }));
+      acknowledgeFeedReply(target, olderTimelinePost);
       if (!samePage()) {
         pushToast(setToasts, t("feedback.postCreated"), { kind: "success" });
         return;

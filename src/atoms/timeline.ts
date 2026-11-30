@@ -10,7 +10,7 @@ import {
   logoutBusyAtom,
 } from "./auth.ts";
 import { pushToast, toastWriter } from "./toast.ts";
-import { toggleBookmark } from "./posts.ts";
+import { toggleBookmark, toggleLike, toggleRepost } from "./posts.ts";
 import { scopeQueryAtom } from "./scope.ts";
 import {
   timelinePostsAtom,
@@ -41,6 +41,8 @@ import {
   followingHeadWindowAtom,
   reconcileHeadAcknowledgements,
   markDeletedFeedPostAtom,
+  projectOptimisticFeedInteractionAtom,
+  acknowledgeFeedBookmarkAtom,
 } from "./feed-cache.ts";
 export {
   timelinePostsAtom,
@@ -85,6 +87,25 @@ import {
 export type HomeFeedTab = "all" | "following";
 export const homeFeedTabAtom = atom<HomeFeedTab>("all");
 
+export const toggleHomeFeedInteractionAtom = atom(
+  null,
+  (_get, set, kind: "like" | "repost", post: Post) => {
+    const toggle = kind === "like" ? toggleLike : toggleRepost;
+    return toggle(post, (update) =>
+      set(projectOptimisticFeedInteractionAtom, "home", update),
+    );
+  },
+);
+
+export const togglePostListLikeAtom = atom(
+  null,
+  (_get, set, post: Post, setLocalPosts: Parameters<typeof toggleLike>[1]) =>
+    toggleLike(post, (update) => {
+      setLocalPosts(update);
+      set(projectOptimisticFeedInteractionAtom, "post-list", update);
+    }),
+);
+
 // Keep both deletion entrypoints on the same success-only cache transition.
 // A refusal or missing ACK throws without registering a deletion or hiding rows.
 export const deleteTimelinePostAtom = atom(
@@ -118,22 +139,7 @@ export const settleTimelineBookmarkMutationAtom = atom(
       input.success,
     );
     if (result.markRead) set(acknowledgeBookmarkReadAtom, result.markRead);
-    if (result.publish) {
-      const change = result.publish;
-      for (const feed of [
-        timelinePostsAtom,
-        followingPostsAtom,
-        pendingNewPostsAtom,
-      ]) {
-        set(feed, (prev) =>
-          prev.map((post) =>
-            post.ap_id === change.apId
-              ? { ...post, bookmarked: change.bookmarked }
-              : post,
-          ),
-        );
-      }
-    }
+    if (result.publish) set(acknowledgeFeedBookmarkAtom, result.publish);
     return {
       current: result.current,
       applied: result.publish?.ticket === input.mutation.ticket,
@@ -194,8 +200,7 @@ export const toggleTimelineBookmarkAtom = atom(
               bindBookmarkReadMutation(get, set, interaction, mutation);
           }
           if (!mutation || !isBookmarkMutationCurrent(get, mutation)) return;
-          set(timelinePostsAtom, update);
-          set(followingPostsAtom, update);
+          set(projectOptimisticFeedInteractionAtom, "home", update);
         },
         () => {
           if (!mutation) return;
