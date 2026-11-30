@@ -88,6 +88,9 @@ type Harness = {
   heads: HeldResponse[];
   setPostResponder(responder: () => Promise<Response>): void;
   setDeleteResponder(responder: () => Promise<Response>): void;
+  setInteractionResponder(
+    responder: (url: URL, method: string) => Promise<Response>,
+  ): void;
   waitForHeads(count: number): Promise<void>;
   cleanup(): Promise<void>;
 };
@@ -102,6 +105,8 @@ async function fixture(): Promise<Harness> {
   const pending: Promise<Response>[] = [];
   let postResponder: (() => Promise<Response>) | null = null;
   let deleteResponder = async () => new Response(null);
+  let interactionResponder:
+    ((url: URL, method: string) => Promise<Response>) | undefined;
 
   Object.defineProperty(globalThis, "location", {
     configurable: true,
@@ -155,6 +160,11 @@ async function fixture(): Promise<Harness> {
         pending.push(request.promise);
         return request.promise;
       }
+      if (interactionResponder && /\/(like|repost)$/.test(url.pathname)) {
+        const response = interactionResponder(url, method);
+        pending.push(response);
+        return response;
+      }
       if (method === "DELETE") {
         const response = deleteResponder();
         pending.push(response);
@@ -186,6 +196,9 @@ async function fixture(): Promise<Harness> {
       },
       setDeleteResponder: (responder) => {
         deleteResponder = responder;
+      },
+      setInteractionResponder: (responder) => {
+        interactionResponder = responder;
       },
       waitForHeads: async (count) => {
         for (let i = 0; i < 30 && heads.length < count; i++)
@@ -1161,3 +1174,198 @@ for (const later of ["none", "other-object"] as const) {
     }
   });
 }
+
+for (const source of ["Home like", "Home repost", "post-list like"] as const) {
+  test(`${source} preserves its cache targets and rolls back a rejected write`, async () => {
+    const h = await fixture();
+    const held = deferred<Response>();
+    const op = source === "Home repost" ? "repost" : "like";
+    const flag = op === "repost" ? "reposted" : "liked";
+    const count = op === "repost" ? "announce_count" : "like_count";
+    const target = post("interaction-target", 8);
+    const boost: PostWithRepost = {
+      ...target,
+      repost_ap_id: objectId("interaction-boost"),
+      repost_published: "2026-01-09T00:00:00.000Z",
+      like_count: 5,
+      announce_count: 6,
+    };
+    const unrelated = post("interaction-unrelated", 7);
+    const rows = [boost, target, unrelated];
+    let local = [target];
+    const requests: string[] = [];
+    try {
+      h.setInteractionResponder((url, method) => {
+        requests.push(`${method} ${url.pathname}`);
+        return held.promise;
+      });
+      const { store, atoms } = h;
+      const unified = lane(h, "unified");
+      const following = lane(h, "following");
+      const loadedAt = Date.now();
+      for (const feed of [unified, following]) {
+        store.set(feed.posts, rows);
+        store.set(feed.loadedAt, loadedAt);
+        store.set(feed.cursor, "keep-cursor");
+      }
+      store.set(atoms.pendingNewPostsAtom, rows);
+      const changing =
+        source === "post-list like"
+          ? store.set(atoms.togglePostListLikeAtom, target, (update) => {
+              local = update(local);
+            })
+          : store.set(atoms.toggleHomeFeedInteractionAtom, op, target);
+      const delta = source === "post-list like" ? 0 : 1;
+      const checkRows = (visible: Post[], delta: number) => {
+        expect(visible.map(feedItemKey)).toEqual(rows.map(feedItemKey));
+        expect(visible.map((row) => row[count])).toEqual([
+          boost[count] + delta,
+          delta,
+          0,
+        ]);
+        expect(visible.map((row) => row[flag])).toEqual([
+          delta === 1,
+          delta === 1,
+          false,
+        ]);
+        expect(visible[2]).toBe(unrelated);
+      };
+      checkRows(store.get(unified.posts), 1);
+      checkRows(store.get(following.posts), delta);
+      expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+      if (source === "post-list like") expect(local[0]?.liked).toBe(true);
+
+      held.resolve(new Response("refused", { status: 503 }));
+      await expect(changing).rejects.toThrow();
+      expect(requests).toEqual([
+        `POST /api/posts/${encodeURIComponent(target.ap_id)}/${op}`,
+      ]);
+      checkRows(store.get(unified.posts), 0);
+      checkRows(store.get(following.posts), 0);
+      expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+      expect(local[0]?.liked).toBe(false);
+      for (const feed of [unified, following]) {
+        expect(store.get(feed.loadedAt)).toBe(loadedAt);
+        expect(store.get(feed.cursor)).toBe("keep-cursor");
+      }
+      expect(h.heads).toHaveLength(0);
+    } finally {
+      held.resolve(new Response(null));
+      await h.cleanup();
+    }
+  });
+}
+
+test("a late Detail acknowledgement preserves a changed unified row and its boost", async () => {
+  const h = await fixture();
+  try {
+    const { acknowledgeDetailInteractionAtom, getCachedTimelinePost } =
+      await import("./feed-cache.ts");
+    const { store, atoms } = h;
+    const target = post("detail-interaction", 8);
+    const boost: PostWithRepost = {
+      ...target,
+      repost_ap_id: objectId("detail-interaction-boost"),
+    };
+    const newer = { ...target, like_count: 10 };
+    const rows = [target, boost];
+    store.set(atoms.timelinePostsAtom, rows);
+    store.set(atoms.followingPostsAtom, rows);
+    store.set(atoms.pendingNewPostsAtom, rows);
+
+    const original = getCachedTimelinePost(store.get, target.ap_id);
+    expect(original).toBe(target);
+    const acknowledgeLike = (captured: Post | undefined) =>
+      store.set(
+        acknowledgeDetailInteractionAtom,
+        target.ap_id,
+        "like",
+        captured,
+        true,
+      );
+    store.set(atoms.timelinePostsAtom, [newer, boost]);
+    expect(acknowledgeLike(original)).toBe(true);
+    expect(store.get(atoms.timelinePostsAtom)[0]).toBe(newer);
+
+    expect(acknowledgeLike(newer)).toBe(false);
+    const updated = store.get(atoms.timelinePostsAtom)[0]!;
+    expect(updated).toEqual({ ...newer, liked: true, like_count: 11 });
+    expect(store.get(atoms.timelinePostsAtom)[1]).toBe(boost);
+    expect(acknowledgeLike(newer)).toBe(false);
+    expect(store.get(atoms.timelinePostsAtom)[0]).toBe(updated);
+    expect(store.get(atoms.followingPostsAtom)).toBe(rows);
+    expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a reply acknowledgement uses the Detail snapshot count for the older row", async () => {
+  const h = await fixture();
+  try {
+    const { acknowledgeFeedReplyAtom } = await import("./feed-cache.ts");
+    const { store, atoms } = h;
+    const oldParent = post("reply-parent", 8);
+    const detailParent = { ...oldParent, reply_count: 3 };
+    const newerBoost: PostWithRepost = {
+      ...detailParent,
+      reply_count: 5,
+      repost_ap_id: objectId("reply-parent-boost"),
+    };
+    const rows = [oldParent, newerBoost];
+    store.set(atoms.timelinePostsAtom, rows);
+    store.set(atoms.followingPostsAtom, rows);
+    store.set(atoms.pendingNewPostsAtom, rows);
+
+    store.set(acknowledgeFeedReplyAtom, detailParent, oldParent);
+    expect(store.get(atoms.timelinePostsAtom)).toEqual([
+      { ...oldParent, reply_count: 4 },
+      newerBoost,
+    ]);
+    expect(store.get(atoms.followingPostsAtom)).toBe(rows);
+    expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("Home edit and author moderation project into visible and staged rows", async () => {
+  const h = await fixture();
+  try {
+    const { acknowledgeFeedEditAtom, hideFeedAuthorAtom } =
+      await import("./feed-cache.ts");
+    const { store, atoms } = h;
+    const target = post("edit-target", 8, { liked: true, like_count: 3 });
+    const boost: PostWithRepost = {
+      ...target,
+      repost_ap_id: objectId("edit-boost"),
+    };
+    const unrelated = post("edit-unrelated", 7, {
+      author: { ...actor(), ap_id: `${origin}/ap/users/other` },
+    });
+    const feeds = [
+      atoms.timelinePostsAtom,
+      atoms.followingPostsAtom,
+      atoms.pendingNewPostsAtom,
+    ];
+    for (const feed of feeds) store.set(feed, [boost, target, unrelated]);
+    const edit = { content: "edited", summary: "content warning" };
+    store.set(acknowledgeFeedEditAtom, target.ap_id, edit);
+    for (const feed of feeds) {
+      const rows = store.get(feed);
+      expect(rows).toEqual([
+        { ...boost, ...edit },
+        { ...target, ...edit },
+        unrelated,
+      ]);
+      expect(rows[2]).toBe(unrelated);
+    }
+    store.set(hideFeedAuthorAtom, target.author.ap_id);
+    for (const feed of feeds) {
+      expect(store.get(feed)).toHaveLength(1);
+      expect(store.get(feed)[0]).toBe(unrelated);
+    }
+  } finally {
+    await h.cleanup();
+  }
+});

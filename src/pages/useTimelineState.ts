@@ -14,6 +14,7 @@ import {
   storyViewerActorIndexAtom,
 } from "../atoms/stories.ts";
 import {
+  toggleHomeFeedInteractionAtom,
   toggleTimelineBookmarkAtom,
   applyNewPostsAtom,
   checkNewPostsAtom,
@@ -42,14 +43,20 @@ import {
   timelineScrollTopAtom,
   type HomeFeedTab,
 } from "../atoms/timeline.ts";
-import { toggleLike, toggleRepost } from "../atoms/posts.ts";
+import {
+  acknowledgeFeedEditAtom,
+  hideFeedAuthorAtom,
+} from "../atoms/feed-cache.ts";
 import { editPost, blockUser, muteUser, reportContent } from "../lib/api.ts";
 import type { ActorStories, Post } from "../types/index.ts";
 
 export function useTimelineState() {
   const t = useAtomValue(tAtom);
   const currentActor = useAtomValue(actorAtom);
+  const toggleHomeFeedInteraction = useSetAtom(toggleHomeFeedInteractionAtom);
   const toggleTimelineBookmark = useSetAtom(toggleTimelineBookmarkAtom);
+  const acknowledgeFeedEdit = useSetAtom(acknowledgeFeedEditAtom);
+  const hideFeedAuthor = useSetAtom(hideFeedAuthorAtom);
   const setToasts = useSetAtom(toastsAtom);
   const toastError = (key: Parameters<ReturnType<typeof t>>[0]) =>
     pushToast(setToasts, t()(key), { kind: "error" });
@@ -62,7 +69,6 @@ export function useTimelineState() {
 
   // State atoms — unified ("all") feed
   const [allPosts, setAllPosts] = useAtom(timelinePostsAtom);
-  const setPendingNewPosts = useSetAtom(pendingNewPostsAtom);
   const scopeQuery = useAtomValue(scopeQueryAtom);
   const allLoading = useAtomValue(timelineLoadingAtom);
   const allLoadingMore = useAtomValue(timelineLoadingMoreAtom);
@@ -71,7 +77,7 @@ export function useTimelineState() {
   const allLoadError = useAtomValue(timelineLoadErrorAtom);
 
   // State atoms — following feed (independent page/cursor/scroll state)
-  const [followingPosts, setFollowingPosts] = useAtom(followingPostsAtom);
+  const followingPosts = useAtomValue(followingPostsAtom);
   const followingLoading = useAtomValue(followingLoadingAtom);
   const followingLoadingMore = useAtomValue(followingLoadingMoreAtom);
   const followingHasMore = useAtomValue(followingHasMoreAtom);
@@ -100,14 +106,6 @@ export function useTimelineState() {
     activeTab() === "following" ? followingHasMore() : allHasMore();
   const loadError = () =>
     activeTab() === "following" ? followingLoadError() : allLoadError();
-
-  // Feed mutations (like/delete/edit/mute/...) must land in BOTH tabs' lists —
-  // a post can be visible in each — plus the staged new-posts buffer where the
-  // existing call sites already did.
-  const setBothFeeds = (fn: (prev: Post[]) => Post[]) => {
-    setAllPosts(fn);
-    setFollowingPosts(fn);
-  };
 
   // Story state
   const actorStories = useAtomValue(actorStoriesAtom);
@@ -348,9 +346,9 @@ export function useTimelineState() {
   };
 
   // Post interactions using shared helpers
-  const handleLike = async (post: Parameters<typeof toggleLike>[0]) => {
+  const handleLike = async (post: Post) => {
     try {
-      await toggleLike(post, setBothFeeds);
+      await toggleHomeFeedInteraction("like", post);
     } catch (e) {
       console.error("Failed to toggle like:", e);
       toastError("common.error");
@@ -369,9 +367,9 @@ export function useTimelineState() {
     }
   };
 
-  const handleRepost = async (post: Parameters<typeof toggleRepost>[0]) => {
+  const handleRepost = async (post: Post) => {
     try {
-      await toggleRepost(post, setBothFeeds);
+      await toggleHomeFeedInteraction("repost", post);
     } catch (e) {
       console.error("Failed to toggle repost:", e);
       toastError("common.error");
@@ -409,12 +407,7 @@ export function useTimelineState() {
     setSavingEdit(true);
     try {
       const updated = await editPost(target.ap_id, data);
-      const apply = (p: Post) =>
-        p.ap_id === target.ap_id
-          ? { ...p, content: updated.content, summary: updated.summary }
-          : p;
-      setBothFeeds((prev) => prev.map(apply));
-      setPendingNewPosts((prev) => prev.map(apply));
+      acknowledgeFeedEdit(target.ap_id, updated);
       setEditingPost(null);
       pushToast(setToasts, t()("feedback.postEdited"), { kind: "success" });
     } catch (e) {
@@ -425,20 +418,10 @@ export function useTimelineState() {
     }
   };
 
-  // Mute/block an author and drop all of their posts — from the live timeline AND
-  // the staged "new posts" buffer (otherwise a muted author's already-fetched
-  // posts re-enter the feed when the user taps "show new posts").
-  const dropAuthorPosts = (authorApId: string) => {
-    setBothFeeds((prev) => prev.filter((p) => p.author.ap_id !== authorApId));
-    setPendingNewPosts((prev) =>
-      prev.filter((p) => p.author.ap_id !== authorApId),
-    );
-  };
-
   const handleMute = async (post: Post) => {
     try {
       await muteUser(post.author.ap_id);
-      dropAuthorPosts(post.author.ap_id);
+      hideFeedAuthor(post.author.ap_id);
       pushToast(setToasts, t()("feedback.muted"), { kind: "success" });
     } catch (e) {
       console.error("Failed to mute user:", e);
@@ -449,7 +432,7 @@ export function useTimelineState() {
   const handleBlock = async (post: Post) => {
     try {
       await blockUser(post.author.ap_id);
-      dropAuthorPosts(post.author.ap_id);
+      hideFeedAuthor(post.author.ap_id);
       pushToast(setToasts, t()("feedback.blocked"), { kind: "success" });
     } catch (e) {
       console.error("Failed to block user:", e);
