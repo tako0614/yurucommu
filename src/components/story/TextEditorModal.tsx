@@ -9,7 +9,7 @@
  */
 
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { FONTS } from "../../lib/story-canvas.ts";
+import { FONTS } from "./composer/canvas/story-canvas-model.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import type { TranslationKey } from "../../lib/i18n.tsx";
 import { useDialog } from "../../lib/useDialog.ts";

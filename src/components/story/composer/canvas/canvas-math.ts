@@ -10,7 +10,7 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   type Layer,
-} from "../../../../lib/story-canvas-model.ts";
+} from "./story-canvas-model.ts";
 
 // Snap guide types
 export interface SnapGuide {
@@ -19,10 +19,10 @@ export interface SnapGuide {
 }
 
 // Snap threshold in canvas coordinates
-export const SNAP_THRESHOLD = 20;
+const SNAP_THRESHOLD = 20;
 
 // Snap positions (relative to canvas)
-export const SNAP_POSITIONS = {
+const SNAP_POSITIONS = {
   centerX: CANVAS_WIDTH / 2,
   centerY: CANVAS_HEIGHT / 2,
   left: 60,
@@ -32,7 +32,7 @@ export const SNAP_POSITIONS = {
 };
 
 /** Touch info result */
-export interface TouchInfo {
+interface TouchInfo {
   center: { x: number; y: number };
   distance: number;
   angle: number;

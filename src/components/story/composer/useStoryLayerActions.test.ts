@@ -3,8 +3,8 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   type Layer,
-  type StoryCanvas,
-} from "../../../lib/story-canvas.ts";
+} from "./canvas/story-canvas-model.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import {
   computeMovedLayerPosition,
   computeResizedLayerBounds,

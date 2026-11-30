@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import type { Layer } from "../../../lib/story-canvas.ts";
+import type { Layer } from "./canvas/story-canvas-model.ts";
 import { useI18n } from "../../../lib/i18n.tsx";
 
 interface StoryComposerSelectionToolbarProps {

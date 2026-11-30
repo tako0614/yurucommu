@@ -1,9 +1,12 @@
 import { onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
-import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import type { InteractionMode } from "./canvas/useCanvasInteraction.ts";
-import { routesToCanvas, stageCanvasPoint } from "./storyStageHit.ts";
+import {
+  routesToCanvas,
+  stageCanvasPoint,
+} from "./canvas/story-canvas-transforms.ts";
 
 interface VideoGestureHandlers {
   handlePointerDown: JSX.EventHandler<HTMLDivElement, PointerEvent>;

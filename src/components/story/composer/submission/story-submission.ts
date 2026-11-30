@@ -1,5 +1,5 @@
 import type { StoryOverlay } from "../../../../types/index.ts";
-import type { VideoTransform } from "../../../../lib/ffmpeg.ts";
+import type { StoryVideoTransform } from "../video/story-video.ts";
 
 export interface StorySubmissionDraft {
   caption?: string;
@@ -21,7 +21,7 @@ export function captureStorySubmission(draft: StorySubmissionDraft) {
   for (const content of text) duration += Math.ceil(content.length / 20);
   for (const overlay of overlays)
     duration += overlay.type === "Question" ? 4 : 2;
-  const transform: VideoTransform = {
+  const transform: StoryVideoTransform = {
     scale: draft.videoScale,
     position: { ...draft.videoPosition },
     rotation: draft.videoRotation,

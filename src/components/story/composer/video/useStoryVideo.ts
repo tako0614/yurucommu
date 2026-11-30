@@ -2,14 +2,11 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import type {
   BackgroundFill,
   BackgroundLayer,
-  StoryCanvas,
-} from "../../../lib/story-canvas.ts";
-import {
-  getVideoDuration,
-  initFFmpeg,
-  isVideoFile,
-} from "../../../lib/ffmpeg.ts";
-import { useI18n } from "../../../lib/i18n.tsx";
+} from "../canvas/story-canvas-model.ts";
+import type { StoryCanvas } from "../canvas/story-canvas.ts";
+import { initFFmpeg } from "./ffmpeg.ts";
+import { getVideoDuration } from "./story-video.ts";
+import { useI18n } from "../../../../lib/i18n.tsx";
 
 interface UseStoryVideoOptions {
   storyCanvas: StoryCanvas | null;
@@ -90,7 +87,7 @@ export function useStoryVideo(opts: UseStoryVideoOptions) {
     const canvas = opts.storyCanvas;
     if (!file || !canvas) return;
 
-    if (!isVideoFile(file)) {
+    if (!file.type.startsWith("video/")) {
       opts.setError(t("story.selectVideoFile"));
       return;
     }

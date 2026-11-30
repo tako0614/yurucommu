@@ -2,8 +2,8 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   type Layer,
-  type StoryCanvas,
-} from "../../../lib/story-canvas.ts";
+} from "./canvas/story-canvas-model.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 
 export const LAYER_MIN_SIZE = 50;
 export const LAYER_MAX_WIDTH = CANVAS_WIDTH * 2;

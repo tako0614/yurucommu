@@ -97,3 +97,36 @@ export interface DrawingPath {
 // Union type for all layers
 export type Layer =
   BackgroundLayer | MediaLayer | TextLayer | StickerLayer | DrawingLayer;
+
+export const FONTS = [
+  {
+    id: "sans",
+    name: "story.fontGothic",
+    family: '"Hiragino Sans", "Noto Sans JP", sans-serif',
+  },
+  {
+    id: "serif",
+    name: "story.fontMincho",
+    family: '"Hiragino Mincho ProN", "Noto Serif JP", serif',
+  },
+  {
+    id: "rounded",
+    name: "story.fontRounded",
+    family: '"Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", sans-serif',
+  },
+  {
+    id: "handwriting",
+    name: "story.fontHandwriting",
+    family: '"Zen Kurenaido", "Klee One", cursive',
+  },
+  {
+    id: "pop",
+    name: "story.fontPop",
+    family: '"Kosugi Maru", "M PLUS Rounded 1c", sans-serif',
+  },
+  {
+    id: "mono",
+    name: "story.fontMono",
+    family: '"Source Code Pro", "Noto Sans Mono", monospace',
+  },
+];

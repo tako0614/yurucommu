@@ -1,14 +1,13 @@
 // FFmpeg utility for Story composition
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas-model.ts";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../canvas/story-canvas-model.ts";
 import { FFmpegError } from "./ffmpeg-error.ts";
 import {
   getVideoDuration,
   STORY_VIDEO_DURATION_LIMIT,
-} from "./story-video-duration.ts";
-
-export { FFmpegError, getVideoDuration };
+  type StoryVideoTransform,
+} from "./story-video.ts";
 
 // Timeout constants
 const FFMPEG_EXPORT_TIMEOUT = 240000; // One deadline for the entire export
@@ -133,21 +132,6 @@ function getExtensionFromMimeType(mimeType: string): string {
   return mimeToExt[mimeType] || "mp4";
 }
 
-// Check if file is video
-export function isVideoFile(file: File): boolean {
-  return file.type.startsWith("video/");
-}
-
-/**
- * Video transform parameters
- */
-export interface VideoTransform {
-  scale: number;
-  position: { x: number; y: number };
-  rotation: number; // Rotation in degrees
-  displayScale: number; // The scale factor from canvas to display
-}
-
 /**
  * Export Canvas + Video to MP4 through FFmpeg
  * Canvas is overlaid on top of video
@@ -156,7 +140,7 @@ export async function exportCanvasWithVideo(
   canvas: HTMLCanvasElement,
   videoFile: File,
   onProgress?: (progress: number) => void,
-  videoTransform?: VideoTransform,
+  videoTransform?: StoryVideoTransform,
   signal?: AbortSignal,
 ): Promise<{ blob: Blob; duration: number }> {
   // Acquire the lease before the first await, including shared initialization.

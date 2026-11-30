@@ -7,7 +7,7 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../../../atoms/auth.ts";
-import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import {
   createStory,
   maxImageFileSize,
@@ -29,7 +29,8 @@ import {
   captureStorySubmission,
   type StorySubmissionDraft,
 } from "./submission/story-submission.ts";
-import { exportCanvasWithVideo, FFmpegError } from "../../../lib/ffmpeg.ts";
+import { FFmpegError } from "./video/ffmpeg-error.ts";
+import { exportCanvasWithVideo } from "./video/ffmpeg.ts";
 
 interface UseStoryPostOptions {
   actorApId: string;

@@ -1,7 +1,7 @@
 import { assertEquals } from "#test/assert";
 import { test } from "bun:test";
-import type { Layer } from "../../../lib/story-canvas.ts";
-import { routesToCanvas, stageCanvasPoint } from "./storyStageHit.ts";
+import type { Layer } from "./story-canvas-model.ts";
+import { routesToCanvas, stageCanvasPoint } from "./story-canvas-transforms.ts";
 
 const rect = { left: 20, top: 30, width: 540 };
 

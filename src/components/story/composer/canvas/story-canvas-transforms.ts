@@ -1,10 +1,14 @@
 /**
  * Story Canvas Transform Utilities
  *
- * Hit testing, coordinate transformation, and bounding box calculations.
+ * Hit testing, stage event routing, and selection bounds.
  */
 
-import type { Layer } from "./story-canvas-model.ts";
+import { CANVAS_WIDTH, type Layer } from "./story-canvas-model.ts";
+
+function isInteractiveLayer(layer: Layer): boolean {
+  return layer.visible && !layer.locked && layer.type !== "background";
+}
 
 // ---------------------------------------------------------------------------
 // Hit testing
@@ -13,7 +17,7 @@ import type { Layer } from "./story-canvas-model.ts";
 /**
  * Check if a point (px, py) is inside a layer, accounting for rotation.
  */
-export function isPointInLayer(px: number, py: number, layer: Layer): boolean {
+function isPointInLayer(px: number, py: number, layer: Layer): boolean {
   // Transform point to layer's local coordinate system
   const cx = layer.x + layer.width / 2;
   const cy = layer.y + layer.height / 2;
@@ -44,7 +48,7 @@ export function isPointInLayer(px: number, py: number, layer: Layer): boolean {
 export function hitTest(layers: Layer[], x: number, y: number): Layer | null {
   // Check layers from top to bottom (reverse zIndex order)
   const sortedLayers = [...layers]
-    .filter((l) => l.visible && !l.locked && l.type !== "background")
+    .filter(isInteractiveLayer)
     .sort((a, b) => b.zIndex - a.zIndex);
 
   for (const layer of sortedLayers) {
@@ -84,4 +88,67 @@ export function getLayerCorners(layer: Layer): { x: number; y: number }[] {
     x: cx + c.x * cos - c.y * sin,
     y: cy + c.x * sin + c.y * cos,
   }));
+}
+
+type StageRect = Pick<DOMRect, "left" | "top" | "width">;
+
+// The stage uses its width for both axes, matching the 9:16 canvas mapping.
+export function stageCanvasPoint(
+  clientX: number,
+  clientY: number,
+  rect: StageRect,
+) {
+  const scale = CANVAS_WIDTH / rect.width;
+  return {
+    x: (clientX - rect.left) * scale,
+    y: (clientY - rect.top) * scale,
+  };
+}
+
+function nearStroke(
+  layer: Extract<Layer, { type: "drawing" }>,
+  x: number,
+  y: number,
+) {
+  const px = x - layer.x;
+  const py = y - layer.y;
+  return layer.paths.some((path) => {
+    // A click without a move stores one point, which is never drawn.
+    if (path.points.length < 2) return false;
+    const reach = path.width / 2 + 24;
+    return path.points.some((point, i) => {
+      const prev = path.points[i - 1] ?? point;
+      const dx = point.x - prev.x;
+      const dy = point.y - prev.y;
+      const lengthSq = dx * dx + dy * dy;
+      const t = lengthSq
+        ? Math.max(
+            0,
+            Math.min(1, ((px - prev.x) * dx + (py - prev.y) * dy) / lengthSq),
+          )
+        : 0;
+      return (
+        Math.hypot(px - (prev.x + t * dx), py - (prev.y + t * dy)) <= reach
+      );
+    });
+  });
+}
+
+export function routesToCanvas(
+  mode: "select" | "draw",
+  layers: Layer[] | null,
+  rect: StageRect | null,
+  clientX: number,
+  clientY: number,
+): boolean {
+  if (mode === "draw") return true;
+  if (!layers || !rect) return false;
+  const { x, y } = stageCanvasPoint(clientX, clientY, rect);
+  return layers
+    .filter(isInteractiveLayer)
+    .some((layer) =>
+      layer.type === "drawing"
+        ? nearStroke(layer, x, y)
+        : isPointInLayer(x, y, layer),
+    );
 }

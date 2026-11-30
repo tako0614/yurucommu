@@ -1,5 +1,5 @@
 import { createEffect, onCleanup } from "solid-js";
-import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import { useI18n } from "../../../lib/i18n.tsx";
 
 // File size limit
