@@ -28,6 +28,18 @@ not upload anything. The publishing authority must serve those exact bytes
 at the listed URLs within the selected Host's permitted artifact origins.
 Each manifest and file has its own SHA-256.
 
+For a release handoff, add `--publication-inventory` after the HTTPS directory
+argument and save stdout beside the artifact directory. The inventory carries
+the exact Form URLs, the same two `artifacts` descriptors, and the complete
+ordered file list. Each file gives its relative path, destination HTTPS URL,
+media type, byte size, and SHA-256. The payloads precede their manifests so the
+release owner can use the same list for publication and byte readback. Pass
+only `{ artifacts }` to OpenTofu.
+
+The release owner records the build commit and checks the bytes at their final
+URLs in the selected Host's allowed namespace. This v2 handoff is separate
+from the existing three-asset Yurucommu Worker Release.
+
 The SQL comes from the locked portable schema. The v2 output omits the two
 D1-specific foreign-key deferral statements in migrations 0003 and 0011
 because the v2 Migration Application owns the transaction and excludes
