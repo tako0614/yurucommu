@@ -30,6 +30,29 @@ Each manifest and file has its own SHA-256.
 The v2 build uses `deploy/takoform-v2/.generated/`, so it can run in the same
 checkout as the ordinary Worker build in `dist/`.
 
+## Prepare a private Takosumi QA source
+
+From the same frozen checkout, create an overlay and apply it to a fresh,
+private copy of that commit's tracked source. Both output directories below
+must be new, and their parent directory must be private.
+
+```sh
+bun scripts/prepare-takoform-v2-qa-source.ts /path/to/qa-overlay \
+  > /path/to/qa-source-inventory.json
+mkdir -m 700 /path/to/qa-source
+git archive HEAD | tar -x -C /path/to/qa-source
+cp -R /path/to/qa-overlay/. /path/to/qa-source/
+```
+
+The inventory records the three overlay paths and their SHA-256 digests. The
+private source adds `deploy/takoform-v2` as a selectable module alongside the
+three released modules. Select that path and provide the `artifacts` value from
+the reviewed artifact inventory or `yurucommu-v2.tfvars.json` at install
+review. Keep the source copy private. The selected Host and Accounts owners
+supply the endpoint reservation and private inputs described below.
+
+## Artifact publication handoff
+
 For a release handoff, add `--publication-inventory` after the HTTPS directory
 argument and save stdout beside the artifact directory. The inventory carries
 the exact Form URLs, the same two `artifacts` descriptors, and the complete
