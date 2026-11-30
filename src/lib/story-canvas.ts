@@ -268,6 +268,17 @@ export class StoryCanvas {
     return this.canvas;
   }
 
+  // Freeze the pixels already rendered for export without reading later edits.
+  snapshotRenderedCanvas(): HTMLCanvasElement {
+    const copy = document.createElement("canvas");
+    copy.width = this.canvas.width;
+    copy.height = this.canvas.height;
+    const context = copy.getContext("2d");
+    if (!context) throw new Error("Failed to capture story canvas");
+    context.drawImage(this.canvas, 0, 0);
+    return copy;
+  }
+
   // Get all layers
   getLayers(): Layer[] {
     return [...this.layers];

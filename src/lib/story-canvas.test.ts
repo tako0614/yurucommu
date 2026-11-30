@@ -1,5 +1,5 @@
 import { assertEquals } from "#test/assert";
-import { expectTypeOf, test } from "bun:test";
+import { expect, expectTypeOf, test } from "bun:test";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -33,6 +33,66 @@ test("StoryCanvas renders the background and hit-tests an added layer", async ()
 
   const sticker = story.addLayer(story.createStickerLayer("⭐", true));
   assertEquals(story.hitTest(sticker.x + 75, sticker.y + 75)?.id, sticker.id);
+});
+
+test("StoryCanvas snapshots rendered pixels independently and reports a missing copy context", () => {
+  let sourcePixels = 7;
+  let capturedPixels = -1;
+  let draws = 0;
+  let renders = 0;
+  const source = {
+    getContext: () => ({ clearRect: () => renders++ }),
+  } as unknown as HTMLCanvasElement;
+  const story = new StoryCanvas(source);
+  const copy = {
+    width: 0,
+    height: 0,
+    getContext: () => ({
+      drawImage: (image: HTMLCanvasElement, x: number, y: number) => {
+        expect(image).toBe(source);
+        expect([x, y]).toEqual([0, 0]);
+        capturedPixels = sourcePixels;
+        draws++;
+      },
+    }),
+  } as unknown as HTMLCanvasElement;
+  const originalDocument = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "document",
+  );
+  let nextCopy: HTMLCanvasElement = copy;
+  const created: string[] = [];
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      createElement: (tag: string) => {
+        created.push(tag);
+        return nextCopy;
+      },
+    },
+  });
+  try {
+    expect(story.snapshotRenderedCanvas()).toBe(copy);
+    expect([copy.width, copy.height]).toEqual([source.width, source.height]);
+    expect(created).toEqual(["canvas"]);
+    expect(draws).toBe(1);
+    sourcePixels = 9;
+    expect(capturedPixels).toBe(7);
+    expect(renders).toBe(0);
+
+    nextCopy = {
+      getContext: () => null,
+    } as unknown as HTMLCanvasElement;
+    expect(() => story.snapshotRenderedCanvas()).toThrow(
+      "Failed to capture story canvas",
+    );
+    expect(created).toEqual(["canvas", "canvas"]);
+    expect(renders).toBe(0);
+  } finally {
+    if (originalDocument)
+      Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });
 
 test("StoryCanvas layer writes require the fields for their variant", () => {

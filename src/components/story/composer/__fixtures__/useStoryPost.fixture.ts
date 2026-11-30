@@ -3,7 +3,7 @@
 // replacing modules in the rest of the portable test process.
 import assert from "node:assert/strict";
 import type { Actor } from "../../../../types/index.ts";
-import type { StoryCanvas } from "../../../../lib/story-canvas.ts";
+import { StoryCanvas } from "../../../../lib/story-canvas.ts";
 
 const origin = "https://story.example";
 const values = new Map<string, string>();
@@ -19,13 +19,18 @@ Object.defineProperties(globalThis, {
   sessionStorage: { value: storage },
   document: {
     value: {
-      createElement: () => ({
-        width: 0,
-        height: 0,
-        getContext: () => ({ drawImage: () => {} }),
-        toBlob: (callback: BlobCallback) =>
-          callback(new Blob(["rendered fixture"], { type: "image/jpeg" })),
-      }),
+      createElement: () => {
+        order.push("snapshot");
+        snapshotCount++;
+        return {
+          width: 0,
+          height: 0,
+          getContext: () =>
+            scenario === "snapshot-failure" ? null : { drawImage: () => {} },
+          toBlob: (callback: BlobCallback) =>
+            callback(new Blob(["rendered fixture"], { type: "image/jpeg" })),
+        };
+      },
     },
   },
 });
@@ -124,19 +129,19 @@ let renderCount = 0;
 let error: string | null = null;
 let draftCaption = "scope regression";
 const order: string[] = [];
+let snapshotCount = 0;
 let dispose!: () => void;
 let actions!: ReturnType<typeof useStoryPost>;
-const storyCanvas = {
-  getLayers: () => [],
-  render: () => {
-    renderCount++;
-    order.push("render");
-    return scenario === "server-during-render" || scenario === "double-submit"
-      ? renderGate.promise
-      : Promise.resolve();
-  },
-  getCanvas: () => ({ width: 20, height: 30 }),
-} as unknown as StoryCanvas;
+const storyCanvas = new StoryCanvas({
+  getContext: () => ({}),
+} as unknown as HTMLCanvasElement);
+storyCanvas.render = () => {
+  renderCount++;
+  order.push("render");
+  return scenario === "server-during-render" || scenario === "double-submit"
+    ? renderGate.promise
+    : Promise.resolve();
+};
 const attempt = () => ({
   busy: () => scenario === "busy",
   videoFile: () =>
@@ -214,7 +219,8 @@ try {
         requests.map((r) => r.path),
         ["/api/media/upload", "/api/stories"],
       );
-      assert.deepEqual(order, ["commit", "capture", "render"]);
+      assert.deepEqual(order, ["commit", "capture", "render", "snapshot"]);
+      assert.equal(snapshotCount, 1);
       if (scenario === "capture-order")
         assert.equal(storyPayloads[0]?.caption, "after gesture commit");
       await actions.handlePost(attempt());
@@ -239,6 +245,7 @@ try {
         ["/api/media/upload", "/api/stories"],
       );
       assert.equal(acknowledged, 1);
+      assert.equal(snapshotCount, 1);
     } else if (scenario === "rejected-retry") {
       await actions.handlePost(attempt());
       assert.equal(actions.recovery().record?.status, "rejected");
@@ -255,13 +262,35 @@ try {
       assert.deepEqual(storyPayloads[1], storyPayloads[0]);
       assert.equal(actions.recovery().record?.status, "confirmed");
       assert.equal(acknowledged, 1);
-      assert.deepEqual(order, ["commit", "capture", "render", "retry-commit"]);
+      assert.deepEqual(order, [
+        "commit",
+        "capture",
+        "render",
+        "snapshot",
+        "retry-commit",
+      ]);
     } else if (scenario === "server-during-render") {
       const posting = actions.handlePost(attempt());
       serverOrigin = "https://other.example";
       renderGate.resolve();
       await posting;
       assert.equal(actions.identityChanged(), true);
+      assert.equal(snapshotCount, 0);
+      assert.equal(requests.length, 0);
+    } else if (scenario === "snapshot-failure") {
+      const reported: unknown[][] = [];
+      const priorConsoleError = console.error;
+      console.error = (...args) => reported.push(args);
+      try {
+        await actions.handlePost(attempt());
+      } finally {
+        console.error = priorConsoleError;
+      }
+      assert.deepEqual(order, ["commit", "capture", "render", "snapshot"]);
+      assert.equal(snapshotCount, 1);
+      assert.equal(actions.posting(), false);
+      assert.match(error ?? "", /Failed to capture story canvas/);
+      assert.equal(reported[0]?.[0], "Failed to create story:");
       assert.equal(requests.length, 0);
     } else if (scenario.endsWith("during-upload")) {
       const posting = actions.handlePost(attempt());

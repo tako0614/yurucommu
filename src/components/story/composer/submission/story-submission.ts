@@ -36,14 +36,3 @@ export function captureStorySubmission(draft: StorySubmissionDraft) {
     imageDuration: Math.max(3, Math.min(15, duration)),
   };
 }
-
-/** FFmpeg and image encoding must not read the live preview canvas later. */
-export function copyStorySubmissionCanvas(source: HTMLCanvasElement) {
-  const copy = document.createElement("canvas");
-  copy.width = source.width;
-  copy.height = source.height;
-  const context = copy.getContext("2d");
-  if (!context) throw new Error("Failed to capture story canvas");
-  context.drawImage(source, 0, 0);
-  return copy;
-}
