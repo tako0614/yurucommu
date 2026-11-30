@@ -32,16 +32,26 @@ checkout as the ordinary Worker build in `dist/`.
 
 ## Prepare a private Takosumi QA source
 
-From the same frozen checkout, create an overlay and apply it to a fresh,
-private copy of that commit's tracked source. Both output directories below
-must be new, and their parent directory must be private.
+From the same clean, frozen checkout, create an overlay and apply it to a
+private copy of the selected commit's tracked source. Start with a new
+directory under a private parent. If preparation fails, discard that output
+and start with a fresh directory.
 
-```sh
-bun scripts/prepare-takoform-v2-qa-source.ts /path/to/qa-overlay \
-  > /path/to/qa-source-inventory.json
-mkdir -m 700 /path/to/qa-source
-git archive HEAD | tar -x -C /path/to/qa-source
-cp -R /path/to/qa-overlay/. /path/to/qa-source/
+```bash
+(
+  set -euo pipefail
+  set -o noclobber
+  umask 077
+  qa=/path/to/new-qa-directory
+  commit=$(git rev-parse HEAD)
+  test -z "$(git status --porcelain)"
+  mkdir -m 700 "$qa"
+  bun scripts/prepare-takoform-v2-qa-source.ts "$qa/overlay" \
+    > "$qa/source-inventory.json"
+  mkdir -m 700 "$qa/source"
+  git archive "$commit" | tar -x -C "$qa/source"
+  cp -R "$qa/overlay/." "$qa/source/"
+)
 ```
 
 The inventory records the three overlay paths and their SHA-256 digests. The
