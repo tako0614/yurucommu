@@ -4,7 +4,6 @@ import {
   createMemo,
   createSignal,
   For,
-  on,
   onCleanup,
   Show,
 } from "solid-js";
@@ -25,10 +24,7 @@ import { renderStoryOverlay } from "./viewer/StoryViewerOverlays.tsx";
 import { StoryViewerProgress } from "./viewer/StoryViewerProgress.tsx";
 import { StoryInsightsSheet } from "./viewer/StoryInsightsSheet.tsx";
 import { useStorySocialActions } from "./viewer/useStorySocialActions.ts";
-import {
-  parseStoryDuration,
-  previousStoryPosition,
-} from "./viewer/storyViewerUtils.ts";
+import { useStoryPlayback } from "./viewer/useStoryPlayback.ts";
 
 interface StoryViewerProps {
   actorStories: ActorStories[];
@@ -38,9 +34,6 @@ interface StoryViewerProps {
   onClose: () => void;
 }
 
-// How long a video may sit un-ready (never reaching loadedmetadata) before the
-// watchdog advances past it, so a stalled/broken video can't freeze the viewer.
-const VIDEO_STALL_TIMEOUT_MS = 8000;
 export function StoryViewer(props: StoryViewerProps) {
   const { t, language } = useI18n();
   const [localActorStories, setLocalActorStories] = createSignal(
@@ -50,18 +43,10 @@ export function StoryViewer(props: StoryViewerProps) {
   const [storyIndex, setStoryIndex] = createSignal(
     props.initialStoryIndex ?? 0,
   );
-  const [progress, setProgress] = createSignal(0);
-  const [isPaused, setIsPaused] = createSignal(false);
-  let isPausedRef = false;
   const [containerSize, setContainerSize] = createSignal({
     width: 0,
     height: 0,
   });
-  // Bumped on every video progress event (canplay/timeupdate). The stall
-  // watchdog depends on it so genuine-but-slow playback resets the timer
-  // instead of being cut off.
-  const [videoActivityTick, setVideoActivityTick] = createSignal(0);
-  const [mediaError, setMediaError] = createSignal(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = createSignal(false);
   const [showInsights, setShowInsights] = createSignal(false);
   const [isMuted, setIsMuted] = createSignal(true);
@@ -72,9 +57,6 @@ export function StoryViewer(props: StoryViewerProps) {
   });
   let containerRef!: HTMLDivElement;
   let storyContainerRef!: HTMLDivElement;
-  let videoRef: HTMLVideoElement | undefined;
-  let timerRef: ReturnType<typeof setTimeout> | null = null;
-  let progressTimerRef: ReturnType<typeof setInterval> | null = null;
 
   const currentActorStories = createMemo(
     () => localActorStories()[actorIndex()],
@@ -163,174 +145,18 @@ export function StoryViewer(props: StoryViewerProps) {
     }
   });
 
-  // Reset media states when story changes
-  createEffect(() => {
-    // Track both indices
-    actorIndex();
-    storyIndex();
-    setMediaError(false);
-    setVideoActivityTick(0);
-    setShowDeleteConfirm(false);
-  });
-
-  // Check if current story is a video
-  const isVideo = createMemo(
-    () => currentStory()?.attachment?.mediaType?.startsWith("video/") ?? false,
-  );
-
-  // Keep ref in sync with state for use in interval callback, and drive the
-  // current video's playback from the pause state (hold-to-pause). Without this
-  // a held video would keep playing and progress would keep advancing.
-  createEffect(() => {
-    const paused = isPaused();
-    isPausedRef = paused;
-    if (isVideo() && videoRef) {
-      if (paused) {
-        videoRef.pause();
-      } else {
-        videoRef.play().catch(() => setMediaError(true));
-      }
-    }
-  });
-
-  // Navigation functions
-  const goNext = () => {
-    const cas = currentActorStories();
-    if (!cas?.stories) return;
-
-    const currentStoriesLen = cas.stories.length;
-
-    // Next story from same user
-    if (storyIndex() < currentStoriesLen - 1) {
-      setStoryIndex(storyIndex() + 1);
-      return;
-    }
-
-    // Next user. Both indices move in one batch: one at a time, the viewer
-    // briefly showed (or recorded a view of) a story that was not the target,
-    // or an out-of-range one that remounted the dialog.
-    if (actorIndex() < localActorStories().length - 1) {
-      batch(() => {
-        setActorIndex(actorIndex() + 1);
-        setStoryIndex(0);
-      });
-      return;
-    }
-
-    // End of all stories
-    props.onClose();
-  };
-
-  // The previous story in this person's set, else the previous person's last
-  // story, else restart this one. The position is worked out before the
-  // index moves: reading the previous person after moving it looked one
-  // person further back, which from the second person threw
-  // (undefined.stories) and left the story index unset.
-  const goPrev = () => {
-    const prev = previousStoryPosition(
-      localActorStories().map((a) => a.stories?.length ?? 0),
-      actorIndex(),
-      storyIndex(),
-    );
-    if (!prev) {
-      // Restart: setProgress(0) alone was overwritten by the running timer's
-      // next tick, which kept its elapsed time.
-      setProgress(0);
-      if (isVideo() && videoRef) videoRef.currentTime = 0;
-      else startTimer();
-      return;
-    }
-    batch(() => {
-      setActorIndex(prev.actorIndex);
-      setStoryIndex(prev.storyIndex);
-    });
-  };
-
-  // Auto-advance timer (for images only, videos use onEnded). Elapsed is
-  // accumulated tick-by-tick and ONLY while not paused, so a hold-to-pause does
-  // not lose progress and auto-advance is itself pause-aware. (Previously a fixed
-  // setTimeout(duration) fired even while held, and the effect tracked isPaused
-  // so every pause/release rebuilt the timer with a fresh startTime → progress
-  // jumped back to 0.)
-  const TICK_MS = 50;
-  const startTimer = () => {
-    const story = currentStory();
-    if (!story || isVideo()) return;
-
-    const duration = parseStoryDuration(story.displayDuration);
-
-    if (timerRef) clearTimeout(timerRef);
-    if (progressTimerRef) clearInterval(progressTimerRef);
-
-    let elapsed = 0;
-    progressTimerRef = setInterval(() => {
-      if (isPausedRef) return;
-      elapsed += TICK_MS;
-      setProgress(Math.min((elapsed / duration) * 100, 100));
-      if (elapsed >= duration) {
-        if (progressTimerRef) clearInterval(progressTimerRef);
-        goNext();
-      }
-    }, TICK_MS);
-  };
-
-  // Re-arm only when the story IDENTITY (ap_id) changes — NOT on pause toggle
-  // (the interval's isPausedRef guard handles pausing without restarting
-  // progress), and NOT when a like/vote/share replaces the story OBJECT (same
-  // ap_id): startTimer() reads currentStory() internally, so a bare
-  // createEffect tracked it and every like reset the progress bar to 0.
-  // The id goes through a memo: `on()` re-runs whenever its source changes,
-  // and currentStory() changes on every like even when the id does not.
-  // Deleting a story still re-arms (the next story has a new ap_id).
-  const currentStoryId = createMemo(() => currentStory()?.ap_id);
-  createEffect(
-    on(currentStoryId, () => {
-      if (!isVideo()) {
-        setProgress(0);
-        startTimer();
-      }
-
-      onCleanup(() => {
-        if (timerRef) clearTimeout(timerRef);
-        if (progressTimerRef) clearInterval(progressTimerRef);
-      });
-    }),
-  );
-
-  // Video stall watchdog: a broken or stalled video never fires `onEnded`
-  // (auto-advance relies on it) and the image timer bails on `isVideo()`, so
-  // without this a frozen video would trap the viewer forever. If the media
-  // errors, advance promptly; otherwise the timer is (re)armed on every
-  // progress event (canplay/timeupdate via `videoActivityTick`), so a slow but
-  // genuinely-progressing video keeps resetting it and is never cut off. This
-  // also covers the "metadata ready but still paused / never progressing" case:
-  // if no progress arrives within the timeout, advance.
-  createEffect(() => {
-    // Re-run when the story, error state, or video progress changes.
-    actorIndex();
-    storyIndex();
-    const video = isVideo();
-    const errored = mediaError();
-    // Track progress so each event re-arms the timer below.
-    videoActivityTick();
-
-    if (!video) return;
-
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-    if (errored) {
-      // Show the error fallback briefly, then move on — but not from under an
-      // open delete prompt, which would close it and leave the next story
-      // paused.
-      if (!showDeleteConfirm()) stallTimer = setTimeout(goNext, 1500);
-    } else if (!isPaused()) {
-      // Only arm the watchdog while we expect playback to progress; a
-      // user-held pause must not trip it.
-      stallTimer = setTimeout(goNext, VIDEO_STALL_TIMEOUT_MS);
-    }
-
-    onCleanup(() => {
-      if (stallTimer) clearTimeout(stallTimer);
-    });
+  const playback = useStoryPlayback({
+    actorStories: localActorStories,
+    actorIndex,
+    setActorIndex,
+    storyIndex,
+    setStoryIndex,
+    currentActorStories,
+    currentStory,
+    showDeletePrompt: showDeleteConfirm,
+    showInsights,
+    onStoryReset: () => setShowDeleteConfirm(false),
+    onClose: () => props.onClose(),
   });
 
   const { handleVote, handleLike, handleShare } = useStorySocialActions({
@@ -350,12 +176,8 @@ export function StoryViewer(props: StoryViewerProps) {
   // Focusing the reply input pauses playback (like holding the story): without
   // this the auto-advance timer keeps running under the keyboard, the story
   // flips mid-typing, and the draft re-aims at the next actor.
-  let replyFocused = false;
   const handleReplyFocusChange = (focused: boolean) => {
-    replyFocused = focused;
-    // A press on the stage blurs the field (mousedown); that blur must not
-    // resume playback under the held finger.
-    setIsPaused(focused || holdActive);
+    playback.handleReplyFocusChange(focused);
     if (focused) {
       replyTargetApId = currentActorStories()?.actor.ap_id ?? null;
     }
@@ -377,55 +199,15 @@ export function StoryViewer(props: StoryViewerProps) {
     }
   };
 
-  // Handle video ended event
-  const handleVideoEnded = () => {
-    goNext();
-  };
-
-  // Handle video time update for progress bar
-  const handleVideoTimeUpdate = (e: Event) => {
-    const video = e.currentTarget as HTMLVideoElement;
-    if (video.duration) {
-      setProgress((video.currentTime / video.duration) * 100);
-    }
-    // Real playback progress: reset the stall watchdog.
-    setVideoActivityTick((n) => n + 1);
-  };
-
-  // Handle video loaded metadata: the element has no `autoplay`, so kick off
-  // playback explicitly (subject to the browser's autoplay policy — muted
-  // playback is allowed). Failure surfaces the media-error fallback.
-  const handleVideoLoadedMetadata = () => {
-    setProgress(0);
-    setVideoActivityTick((n) => n + 1);
-    if (videoRef && !isPaused()) {
-      videoRef.play().catch(() => setMediaError(true));
-    }
-  };
-
-  // `canplay` also indicates the pipeline is alive; reset the watchdog and
-  // ensure playback is running if it hasn't started yet.
-  const handleVideoCanPlay = () => {
-    setVideoActivityTick((n) => n + 1);
-    if (videoRef && !isPaused() && videoRef.paused) {
-      videoRef.play().catch(() => setMediaError(true));
-    }
-  };
-
-  // Handle media error
-  const handleMediaError = () => {
-    setMediaError(true);
-  };
-
   // Handle delete story. The prompt pauses playback: otherwise the story ran
   // out behind it, the viewer moved on and the prompt vanished unanswered.
   const handleDeleteStory = () => {
-    setIsPaused(true);
+    playback.setPaused(true);
     setShowDeleteConfirm(true);
   };
   const cancelDelete = () => {
     setShowDeleteConfirm(false);
-    setIsPaused(false);
+    playback.setPaused(false);
   };
 
   // Confirm delete story
@@ -470,104 +252,9 @@ export function StoryViewer(props: StoryViewerProps) {
       setToastMessage(t("common.error"));
     } finally {
       setShowDeleteConfirm(false);
-      setIsPaused(false);
+      playback.setPaused(false);
     }
   };
-
-  // Handle click/tap navigation
-  const handleClick = (e: MouseEvent) => {
-    // Releasing a hold-to-pause also fires a click; it must not navigate.
-    if (pressWasHold) {
-      pressWasHold = false;
-      return;
-    }
-    // Belt-and-braces with the controls' own stopPropagation: a tap that
-    // lands on any interactive control (header buttons, action bar, insights
-    // sheet) is never ALSO a tap-zone navigation.
-    if ((e.target as HTMLElement).closest("button,a,input")) return;
-    const rect = containerRef?.getBoundingClientRect();
-    if (!rect) return;
-
-    const x = e.clientX - rect.left;
-    const width = rect.width;
-
-    // Left third: go back, Right two-thirds: go forward
-    if (x < width / 3) {
-      goPrev();
-    } else {
-      goNext();
-    }
-  };
-
-  // Handle keyboard navigation. Escape is owned by the shared dialog stack
-  // (useDialog above; the delete-confirm dialog registers on top of it and
-  // receives Escape first), so only the arrow/space navigation lives here.
-  createEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // While the delete-confirmation prompt or the insights sheet is open it
-      // owns the keyboard: navigation keys must not advance stories behind it.
-      if (showDeleteConfirm() || showInsights()) return;
-      // Keys aimed at a focused control belong to that control: typing in an
-      // input moves the caret, and Space on a button activates the button —
-      // neither may double as story navigation.
-      const active = document.activeElement;
-      const activeTag = active instanceof HTMLElement ? active.tagName : "";
-      if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
-      if (e.key === "ArrowLeft") {
-        goPrev();
-      } else if (e.key === "ArrowRight" || e.key === " ") {
-        if (e.key === " ") {
-          if (activeTag === "BUTTON") return;
-          // Space must not also scroll the page behind the viewer.
-          e.preventDefault();
-        }
-        goNext();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    onCleanup(() => window.removeEventListener("keydown", handleKeyDown));
-  });
-
-  // Pause on touch/hold. `holdActive` marks a pause that came from a press so
-  // that only that pause is released on pointerup — pauses owned by the
-  // insights sheet, the delete prompt or the focused reply input are kept
-  // (handlePressEnd). The release also listens on window: dragging off the
-  // card and releasing OUTSIDE it previously never resumed (the story froze).
-  // A press longer than HOLD_MS is a hold: its release resumes playback but
-  // the click it produces is swallowed (handleClick), so holding to read no
-  // longer skips to the next story. Reset on every press, so a release outside
-  // the card (no click follows) cannot swallow the next real tap.
-  const HOLD_MS = 300;
-  let holdActive = false;
-  let pressStartedAt = 0;
-  let pressWasHold = false;
-  const handlePressStart = () => {
-    holdActive = true;
-    pressWasHold = false;
-    pressStartedAt = Date.now();
-    setIsPaused(true);
-  };
-  const handlePressEnd = () => {
-    if (!holdActive) return;
-    holdActive = false;
-    pressWasHold = Date.now() - pressStartedAt >= HOLD_MS;
-    // Only end the hold's own pause: the focused reply field, the insights
-    // sheet and the delete prompt keep theirs.
-    if (!replyFocused && !showInsights() && !showDeleteConfirm()) {
-      setIsPaused(false);
-    }
-  };
-  // Pointer events fire once per press for touch and mouse alike. With
-  // touch*/mouse* handlers a touch also produced compatibility mousedown/
-  // mouseup right before its click, which restarted the press and turned
-  // every hold into a skip.
-  window.addEventListener("pointerup", handlePressEnd);
-  window.addEventListener("pointercancel", handlePressEnd);
-  onCleanup(() => {
-    window.removeEventListener("pointerup", handlePressEnd);
-    window.removeEventListener("pointercancel", handlePressEnd);
-  });
 
   return (
     <Show when={currentActorStories() && currentStory()}>
@@ -601,8 +288,8 @@ export function StoryViewer(props: StoryViewerProps) {
             }
           }}
           class="relative w-full h-full cursor-pointer select-none overflow-hidden bg-neutral-900 [-webkit-touch-callout:none] sm:h-[calc(100vh-2rem)] sm:aspect-[9/16] sm:w-auto sm:max-h-[900px] sm:rounded-xl [&_a]:[-webkit-touch-callout:default] [&_input]:[-webkit-touch-callout:default] [&_textarea]:[-webkit-touch-callout:default]"
-          onClick={handleClick}
-          onPointerDown={handlePressStart}
+          onClick={(event) => playback.handleStageClick(event, containerRef)}
+          onPointerDown={playback.handlePressStart}
           // A long press is a hold, not the phone's image/text menu (which
           // would also cancel the press mid-hold). The reply field and
           // overlay links keep their own menu (paste, open link): here, and
@@ -616,7 +303,7 @@ export function StoryViewer(props: StoryViewerProps) {
           <StoryViewerProgress
             totalStories={currentActorStories()!.stories.length}
             storyIndex={storyIndex()}
-            progress={progress()}
+            progress={playback.progress()}
           />
 
           <StoryViewerHeader
@@ -625,7 +312,7 @@ export function StoryViewer(props: StoryViewerProps) {
               maxDays: 1,
               locale: language(),
             })}
-            isVideo={isVideo()}
+            isVideo={playback.isVideo()}
             isMuted={isMuted()}
             isOwnStory={Boolean(isOwnStory())}
             onToggleMute={() => setIsMuted(!isMuted())}
@@ -641,7 +328,7 @@ export function StoryViewer(props: StoryViewerProps) {
             {/* Media content - directly from story.attachment */}
             <Show
               when={
-                !mediaError() &&
+                !playback.mediaError() &&
                 currentStory()!.attachment.mediaType.startsWith("image/")
               }
             >
@@ -658,17 +345,17 @@ export function StoryViewer(props: StoryViewerProps) {
                 // opened the phone's save/share menu instead of pausing.
                 class="pointer-events-none w-full h-full object-cover"
                 draggable={false}
-                onError={handleMediaError}
+                onError={playback.handleMediaError}
               />
             </Show>
             <Show
               when={
-                !mediaError() &&
+                !playback.mediaError() &&
                 currentStory()!.attachment.mediaType.startsWith("video/")
               }
             >
               <video
-                ref={videoRef}
+                ref={playback.setVideoElement}
                 src={
                   currentStory()!.attachment.url ||
                   `/media/${currentStory()!.attachment.r2_key.replace(
@@ -679,16 +366,16 @@ export function StoryViewer(props: StoryViewerProps) {
                 class="pointer-events-none w-full h-full object-cover"
                 muted={isMuted()}
                 playsinline
-                onEnded={handleVideoEnded}
-                onTimeUpdate={handleVideoTimeUpdate}
-                onLoadedMetadata={handleVideoLoadedMetadata}
-                onCanPlay={handleVideoCanPlay}
-                onError={handleMediaError}
+                onEnded={playback.handleVideoEnded}
+                onTimeUpdate={playback.handleVideoTimeUpdate}
+                onLoadedMetadata={playback.handleVideoLoadedMetadata}
+                onCanPlay={playback.handleVideoCanPlay}
+                onError={playback.handleMediaError}
               />
             </Show>
 
             {/* Media error fallback */}
-            <Show when={mediaError()}>
+            <Show when={playback.mediaError()}>
               <div class="absolute inset-0 flex items-center justify-center bg-neutral-900">
                 <div class="text-center text-neutral-400">
                   <ErrorIcon />
@@ -754,7 +441,7 @@ export function StoryViewer(props: StoryViewerProps) {
               class="absolute bottom-5 left-4 z-30 flex min-h-11 md:min-h-0 items-center gap-2 rounded-full bg-black/50 px-4 py-2.5 md:py-2 text-sm text-white backdrop-blur-sm"
               onClick={(e) => {
                 e.stopPropagation();
-                setIsPaused(true);
+                playback.setPaused(true);
                 setShowInsights(true);
               }}
             >
@@ -788,7 +475,7 @@ export function StoryViewer(props: StoryViewerProps) {
             locale={language()}
             onClose={() => {
               setShowInsights(false);
-              setIsPaused(false);
+              playback.setPaused(false);
             }}
           />
         </div>
