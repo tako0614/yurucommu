@@ -7,7 +7,7 @@ import {
   type Accessor,
 } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
-import type { Translate } from "../atoms/i18n.ts";
+import type { Translate } from "../i18n/state.ts";
 import { pushToast, type ToastWriter } from "../atoms/toast.ts";
 import {
   type CommunityDetail,

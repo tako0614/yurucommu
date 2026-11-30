@@ -1,4 +1,4 @@
-// Mirror detectLanguage in src/atoms/i18n.ts before the app bundle runs.
+// Mirror detectLanguage in src/i18n/state.ts before the app bundle runs.
 (() => {
   try {
     let language = localStorage.getItem("language");

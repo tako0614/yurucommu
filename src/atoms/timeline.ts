@@ -1,6 +1,6 @@
 import { atom, type Getter, type Setter } from "jotai/vanilla";
 import { feedItemKey, type Post } from "../types/index.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import { fetchTimeline } from "../lib/api.ts";
 import { fetchFollowingTimeline } from "../lib/following-timeline.ts";
 import {

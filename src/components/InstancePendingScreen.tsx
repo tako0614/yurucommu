@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import type { InstanceHealth } from "../lib/plugin.ts";
-import type { TranslationKey } from "../atoms/i18n.ts";
+import type { TranslationKey } from "../i18n/state.ts";
 
 interface InstancePendingScreenProps {
   /** Latest health snapshot; may be null before the first check resolves. */

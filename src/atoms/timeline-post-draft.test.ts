@@ -263,7 +263,7 @@ test("a fresh store retains the warning after a post response is lost", async ()
       composer.postSubmitErrorAtom,
     ].map((a) => reloaded.sub(a, () => {}));
     try {
-      const { tAtom } = await import("./i18n.ts");
+      const { tAtom } = await import("../i18n/state.ts");
       expect(reloaded.get(composer.postContentAtom)).toBe(draft.content);
       expect(reloaded.get(composer.postSummaryAtom)).toBe(draft.summary);
       expect(reloaded.get(composer.postVisibilityAtom)).toBe(draft.visibility);
@@ -297,7 +297,7 @@ test("reload during dispatch retains caution without reviving an active request"
         expect(requestBodies).toHaveLength(1);
         const reloaded = createStore();
         reloaded.set(auth.actorAtom, actor());
-        const { tAtom } = await import("./i18n.ts");
+        const { tAtom } = await import("../i18n/state.ts");
         expect(reloaded.get(composer.postingAtom)).toBe(false);
         expect(reloaded.get(composer.postSubmitErrorAtom)).toBe(
           reloaded.get(tAtom)("feedback.postUnconfirmed"),
@@ -391,7 +391,7 @@ test("a restored uncertain warning belongs only to its original owner", async ()
       });
       expect(fresh.get(composer.postSubmitErrorAtom)).toBeNull();
       fresh.set(auth.actorAtom, actor());
-      const { tAtom } = await import("./i18n.ts");
+      const { tAtom } = await import("../i18n/state.ts");
       expect(fresh.get(composer.postSubmitErrorAtom)).toBe(
         fresh.get(tAtom)("feedback.postUnconfirmed"),
       );
@@ -526,7 +526,7 @@ test("unreadable raw draft after ACK blocks resend and close until explicit reco
       expect(store.get(composer.postDraftRecoveryNeededAtom)).toBe(true);
       expect(store.get(composer.postContentAtom)).toBe(submitted.content);
       expect(store.get(composer.uploadedMediaAtom)).toEqual(sampleMedia);
-      const { tAtom } = await import("./i18n.ts");
+      const { tAtom } = await import("../i18n/state.ts");
       expect(store.get(composer.postSubmitErrorAtom)).toBe(
         store.get(tAtom)("compose.draftSaveFailed"),
       );
@@ -923,7 +923,7 @@ test("a rejected manual retry retains the earlier uncertain result across reload
       );
       expect(await store.set(composer.createPostAtom, draft)).toBe(false);
       expect(requestBodies).toHaveLength(2);
-      const { tAtom } = await import("./i18n.ts");
+      const { tAtom } = await import("../i18n/state.ts");
       expect(store.get(composer.postDraftNoticeAtom)).toBe(
         store.get(tAtom)("feedback.postUnconfirmed"),
       );
@@ -977,7 +977,7 @@ test("a rejected next post cannot erase the earlier confirmed retained-draft not
       fresh.set(auth.actorAtom, actor());
       const unmount = fresh.sub(composer.postContentAtom, () => {});
       try {
-        const { tAtom } = await import("./i18n.ts");
+        const { tAtom } = await import("../i18n/state.ts");
         expect(fresh.get(composer.postContentAtom)).toBe(newer.content);
         expect(fresh.get(composer.postSubmitErrorAtom)).toBeNull();
         expect(fresh.get(composer.postDraftNoticeAtom)).toBe(
@@ -1019,7 +1019,7 @@ test("a successful retry retaining a newer draft shows both its receipt and prio
       putRawDraft(storage, newer);
       ack.resolve(postResponse("accepted-retry", actor().ap_id, draft.content));
       expect(await retry).toBe(false);
-      const { tAtom } = await import("./i18n.ts");
+      const { tAtom } = await import("../i18n/state.ts");
       expect(store.get(composer.postContentAtom)).toBe(newer.content);
       expect(store.get(composer.postDraftNoticeAtom)).toBe(
         store.get(tAtom)("feedback.postDraftKept"),
@@ -1063,7 +1063,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
             postResponse("known-second-post", actor().ap_id, draft.content),
           );
           expect(await retry).toBe(false);
-          const { tAtom } = await import("./i18n.ts");
+          const { tAtom } = await import("../i18n/state.ts");
           expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)("feedback.postUnconfirmed"),
           );
@@ -1125,7 +1125,7 @@ for (const fault of ["unreadable", "corrupt"] as const) {
               }),
           );
           await store.set(composer.createPostAtom, draft);
-          const { tAtom } = await import("./i18n.ts");
+          const { tAtom } = await import("../i18n/state.ts");
           expect(store.get(composer.postSubmitErrorAtom)).toBe(
             store.get(tAtom)("feedback.postFailed"),
           );

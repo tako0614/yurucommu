@@ -5,7 +5,7 @@ import {
   fetchAccounts,
   switchAccount,
 } from "../lib/api.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 
 export const accountsAtom = atom<AccountInfo[]>([]);
 export const currentApIdAtom = atom("");

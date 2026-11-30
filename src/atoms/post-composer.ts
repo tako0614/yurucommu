@@ -5,7 +5,7 @@ import {
   type PostVisibility,
 } from "./post-draft.ts";
 import { createPostOutcomeAtoms } from "./post-outcome.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import {
   allowedMimeTypes,
   createPost,

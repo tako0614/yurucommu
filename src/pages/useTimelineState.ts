@@ -1,7 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
-import { tAtom } from "../atoms/i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import { hydrateScopeAtom, scopeQueryAtom } from "../atoms/scope.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {

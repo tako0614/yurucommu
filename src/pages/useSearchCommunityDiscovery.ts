@@ -5,7 +5,7 @@ import {
   type CommunityDetail,
 } from "../lib/api.ts";
 import { getAuthStrategy } from "../lib/plugin.ts";
-import type { Translate } from "../atoms/i18n.ts";
+import type { Translate } from "../i18n/state.ts";
 import { instancesLoadingAtom, logoutBusyAtom } from "../atoms/auth.ts";
 import {
   searchLikeActorIdAtom,

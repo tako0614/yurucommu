@@ -12,7 +12,7 @@ import { Route, Router } from "@solidjs/router";
 import { Provider } from "solid-jotai";
 import { useAtomValue } from "solid-jotai";
 import { useAuth } from "./hooks/useAuth.ts";
-import { languageAtom, tAtom } from "./atoms/i18n.ts";
+import { languageAtom, tAtom } from "./i18n/state.ts";
 import { LoginForm } from "./components/LoginForm.tsx";
 import { SetupScreen } from "./components/SetupScreen.tsx";
 import { InstancePendingScreen } from "./components/InstancePendingScreen.tsx";
