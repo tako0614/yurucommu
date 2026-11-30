@@ -1,6 +1,11 @@
 // Native-browser regression for an old-cursor timeline response racing a stale
 // full-head refresh. Worker responses are real and fulfilled byte-for-byte.
 
+import {
+  canonicalPostCounts,
+  canonicalPostLinks,
+} from "./release-browser-post-links.mjs";
+
 function requirePagerRefresh(condition, message) {
   if (!condition) throw new Error(`browser-pager-refresh ${message}`);
 }
@@ -341,18 +346,13 @@ function installTimelineRoutes(page, origin, pathname) {
   };
 }
 
-function canonicalPostLink(page, apId, content) {
-  const pathname = `/post/${encodeURIComponent(apId)}`;
-  const activeFeed = page.locator(
-    "div.relative.flex-1.overflow-y-auto:visible",
+async function rowCount(page, content, apId) {
+  const counts = await canonicalPostCounts(page, apId, content);
+  requirePagerRefresh(
+    counts.total === counts.withContent,
+    `canonical post links disagree with their article content: ${JSON.stringify({ apId, content, ...counts })}`,
   );
-  return activeFeed.locator(`a[href="${pathname}"]`).filter({
-    has: page.getByText(content, { exact: true }),
-  });
-}
-
-function rowCount(page, content, apId) {
-  return canonicalPostLink(page, apId, content).count();
+  return counts.total;
 }
 
 async function waitCanonicalPosts(page, posts, expectedCount, lane, phase) {
@@ -361,12 +361,17 @@ async function waitCanonicalPosts(page, posts, expectedCount, lane, phase) {
   do {
     observed = await Promise.all(
       posts.map(async (post) => ({
-        apId: post.apId,
-        content: post.content,
-        count: await rowCount(page, post.content, post.apId),
+        ...post,
+        ...(await canonicalPostCounts(page, post.apId, post.content)),
       })),
     );
-    if (observed.every((post) => post.count === expectedCount)) return observed;
+    if (
+      observed.every(
+        (post) =>
+          post.total === expectedCount && post.withContent === expectedCount,
+      )
+    )
+      return observed;
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < deadline);
   requirePagerRefresh(
@@ -398,7 +403,7 @@ async function advanceClientClock(page) {
 
 async function returnThroughDetail(page, post) {
   const detail = `/post/${encodeURIComponent(post.apId)}`;
-  const link = canonicalPostLink(page, post.apId, post.content);
+  const link = canonicalPostLinks(page, post.apId, post.content).withContent;
   await waitCanonicalPosts(
     page,
     [post],
