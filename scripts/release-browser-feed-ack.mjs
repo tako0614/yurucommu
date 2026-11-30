@@ -3,6 +3,10 @@
 // its original response bytes; only browser delivery timing is controlled.
 
 import { createHash } from "node:crypto";
+import {
+  canonicalPostCounts,
+  canonicalPostLinks,
+} from "./release-browser-post-links.mjs";
 
 function requireFeedAck(condition, message) {
   if (!condition) throw new Error(`browser-feed-ack ${message}`);
@@ -91,29 +95,27 @@ async function verifyCreatedPost(db, post, actorApId) {
   };
 }
 
-function canonicalPostLink(page, apId, content) {
-  const path = `/post/${encodeURIComponent(apId)}`;
-  const feed = page.locator("div.relative.flex-1.overflow-y-auto:visible");
-  return feed.locator(`a[href="${path}"]`).filter({
-    has: page.getByText(content, { exact: true }),
-  });
-}
-
 async function canonicalPostCount(page, post) {
-  return canonicalPostLink(page, post.apId, post.content).count();
+  const counts = await canonicalPostCounts(page, post.apId, post.content);
+  requireFeedAck(
+    counts.total === counts.withContent,
+    `canonical post links disagree with their article content: ${JSON.stringify({ ...post, ...counts })}`,
+  );
+  return counts.total;
 }
 
 async function waitCanonicalPostCount(page, post, expected, lane, phase) {
   const deadline = Date.now() + 10_000;
-  let actual = -1;
+  let actual;
   do {
-    actual = await canonicalPostCount(page, post);
-    if (actual === expected) return actual;
+    actual = await canonicalPostCounts(page, post.apId, post.content);
+    if (actual.total === expected && actual.withContent === expected)
+      return actual.total;
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < deadline);
   requireFeedAck(
     false,
-    `${lane} ${phase} expected canonical post link count ${expected}, observed ${actual}: ${JSON.stringify(post)}`,
+    `${lane} ${phase} expected canonical post link count ${expected}, observed ${JSON.stringify({ ...post, ...actual })}`,
   );
 }
 
@@ -561,7 +563,11 @@ async function withRoutes(page, origin, pathname, heldPostContent, run) {
 }
 
 async function returnFromSupport(page, support) {
-  const link = canonicalPostLink(page, support.apId, support.content);
+  const link = canonicalPostLinks(
+    page,
+    support.apId,
+    support.content,
+  ).withContent;
   await waitCanonicalPostCount(page, support, 1, "navigation", "support entry");
   await link.waitFor({ state: "visible", timeout: 10_000 });
   await link.click();

@@ -11,6 +11,20 @@ function requireEffect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function assertTimelinePostLinks(page, post, tag) {
+  const card = page.locator("article").filter({ hasText: post.content });
+  const detail = card.getByRole("link", { name: /^投稿を開く|^Open post/ });
+  const tagLink = card.getByRole("link", { name: tag, exact: true });
+  requireEffect(
+    (await card.locator("a a, a button").count()) === 0 &&
+      (await detail.getAttribute("href")) ===
+        `/post/${encodeURIComponent(post.ap_id)}` &&
+      (await tagLink.getAttribute("href")) ===
+        `/search?search=${encodeURIComponent(tag)}`,
+    "timeline detail and hashtag must be independent links",
+  );
+}
+
 function same(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -270,7 +284,8 @@ export async function qualifyBrowserFeed({
     });
 
   // Text-only public Note through the product composer.
-  const textContent = `release-feed-text-${Date.now()}`;
+  const tag = "#releasefeedlinks";
+  const textContent = `release-feed-text-${Date.now()} ${tag}`;
   await page.getByRole("button", { name: "投稿", exact: true }).first().click();
   const postDialog = page.getByRole("dialog", { name: "今なにしてる？" });
   await postDialog.waitFor({ state: "visible" });
@@ -317,6 +332,7 @@ export async function qualifyBrowserFeed({
   await page
     .getByText(textContent, { exact: true })
     .waitFor({ state: "visible" });
+  await assertTimelinePostLinks(page, textPost, tag);
   mark("browser-feed-public-text-post-200-sql-and-composer-reset");
 
   // Two files through the actual composer picker: an ASCII filename and the
@@ -374,7 +390,7 @@ export async function qualifyBrowserFeed({
   const altInputs = attachmentDialog.getByPlaceholder("画像の説明（任意）");
   await altInputs.nth(0).fill("ASCII fixture image");
   await altInputs.nth(1).fill("旅行の画像");
-  const mediaContent = `release-feed-media-${Date.now()}`;
+  const mediaContent = `release-feed-media-${Date.now()} ${tag}`;
   await attachmentDialog.getByPlaceholder("今なにしてる？").fill(mediaContent);
   const mediaPostResponsePromise = expectResponse(
     page,
@@ -435,6 +451,8 @@ export async function qualifyBrowserFeed({
   await page
     .getByText(mediaContent, { exact: true })
     .waitFor({ state: "visible" });
+  await assertTimelinePostLinks(page, mediaPost, tag);
+  mark("browser-feed-independent-post-and-hashtag-links");
   mark(
     "browser-feed-ascii-and-unicode-image-uploads-public-post-and-r2-readback",
   );
