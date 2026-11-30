@@ -19,6 +19,8 @@ interface CommunityJoinRequestsOptions {
   t: Translate;
 }
 
+type JoinRequestAction = "accept" | "reject";
+
 /** Owns the managed request list, confirmation and approve/reject settlement. */
 export function useCommunityJoinRequests({
   community,
@@ -36,7 +38,7 @@ export function useCommunityJoinRequests({
   >({});
   const [pendingRequest, setPendingRequest] = createSignal<{
     request: CommunityJoinRequest;
-    action: "accept" | "reject";
+    action: JoinRequestAction;
   } | null>(null);
 
   const loadJoinRequests = async (
@@ -55,64 +57,50 @@ export function useCommunityJoinRequests({
   };
 
   // Panel buttons stage the action; the shared ConfirmSheet runs it.
-  const handleAcceptRequest = (request: CommunityJoinRequest) => {
+  const stageRequest = (
+    request: CommunityJoinRequest,
+    action: JoinRequestAction,
+  ) => {
     if (requestAction()[request.ap_id]) return;
-    setPendingRequest({ request, action: "accept" });
-  };
-
-  const handleRejectRequest = (request: CommunityJoinRequest) => {
-    if (requestAction()[request.ap_id]) return;
-    setPendingRequest({ request, action: "reject" });
+    setPendingRequest({ request, action });
   };
 
   const confirmRequest = async () => {
     const pending = pendingRequest();
     setPendingRequest(null);
     if (!pending) return;
-    if (pending.action === "accept") {
-      await runAcceptRequest(pending.request);
-    } else {
-      await runRejectRequest(pending.request);
-    }
+    await runRequest(pending.request, pending.action);
   };
 
-  const runAcceptRequest = async (request: CommunityJoinRequest) => {
+  const runRequest = async (
+    request: CommunityJoinRequest,
+    action: JoinRequestAction,
+  ) => {
     const comm = community();
     if (!comm) return;
     if (requestAction()[request.ap_id]) return;
     setRequestAction((prev) => ({ ...prev, [request.ap_id]: true }));
+    const isApproval = action === "accept";
     try {
-      await acceptCommunityJoinRequest(comm.name, request.ap_id);
+      const send = isApproval
+        ? acceptCommunityJoinRequest
+        : rejectCommunityJoinRequest;
+      await send(comm.name, request.ap_id);
       setJoinRequests((prev) => prev.filter((r) => r.ap_id !== request.ap_id));
-      const membersData = await fetchCommunityMembers(comm.name);
-      setMembers(membersData);
-      setCommunity((prev) =>
-        prev ? { ...prev, member_count: prev.member_count + 1 } : null,
+      if (isApproval) {
+        const membersData = await fetchCommunityMembers(comm.name);
+        setMembers(membersData);
+        setCommunity((prev) =>
+          prev ? { ...prev, member_count: prev.member_count + 1 } : null,
+        );
+      }
+      pushToast(
+        writeToast,
+        t(isApproval ? "feedback.requestApproved" : "feedback.requestRejected"),
+        { kind: "success" },
       );
-      pushToast(writeToast, t("feedback.requestApproved"), {
-        kind: "success",
-      });
     } catch (e) {
-      console.error("Failed to accept join request:", e);
-      pushToast(writeToast, t("feedback.actionFailed"), { kind: "error" });
-    } finally {
-      setRequestAction((prev) => ({ ...prev, [request.ap_id]: false }));
-    }
-  };
-
-  const runRejectRequest = async (request: CommunityJoinRequest) => {
-    const comm = community();
-    if (!comm) return;
-    if (requestAction()[request.ap_id]) return;
-    setRequestAction((prev) => ({ ...prev, [request.ap_id]: true }));
-    try {
-      await rejectCommunityJoinRequest(comm.name, request.ap_id);
-      setJoinRequests((prev) => prev.filter((r) => r.ap_id !== request.ap_id));
-      pushToast(writeToast, t("feedback.requestRejected"), {
-        kind: "success",
-      });
-    } catch (e) {
-      console.error("Failed to reject join request:", e);
+      console.error(`Failed to ${action} join request:`, e);
       pushToast(writeToast, t("feedback.actionFailed"), { kind: "error" });
     } finally {
       setRequestAction((prev) => ({ ...prev, [request.ap_id]: false }));
@@ -126,8 +114,10 @@ export function useCommunityJoinRequests({
     pendingRequest,
     clearJoinRequests: () => setJoinRequests([]),
     loadJoinRequests,
-    handleAcceptRequest,
-    handleRejectRequest,
+    handleAcceptRequest: (request: CommunityJoinRequest) =>
+      stageRequest(request, "accept"),
+    handleRejectRequest: (request: CommunityJoinRequest) =>
+      stageRequest(request, "reject"),
     confirmRequest,
     cancelRequest: () => setPendingRequest(null),
   };
