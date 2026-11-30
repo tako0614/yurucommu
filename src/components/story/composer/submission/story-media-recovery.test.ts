@@ -521,6 +521,55 @@ test("pending reload and legacy unknown or rejected records cannot renew media",
   expect(canRenewStoryMedia(readyRecord, now)).toBe(false);
 });
 
+test("accepted v1 histories normalize in memory without rewriting stored bytes", () => {
+  const serverId = `${scope.origin}/ap/objects/story-confirmed`;
+  const cases = [
+    { wire: legacyRecord("ready"), status: "ready", history: "no-unknown" },
+    {
+      wire: legacyRecord("pending"),
+      status: "unconfirmed",
+      history: "has-unknown",
+    },
+    {
+      wire: legacyRecord("unconfirmed", { writeHistory: "no-unknown" }),
+      status: "unconfirmed",
+      history: "has-unknown",
+    },
+    {
+      wire: legacyRecord("rejected", { writeHistory: "no-unknown" }),
+      status: "rejected",
+      history: "no-unknown",
+    },
+    {
+      wire: legacyRecord("rejected"),
+      status: "unconfirmed",
+      history: "has-unknown",
+    },
+    {
+      wire: legacyRecord("confirmed", { serverId }),
+      status: "confirmed",
+      history: "has-unknown",
+    },
+    {
+      wire: legacyRecord("confirmed", {
+        serverId,
+        writeHistory: "no-unknown",
+      }),
+      status: "confirmed",
+      history: "no-unknown",
+    },
+  ];
+  for (const { wire, status, history } of cases) {
+    const raw = JSON.stringify(wire);
+    const { store, coordinator } = seed(wire);
+    expect(coordinator.read().record).toMatchObject({
+      status,
+      writeHistory: history,
+    });
+    expect(store.values.get(coordinator.key)).toBe(raw);
+  }
+});
+
 test("legacy ready with an elapsed advertised deadline can renew safely", () => {
   const legacyReady = legacyRecord("ready", { mediaExpiresAt: past });
   const record = seed(legacyReady).coordinator.read().record;

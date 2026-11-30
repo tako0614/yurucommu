@@ -39,6 +39,11 @@ export interface StoryIntentRecord {
   mediaExpiresAt?: string;
 }
 
+// Persisted v1 records may omit history. The active coordinator never does.
+type CurrentStoryIntentRecord = StoryIntentRecord & {
+  writeHistory: NonNullable<StoryIntentRecord["writeHistory"]>;
+};
+
 export interface StoryIntentSnapshot {
   record: StoryIntentRecord | null;
   /** Storage is inaccessible, corrupt, or changed outside this coordinator. */
@@ -218,6 +223,23 @@ function validRecord(
   );
 }
 
+function hydrateRecord(parsed: StoryIntentRecord): CurrentStoryIntentRecord {
+  switch (parsed.status) {
+    case "pending":
+      return { ...parsed, status: "unconfirmed", writeHistory: "has-unknown" };
+    case "ready":
+      return { ...parsed, writeHistory: "no-unknown" };
+    case "rejected":
+      return parsed.writeHistory === "no-unknown"
+        ? { ...parsed, writeHistory: "no-unknown" }
+        : { ...parsed, status: "unconfirmed", writeHistory: "has-unknown" };
+    case "unconfirmed":
+      return { ...parsed, writeHistory: "has-unknown" };
+    case "confirmed":
+      return { ...parsed, writeHistory: parsed.writeHistory ?? "has-unknown" };
+  }
+}
+
 function localStoryId(value: unknown, origin: string): value is string {
   return (
     localUrl(value, origin) &&
@@ -365,7 +387,7 @@ export function createStoryIntentCoordinator(
       inaccessible = true;
     }
   }
-  let record: StoryIntentRecord | null = null;
+  let record: CurrentStoryIntentRecord | null = null;
   let raw: string | null = null;
   let failed = inaccessible || !backing;
   let corrupt = false;
@@ -394,7 +416,7 @@ export function createStoryIntentCoordinator(
     }
     return true;
   };
-  const save = (next: StoryIntentRecord): boolean => {
+  const save = (next: CurrentStoryIntentRecord): boolean => {
     if (!backing || failed || !unchanged()) return false;
     const nextRaw = JSON.stringify(next);
     try {
@@ -436,29 +458,7 @@ export function createStoryIntentCoordinator(
         throw new Error("Story intent exceeds local limit");
       const parsed: unknown = JSON.parse(initial);
       if (validRecord(parsed, resolvedScope)) {
-        record =
-          parsed.status === "pending"
-            ? {
-                ...parsed,
-                status: "unconfirmed",
-                writeHistory: "has-unknown",
-              }
-            : parsed.status === "ready"
-              ? { ...parsed, writeHistory: parsed.writeHistory ?? "no-unknown" }
-              : parsed.status === "rejected" &&
-                  parsed.writeHistory !== "no-unknown"
-                ? {
-                    ...parsed,
-                    status: "unconfirmed",
-                    writeHistory: "has-unknown",
-                  }
-                : {
-                    ...parsed,
-                    writeHistory:
-                      parsed.status === "unconfirmed"
-                        ? "has-unknown"
-                        : (parsed.writeHistory ?? "has-unknown"),
-                  };
+        record = hydrateRecord(parsed);
       } else {
         failed = true;
         corrupt = true;
@@ -508,7 +508,7 @@ export function createStoryIntentCoordinator(
       failed = true;
       return snapshot();
     }
-    const next: StoryIntentRecord = {
+    const next: CurrentStoryIntentRecord = {
       version: 1,
       intentId: record?.intentId ?? crypto.randomUUID(),
       origin: scope.origin,
@@ -594,7 +594,7 @@ export function createStoryIntentCoordinator(
       (mediaExpiresAt !== undefined && Date.parse(mediaExpiresAt) <= now)
     )
       return snapshot();
-    const renewed: StoryIntentRecord = {
+    const renewed: CurrentStoryIntentRecord = {
       version: 1,
       intentId: crypto.randomUUID(),
       origin: record.origin,
@@ -627,11 +627,8 @@ export function createStoryIntentCoordinator(
     }
     busy = true;
     try {
-      const hadUnknown =
-        record.writeHistory === "has-unknown" ||
-        record.status === "unconfirmed" ||
-        (record.writeHistory === undefined && record.status !== "ready");
-      const pending: StoryIntentRecord = {
+      const hadUnknown = record.writeHistory === "has-unknown";
+      const pending: CurrentStoryIntentRecord = {
         ...record,
         status: "pending",
         writeHistory: hadUnknown ? "has-unknown" : "no-unknown",
@@ -649,7 +646,7 @@ export function createStoryIntentCoordinator(
         response = await create(structuredClone(pending.payload));
       } catch (error) {
         const kind = hadUnknown ? "unconfirmed" : storyFailure(error);
-        const next: StoryIntentRecord = {
+        const next: CurrentStoryIntentRecord = {
           ...pending,
           status: kind,
           writeHistory: kind === "unconfirmed" ? "has-unknown" : "no-unknown",
@@ -666,7 +663,7 @@ export function createStoryIntentCoordinator(
         return { ...snapshot(), kind: failed ? "unconfirmed" : kind, error };
       }
       if (!acknowledgesStory(response, scope, pending.payload)) {
-        const next: StoryIntentRecord = {
+        const next: CurrentStoryIntentRecord = {
           ...pending,
           status: "unconfirmed",
           writeHistory: "has-unknown",
@@ -675,7 +672,7 @@ export function createStoryIntentCoordinator(
         return { ...snapshot(), kind: "unconfirmed" };
       }
       const acknowledged = response as Story;
-      const confirmed: StoryIntentRecord = {
+      const confirmed: CurrentStoryIntentRecord = {
         ...pending,
         status: "confirmed",
         serverId: acknowledged.ap_id,
