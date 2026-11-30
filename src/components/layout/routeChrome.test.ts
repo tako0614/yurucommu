@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { createStore } from "jotai/vanilla";
+import {
+  changeMountedConversationCountAtom,
+  conversationOnScreenAtom,
+} from "../../atoms/shell.ts";
 import { hasOwnBackHeader } from "./routeChrome.ts";
 
 describe("hasOwnBackHeader", () => {
@@ -37,4 +42,21 @@ describe("hasOwnBackHeader", () => {
       expect(hasOwnBackHeader(path)).toBe(false);
     }
   });
+});
+
+test("mounted conversations affect only their own app shell", () => {
+  const shell = createStore();
+  const otherShell = createStore();
+
+  shell.set(changeMountedConversationCountAtom, -1);
+  shell.set(changeMountedConversationCountAtom, 1);
+  expect(shell.get(conversationOnScreenAtom)).toBe(true);
+  expect(otherShell.get(conversationOnScreenAtom)).toBe(false);
+
+  shell.set(changeMountedConversationCountAtom, 1);
+  shell.set(changeMountedConversationCountAtom, -1);
+  expect(shell.get(conversationOnScreenAtom)).toBe(true);
+
+  shell.set(changeMountedConversationCountAtom, -1);
+  expect(shell.get(conversationOnScreenAtom)).toBe(false);
 });

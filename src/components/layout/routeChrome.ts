@@ -18,23 +18,6 @@ export function hasOwnBackHeader(pathname: string): boolean {
   );
 }
 
-// How many open conversations are mounted (DMChatPanel; at most one).
-const [conversations, setConversations] = createSignal(0);
-
-/**
- * True while a DM or community conversation is on screen. Its composer owns
- * the bottom of the screen, so the bottom nav steps aside, as in other
- * messaging apps. Taken from what is drawn rather than the URL: `/dm?c=` also
- * shows the contact list while the contact loads or when it is not found.
- */
-export const conversationOnScreen = () => conversations() > 0;
-
-/** Call from the conversation panel. */
-export function markConversationOnScreen(): void {
-  onMount(() => setConversations((n) => n + 1));
-  onCleanup(() => setConversations((n) => Math.max(0, n - 1)));
-}
-
 // How many back-button headers that the URL cannot reveal are mounted: the
 // settings sub-screens all stay on /settings, and /users/<name> is another
 // user's profile or the owner's own.

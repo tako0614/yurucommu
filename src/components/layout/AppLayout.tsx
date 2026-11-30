@@ -7,6 +7,7 @@ import { hasOpenDialogStack } from "../../lib/useDialog.ts";
 import { actorAtom } from "../../atoms/auth.ts";
 import {
   appMenuOpenAtom,
+  conversationOnScreenAtom,
   createScopeOpenAtom,
   showPostModalAtom,
   showScopeSwitcherAtom,
@@ -16,7 +17,7 @@ import { BottomNav } from "./BottomNav.tsx";
 import { RightSidebar } from "./RightSidebar.tsx";
 import { AppHeaderMobile } from "./AppHeaderMobile.tsx";
 import { AppMenu } from "./AppMenu.tsx";
-import { conversationOnScreen, rememberHistoryStart } from "./routeChrome.ts";
+import { rememberHistoryStart } from "./routeChrome.ts";
 import { GlobalPostComposer } from "./GlobalPostComposer.tsx";
 import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
@@ -31,6 +32,7 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const navigate = useNavigate();
   const actor = useAtomValue(actorAtom);
   const appMenuOpen = useAtomValue(appMenuOpenAtom);
+  const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
   const openComposer = useSetAtom(showPostModalAtom);
   const [scopeSwitcherOpen, setScopeSwitcherOpen] = useAtom(
     showScopeSwitcherAtom,

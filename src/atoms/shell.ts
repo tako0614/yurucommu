@@ -19,3 +19,19 @@ export const showPostModalAtom = atom(false);
 
 // The shell mounts one ScopeSwitcherSheet for the home filter controls.
 export const showScopeSwitcherAtom = atom(false);
+
+const mountedConversationCountAtom = atom(0);
+
+// Only the DM route's rendered conversation occupies the shell's bottom edge.
+export const conversationOnScreenAtom = atom(
+  (get) => get(mountedConversationCountAtom) > 0,
+);
+
+export const changeMountedConversationCountAtom = atom(
+  null,
+  (get, set, change: 1 | -1) =>
+    set(
+      mountedConversationCountAtom,
+      Math.max(0, get(mountedConversationCountAtom) + change),
+    ),
+);
