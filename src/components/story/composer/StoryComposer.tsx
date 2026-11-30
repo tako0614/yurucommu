@@ -1127,6 +1127,7 @@ export function StoryComposer(props: StoryComposerProps) {
           identityChanged={postActions.identityChanged()}
           fallbackCaption={caption()}
           fallbackOverlays={overlayState.overlays()}
+          canOfferRetry={postActions.canOfferRetry()}
           onRetry={() => postActions.retry(commitSubmissionInteraction)}
           expired={postActions.expired()}
           canRenew={postActions.canRenew()}
