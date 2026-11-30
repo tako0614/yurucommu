@@ -123,6 +123,14 @@ test("load checks route generation after fetch and clears loading even when stal
 
 test("accept keeps confirmation, lock, request removal, member refresh and count order", async () => {
   const h = harness();
+  const otherRequest = {
+    ...request,
+    ap_id: "https://example.test/ap/users/ren",
+  };
+  fetchCommunityJoinRequests.mockImplementationOnce(async () => [
+    request,
+    otherRequest,
+  ]);
   await h.actions.loadJoinRequests("kissa", () => true);
   const pendingMembers = deferred<CommunityMember[]>();
   fetchCommunityMembers.mockImplementationOnce(
@@ -138,14 +146,33 @@ test("accept keeps confirmation, lock, request removal, member refresh and count
     request.ap_id,
   );
   expect(h.actions.requestAction()[request.ap_id]).toBe(true);
+  await h.actions.confirmRequest();
+  expect(acceptCommunityJoinRequest).toHaveBeenCalledTimes(1);
   h.actions.handleAcceptRequest(request);
+  h.actions.handleRejectRequest(request);
   expect(h.actions.pendingRequest()).toBeNull();
   await new Promise<void>((done) => setTimeout(done, 0));
-  expect(h.actions.joinRequests()).toEqual([]);
+  expect(h.actions.joinRequests()).toEqual([otherRequest]);
   expect(fetchCommunityMembers).toHaveBeenCalledWith("kissa");
   expect(h.members()).toEqual([member]);
   expect(h.community()?.member_count).toBe(1);
   expect(h.toasts()).toEqual([]);
+
+  h.actions.handleRejectRequest(otherRequest);
+  await h.actions.confirmRequest();
+  expect(rejectCommunityJoinRequest).toHaveBeenCalledWith(
+    "kissa",
+    otherRequest.ap_id,
+  );
+  expect(h.actions.joinRequests()).toEqual([]);
+  expect(h.actions.requestAction()[request.ap_id]).toBe(true);
+  expect(h.actions.requestAction()[otherRequest.ap_id]).toBe(false);
+  expect(h.toasts().at(-1)).toMatchObject({
+    message: "feedback.requestRejected",
+    kind: "success",
+  });
+  expect(fetchCommunityMembers).toHaveBeenCalledTimes(1);
+
   h.setCommunity({ ...baseCommunity, name: "other", member_count: 9 });
   pendingMembers.resolve([member, { ...member, ap_id: request.ap_id }]);
   await accepted;
@@ -191,7 +218,7 @@ test("reject confirmation, cancel and late settlement preserve request behavior"
   h.dispose();
 });
 
-test("failed approve leaves request, reports existing toast and unlocks", async () => {
+test("approval failure preserves the dispatch and member-refresh boundaries", async () => {
   const h = harness();
   await h.actions.loadJoinRequests("kissa", () => true);
   acceptCommunityJoinRequest.mockImplementationOnce(async () => {
@@ -212,6 +239,26 @@ test("failed approve leaves request, reports existing toast and unlocks", async 
     });
     expect(h.actions.requestAction()[request.ap_id]).toBe(false);
     expect(logged).toEqual(["Failed to accept join request:"]);
+
+    fetchCommunityMembers.mockImplementationOnce(async () => {
+      throw new Error("member refresh failed");
+    });
+    h.actions.handleAcceptRequest(request);
+    await h.actions.confirmRequest();
+    expect(acceptCommunityJoinRequest).toHaveBeenCalledTimes(2);
+    expect(fetchCommunityMembers).toHaveBeenCalledTimes(1);
+    expect(h.actions.joinRequests()).toEqual([]);
+    expect(h.members()).toEqual([member]);
+    expect(h.community()?.member_count).toBe(1);
+    expect(h.toasts().map((toast) => toast.message)).toEqual([
+      "feedback.actionFailed",
+      "feedback.actionFailed",
+    ]);
+    expect(h.actions.requestAction()[request.ap_id]).toBe(false);
+    expect(logged).toEqual([
+      "Failed to accept join request:",
+      "Failed to accept join request:",
+    ]);
   } finally {
     console.error = originalError;
     h.dispose();
