@@ -1,14 +1,11 @@
 import { Show } from "solid-js";
-import { A, useLocation, useNavigate } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { BackIcon } from "./ProfileIcons.tsx";
 import { useI18n } from "../../lib/i18n.tsx";
-import {
-  canGoBackInApp,
-  markBackHeaderOnScreen,
-} from "../layout/routeChrome.ts";
+import { canGoBackInApp } from "../layout/routeChrome.ts";
 
 interface ProfileHeaderProps {
-  actorId?: string;
+  showBack: boolean;
   isOwnProfile: boolean;
   // The federated handle (user@domain) of the profile being viewed.
   handle: string;
@@ -35,34 +32,19 @@ const QrIcon = () => (
   </svg>
 );
 
-// Rendered alongside the back button so the phone shell's avatar bar steps
-// aside. /users/<name> (the public profile URL) cannot do that from the URL:
-// the same path shape is also the owner's own profile, which keeps the bar.
-function BackHeaderMark() {
-  markBackHeaderOnScreen();
-  return null;
-}
-
 // Profile top bar. The account switcher / Bookmarks / Settings now live in the
 // shared AppMenu (Phase A), so this header no longer duplicates account-switch
 // logic — it only carries the back affordance, the prominent federated handle,
 // and (on the own profile) a QR/share trigger.
 export function ProfileHeader(props: ProfileHeaderProps) {
   const { t } = useI18n();
-  const location = useLocation();
   const navigate = useNavigate();
-  // Another user's profile has a back button whichever URL it was opened at;
-  // at /users/<name> it used to have none, under the avatar bar.
-  const showBack = () =>
-    Boolean(props.actorId) ||
-    (!props.isOwnProfile && location.pathname.startsWith("/users/"));
   return (
     <header class="sticky top-0 bg-neutral-900/80 backdrop-blur-sm border-b border-neutral-800 z-10">
       <div class="flex items-center justify-between px-4 py-1.5">
         {/* Left: Back button (only when viewing another's profile) */}
         <div class="w-11">
-          <Show when={showBack()}>
-            <BackHeaderMark />
+          <Show when={props.showBack}>
             {/* Back to where the profile was opened from (知り合い, a
                 community's members, a post): it always went home. Opened
                 straight from a link, it still goes home. */}

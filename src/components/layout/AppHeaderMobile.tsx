@@ -5,10 +5,11 @@ import { useI18n } from "../../lib/i18n.tsx";
 import { actorAtom } from "../../atoms/auth.ts";
 import {
   appMenuOpenAtom,
+  backHeaderOnScreenAtom,
   conversationOnScreenAtom,
 } from "../../atoms/shell.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
-import { backHeaderOnScreen, hasOwnBackHeader } from "./routeChrome.ts";
+import { hasOwnBackHeader } from "./routeChrome.ts";
 
 // Minimal app-shell mobile header, mounted once in AppLayout so the AppMenu
 // trigger (avatar) is reachable from secondary mobile routes. Home owns its
@@ -19,6 +20,7 @@ export function AppHeaderMobile() {
   const { t } = useI18n();
   const actor = useAtomValue(actorAtom);
   const openMenu = useSetAtom(appMenuOpenAtom);
+  const backHeaderOnScreen = useAtomValue(backHeaderOnScreenAtom);
   const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
   const location = useLocation();
 

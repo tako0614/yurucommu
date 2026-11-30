@@ -6,8 +6,9 @@ import {
   onCleanup,
   Show,
   Suspense,
+  type ComponentProps,
 } from "solid-js";
-import { useParams } from "@solidjs/router";
+import { useLocation, useParams } from "@solidjs/router";
 import { decodeApIdParam } from "../lib/routeApId.ts";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { Actor, Post } from "../types/index.ts";
@@ -30,6 +31,7 @@ import { togglePostListLikeAtom } from "../atoms/timeline.ts";
 import { hideFeedAuthorAtom } from "../atoms/feed-cache.ts";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
+import { BackHeaderPresence } from "../components/layout/routeChrome.ts";
 import { ProfileHeader } from "../components/profile/ProfileHeader.tsx";
 import { ProfileSummary } from "../components/profile/ProfileSummary.tsx";
 import { ProfilePostsSection } from "../components/profile/ProfilePostsSection.tsx";
@@ -49,6 +51,17 @@ import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 
 const PROFILE_POSTS_PAGE = 20;
 
+function ProfileRouteHeader(props: ComponentProps<typeof ProfileHeader>) {
+  return (
+    <>
+      <Show when={props.showBack}>
+        <BackHeaderPresence />
+      </Show>
+      <ProfileHeader {...props} />
+    </>
+  );
+}
+
 export function ProfilePage() {
   const actor = useRequiredActor();
   const { t, language } = useI18n();
@@ -58,6 +71,7 @@ export function ProfilePage() {
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
   const params = useParams();
+  const location = useLocation();
   const [profile, setProfile] = createSignal<Actor | null>(null);
   const [posts, setPosts] = createSignal<Post[]>([]);
   const [loading, setLoading] = createSignal(true);
@@ -111,6 +125,10 @@ export function ProfilePage() {
         ? `${window.location.origin}/ap/users/${params.username}`
         : actor.ap_id;
   const isOwnProfile = () => targetActorId() === actor.ap_id;
+  // A clean local profile URL can resolve to the viewer's own profile.
+  const showBack = () =>
+    Boolean(params.actorId) ||
+    (!isOwnProfile() && location.pathname.startsWith("/users/"));
   // The handle shown in the header. Once the profile is loaded we always use its
   // own username. Before it loads (skeleton / error), only the OWN profile may
   // fall back to the signed-in actor's handle — for another user's profile we
@@ -479,8 +497,8 @@ export function ProfilePage() {
         <InlineErrorBanner message={error()!} onClose={clearError} />
       </Show>
       <Show when={loading()}>
-        <ProfileHeader
-          actorId={params.actorId}
+        <ProfileRouteHeader
+          showBack={showBack()}
           isOwnProfile={isOwnProfile()}
           handle={displayUsername()}
           onOpenQr={() => setShowQr(true)}
@@ -491,8 +509,8 @@ export function ProfilePage() {
       </Show>
 
       <Show when={!loading() && !profile()}>
-        <ProfileHeader
-          actorId={params.actorId}
+        <ProfileRouteHeader
+          showBack={showBack()}
           isOwnProfile={isOwnProfile()}
           handle={displayUsername()}
           onOpenQr={() => setShowQr(true)}
@@ -505,8 +523,8 @@ export function ProfilePage() {
       </Show>
 
       <Show when={!loading() && profile()}>
-        <ProfileHeader
-          actorId={params.actorId}
+        <ProfileRouteHeader
+          showBack={showBack()}
           isOwnProfile={isOwnProfile()}
           handle={profile()!.username}
           onOpenQr={() => setShowQr(true)}

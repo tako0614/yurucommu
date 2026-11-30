@@ -35,3 +35,18 @@ export const changeMountedConversationCountAtom = atom(
       Math.max(0, get(mountedConversationCountAtom) + change),
     ),
 );
+
+const mountedBackHeaderCountAtom = atom(0);
+
+export const backHeaderOnScreenAtom = atom(
+  (get) => get(mountedBackHeaderCountAtom) > 0,
+);
+
+export const changeMountedBackHeaderCountAtom = atom(
+  null,
+  (get, set, change: 1 | -1) =>
+    set(
+      mountedBackHeaderCountAtom,
+      Math.max(0, get(mountedBackHeaderCountAtom) + change),
+    ),
+);
