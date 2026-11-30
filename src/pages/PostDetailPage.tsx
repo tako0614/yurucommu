@@ -168,6 +168,7 @@ export function PostDetailPage() {
     loadMoreReplies,
     captureLoad,
     captureVisiblePost,
+    captureReplyProjection,
   } = usePostDetailThread({
     routePostId: () => params.postId,
     isMounted: () => mounted,
@@ -191,30 +192,12 @@ export function PostDetailPage() {
     post,
     replyTarget,
     captureProjection: (target) => {
-      const { isCurrent, feedPostAtLoad } = captureLoad();
+      const { feedPostAtLoad, isVisible, appendReply } =
+        captureReplyProjection(target);
       return {
-        isVisible: (sameScope) =>
-          mounted &&
-          sameScope() &&
-          isCurrent() &&
-          post()?.ap_id === target.ap_id,
+        isVisible,
         acknowledgeFeed: () => acknowledgeFeedReply(target, feedPostAtLoad),
-        appendReply: (newReply) => {
-          if (!replies().some((reply) => reply.ap_id === newReply.ap_id)) {
-            setReplies((prev) => [...prev, newReply]);
-            setPost((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    reply_count:
-                      prev.reply_count === target.reply_count
-                        ? prev.reply_count + 1
-                        : prev.reply_count,
-                  }
-                : null,
-            );
-          }
-        },
+        appendReply,
       };
     },
     error,

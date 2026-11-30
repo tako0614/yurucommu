@@ -138,6 +138,33 @@ export function usePostDetailThread({
     return () => isMounted() && isCurrent() && post()?.ap_id === apId;
   };
 
+  const captureReplyProjection = (target: Post) => {
+    const { isCurrent, feedPostAtLoad } = captureLoad();
+    return {
+      feedPostAtLoad,
+      isVisible: (sameScope: () => boolean) =>
+        isMounted() &&
+        sameScope() &&
+        isCurrent() &&
+        post()?.ap_id === target.ap_id,
+      appendReply: (newReply: Post) => {
+        if (replies().some((reply) => reply.ap_id === newReply.ap_id)) return;
+        setReplies((prev) => [...prev, newReply]);
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                reply_count:
+                  prev.reply_count === target.reply_count
+                    ? prev.reply_count + 1
+                    : prev.reply_count,
+              }
+            : null,
+        );
+      },
+    };
+  };
+
   return {
     post,
     setPost,
@@ -153,5 +180,6 @@ export function usePostDetailThread({
     loadMoreReplies,
     captureLoad,
     captureVisiblePost,
+    captureReplyProjection,
   };
 }
