@@ -151,7 +151,9 @@ test("scope change retires the previous read before its result can publish", asy
 test("selection loading suppresses stale failure and preserves existing rows", async () => {
   const h = harness();
   const rows = [community("current")];
-  h.discovery.setCommunities(rows);
+  fetchCommunities.mockImplementationOnce(async () => rows);
+  h.discovery.refreshDiscoverCommunities();
+  await flush();
   const stale = deferred<CommunityDetail[]>();
   fetchCommunities.mockImplementationOnce(() => stale.promise);
   const log = mock(() => {});
@@ -169,6 +171,94 @@ test("selection loading suppresses stale failure and preserves existing rows", a
     console.error = originalError;
     h.dispose();
   }
+});
+
+test("joined acknowledgement retires earlier reads before reserving the scope refresh", async () => {
+  const h = harness();
+  const original = community("original");
+  const sibling = community("sibling");
+  const rows = [original, sibling];
+  const earlier = deferred<CommunityDetail[]>();
+  const later = deferred<CommunityDetail[]>();
+  fetchCommunities
+    .mockImplementationOnce(async () => rows)
+    .mockImplementationOnce(() => earlier.promise)
+    .mockImplementationOnce(() => later.promise);
+  h.discovery.refreshDiscoverCommunities();
+  await flush();
+
+  h.discovery.refreshDiscoverCommunities();
+  const applied = h.discovery.applyJoinAcknowledgement(
+    original,
+    "joined",
+    () => {
+      expect(h.discovery.communities()).toBe(rows);
+      h.discovery.refreshDiscoverCommunities();
+    },
+  );
+  expect(applied).toBe(true);
+  const acknowledged = h.discovery.communities();
+  expect(acknowledged[0]).toEqual({
+    ...original,
+    is_member: true,
+    member_role: "member",
+    join_status: null,
+    member_count: original.member_count + 1,
+  });
+  expect(acknowledged[1]).toBe(sibling);
+  earlier.resolve([community("retired")]);
+  await flush();
+  expect(h.discovery.communities()).toBe(acknowledged);
+
+  const next = [community("new read")];
+  later.resolve(next);
+  await flush();
+  expect(h.discovery.communities()).toBe(next);
+  h.dispose();
+});
+
+test("pending acknowledgement changes only the original row's join status", async () => {
+  const h = harness();
+  const original = community("original");
+  fetchCommunities.mockImplementationOnce(async () => [original]);
+  h.discovery.refreshDiscoverCommunities();
+  await flush();
+
+  expect(h.discovery.applyJoinAcknowledgement(original, "pending")).toBe(true);
+  expect(h.discovery.communities()).toEqual([
+    { ...original, join_status: "pending" },
+  ]);
+  h.dispose();
+});
+
+test("an acknowledged replaced row retires the earlier read while leaving the new row untouched", async () => {
+  const h = harness();
+  const original = community("original");
+  const replacement = { ...original, member_count: 10 };
+  const current = [replacement];
+  const stale = deferred<CommunityDetail[]>();
+  fetchCommunities
+    .mockImplementationOnce(async () => current)
+    .mockImplementationOnce(() => stale.promise);
+  h.discovery.refreshDiscoverCommunities();
+  await flush();
+
+  h.discovery.refreshDiscoverCommunities();
+  const prepare = mock(() => {});
+  expect(
+    h.discovery.applyJoinAcknowledgement(original, "joined", prepare),
+  ).toBe(false);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  stale.resolve([original]);
+  await flush();
+  expect(h.discovery.communities()).toBe(current);
+  h.dispose();
+
+  expect(
+    h.discovery.applyJoinAcknowledgement(replacement, "joined", prepare),
+  ).toBe(false);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(h.discovery.communities()).toBe(current);
 });
 
 test("current read failure is reported and cleanup fences pending results", async () => {

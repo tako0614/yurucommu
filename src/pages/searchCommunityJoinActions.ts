@@ -1,4 +1,4 @@
-import { createSignal, type Accessor, type Setter } from "solid-js";
+import { createSignal } from "solid-js";
 import type { useStore } from "solid-jotai";
 import {
   ApiError,
@@ -22,6 +22,7 @@ import {
   searchJoinScopeReadAtom,
   type SearchJoinReceipt,
 } from "./searchCommunityJoinRegistry.ts";
+import type { useSearchCommunityDiscovery } from "./useSearchCommunityDiscovery.ts";
 
 type SearchJoinStore = ReturnType<typeof useStore>;
 type SettleWhenReady = (
@@ -32,13 +33,13 @@ type SettleWhenReady = (
 
 type SearchCommunityJoinActionsOptions = {
   store: SearchJoinStore;
-  communities: Accessor<CommunityDetail[]>;
-  setCommunities: Setter<CommunityDetail[]>;
+  applyJoinAcknowledgement: ReturnType<
+    typeof useSearchCommunityDiscovery
+  >["applyJoinAcknowledgement"];
   language: ReturnType<typeof useI18n>["language"];
   t: ReturnType<typeof useI18n>["t"];
   setToasts: ToastWriter;
   isMounted: () => boolean;
-  invalidateDiscoverRead: () => void;
   settleWhenReady: SettleWhenReady;
 };
 
@@ -72,17 +73,15 @@ async function requestSearchCommunityJoin(name: string) {
   throw new Error("Unrecognized community join acknowledgement");
 }
 
-// The route provides its community-list generation and mounted lifetime; join
-// orchestration owns the POST, its receipt, the scope refresh and original read.
+// Join orchestration owns the POST, its receipt, the scope refresh and original
+// read. The discovery list applies the acknowledgement to its original row.
 export function createSearchCommunityJoinActions({
   store,
-  communities,
-  setCommunities,
+  applyJoinAcknowledgement,
   language,
   t,
   setToasts,
   isMounted,
-  invalidateDiscoverRead,
   settleWhenReady,
 }: SearchCommunityJoinActionsOptions) {
   const [checkingJoinStatus, setCheckingJoinStatus] = createSignal<
@@ -262,14 +261,17 @@ export function createSearchCommunityJoinActions({
           return;
         }
         rememberSearchJoinReceipt(store, attempt, target.name, outcome.status);
-        // An earlier read must not replace the acknowledgement. Only update
-        // the exact row which initiated it, not a newer object for the same id.
-        invalidateDiscoverRead();
-        if (outcome.status === "joined") {
-          refreshJoinedScopes = Symbol();
-          store.set(searchJoinScopeReadAtom, refreshJoinedScopes);
-        }
-        if (!isMounted() || !communities().includes(community)) {
+        const applied = applyJoinAcknowledgement(
+          community,
+          outcome.status,
+          () => {
+            if (outcome.status === "joined") {
+              refreshJoinedScopes = Symbol();
+              store.set(searchJoinScopeReadAtom, refreshJoinedScopes);
+            }
+          },
+        );
+        if (!applied) {
           pushToast(
             setToasts,
             language() === "ja"
@@ -279,21 +281,6 @@ export function createSearchCommunityJoinActions({
           );
           return;
         }
-        setCommunities((prev) =>
-          prev.map((item) =>
-            item !== community
-              ? item
-              : outcome.status === "joined"
-                ? {
-                    ...item,
-                    is_member: true,
-                    member_role: "member",
-                    join_status: null,
-                    member_count: item.member_count + 1,
-                  }
-                : { ...item, join_status: "pending" },
-          ),
-        );
         pushToast(
           setToasts,
           t(
