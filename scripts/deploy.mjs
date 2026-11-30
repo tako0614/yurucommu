@@ -34,6 +34,8 @@ import process from "node:process";
 
 import {
   decodeReleaseSourceBytes,
+  RELEASE_REPOSITORY,
+  RELEASE_REPOSITORY_URL,
   reportPublishedReleaseSourceFollowup,
 } from "./release-source-followup.mjs";
 
@@ -57,7 +59,7 @@ const IA = {
 
 const R = {
   surface: "yurucommu-worker-release",
-  repository: "tako0614/yurucommu",
+  repository: RELEASE_REPOSITORY,
   bundle: W.bundle,
   manifest: "takosumi-artifact.json",
   checksum: "yurucommu-worker.js.sha256",
@@ -233,8 +235,7 @@ const CONTRACT = {
           "the release identity is never replaced or deleted by this entrypoint; consumers remain able to pin the preceding release, and a defect is repaired by publishing a higher version",
         "failure-handling":
           "fails before mutation when the tag or release already exists; after release creation starts it reports an indeterminate publication and requires authoritative tag/release readback before any retry; local source-follow-up read/identity/output failures after PUBLISHED are separate non-secret diagnostics and do not change the completed publication result or authorize a publication retry",
-        "no-overwrite":
-          "derives one SemVer tag from package.json, refuses any existing local/remote tag or GitHub Release and rechecks their absence after the owner gate and candidate smoke, reads repos/tako0614/yurucommu/immutable-releases immediately before create and requires enabled:true, requires post-readback isImmutable:true, and uses GitHub create-only release publication without update or delete paths",
+        "no-overwrite": `derives one SemVer tag from package.json, refuses any existing local/remote tag or GitHub Release and rechecks their absence after the owner gate and candidate smoke, reads repos/${R.repository}/immutable-releases immediately before create and requires enabled:true, requires post-readback isImmutable:true, and uses GitHub create-only release publication without update or delete paths`,
       },
     },
     {
@@ -599,8 +600,8 @@ function publishWorkerRelease() {
   if (!existsSync(bundlePath)) die(`${R.bundle} is missing after the build`);
   const bundleBytes = readFileSync(bundlePath);
   const bundleDigest = digest(bundleBytes);
-  const assetUrl = `https://github.com/${R.repository}/releases/download/${tag}/yurucommu-worker.js`;
-  const manifestUrl = `https://github.com/${R.repository}/releases/download/${tag}/${R.manifest}`;
+  const assetUrl = `${RELEASE_REPOSITORY_URL}/releases/download/${tag}/yurucommu-worker.js`;
+  const manifestUrl = `${RELEASE_REPOSITORY_URL}/releases/download/${tag}/${R.manifest}`;
   requireReleaseIdentity(tag, assetUrl, bundleDigest);
   const manifest = {
     kind: "takosumi.worker-artifact@v1",
@@ -713,6 +714,11 @@ function publishWorkerRelease() {
       "isDraft,isPrerelease,isImmutable,tagName,url,assets",
     ]),
   );
+  if (release.url !== `${RELEASE_REPOSITORY_URL}/releases/tag/${tag}`) {
+    die(
+      `POST_PUBLICATION_INDETERMINATE: published Release ${tag} does not name the canonical repository; inspect the immutable Release before any forward repair`,
+    );
+  }
   if (
     release.isDraft ||
     release.isPrerelease !== prerelease ||

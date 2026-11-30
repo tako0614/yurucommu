@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 
 const KIND = "yurucommu.release-source-followup@v1";
-const REPOSITORY = "tako0614/yurucommu";
+export const RELEASE_REPOSITORY = "takos-inc/yurucommu";
+export const RELEASE_REPOSITORY_URL = `https://github.com/${RELEASE_REPOSITORY}`;
+export const LEGACY_REPOSITORY_URL = "https://github.com/tako0614/yurucommu";
 const COMMIT = /^[0-9a-f]{40}$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const TAG = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/u;
@@ -43,9 +45,9 @@ function completedPublisherResult(value) {
     TAG.test(value.tag) &&
     typeof value.commit === "string" &&
     COMMIT.test(value.commit) &&
-    value.target === `github-release:${REPOSITORY}/${value.tag}` &&
+    value.target === `github-release:${RELEASE_REPOSITORY}/${value.tag}` &&
     value.releaseUrl ===
-      `https://github.com/${REPOSITORY}/releases/tag/${value.tag}` &&
+      `${RELEASE_REPOSITORY_URL}/releases/tag/${value.tag}` &&
     record(value.assetDigests) &&
     Object.keys(value.assetDigests).length === ASSETS.length &&
     ASSETS.every(
@@ -72,7 +74,7 @@ function sourceText(value) {
 }
 
 function proposal(published, source) {
-  const base = `https://github.com/${REPOSITORY}/releases/download/${published.tag}`;
+  const base = `${RELEASE_REPOSITORY_URL}/releases/download/${published.tag}`;
   if (
     !record(source) ||
     typeof source.commit !== "string" ||
@@ -163,8 +165,10 @@ function proposal(published, source) {
         new Set(keys).size !== 3 ||
         keys.some((key) => !["git", "ref", "path"].includes(key)) ||
         ![
-          `https://github.com/${REPOSITORY}`,
-          `https://github.com/${REPOSITORY}.git`,
+          RELEASE_REPOSITORY_URL,
+          `${RELEASE_REPOSITORY_URL}.git`,
+          LEGACY_REPOSITORY_URL,
+          `${LEGACY_REPOSITORY_URL}.git`,
         ].includes(url.searchParams.get("git")) ||
         url.searchParams.get("path") !== source.modulePath ||
         ref === null ||

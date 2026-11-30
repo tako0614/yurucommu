@@ -36,6 +36,8 @@ const packageJson = JSON.parse(packageSource) as {
 };
 const packageVersion = packageJson.version;
 const packageTag = `v${packageVersion}`;
+const releaseRepository = "https://github.com/takos-inc/yurucommu";
+const historicalRepository = "https://github.com/tako0614/yurucommu";
 const repositoryManifest = JSON.parse(repositorySource) as {
   apiVersion: string;
   kind: string;
@@ -115,8 +117,8 @@ async function createReleaseHarness(scenario: ReleaseScenario) {
   const artifactDigest = sha256(artifact);
   const version = scenario.version ?? packageVersion;
   const tag = `v${version}`;
-  const artifactUrl = `https://github.com/tako0614/yurucommu/releases/download/${tag}/yurucommu-worker.js`;
-  const manifestUrl = `https://github.com/tako0614/yurucommu/releases/download/${tag}/takosumi-artifact.json`;
+  const artifactUrl = `${releaseRepository}/releases/download/${tag}/yurucommu-worker.js`;
+  const manifestUrl = `${releaseRepository}/releases/download/${tag}/takosumi-artifact.json`;
   const manifest = {
     kind: "takosumi.worker-artifact@v1",
     app: "yurucommu",
@@ -193,7 +195,11 @@ async function createReleaseHarness(scenario: ReleaseScenario) {
     ),
     writeFile(
       join(root, "main.tf"),
-      replaceDigest(rootModule.replaceAll(fixtureSourceTag, tag)),
+      replaceDigest(
+        rootModule
+          .replaceAll(fixtureSourceTag, tag)
+          .replace(historicalRepository, releaseRepository),
+      ),
     ),
     writeFile(join(takoform, "main.tf"), replaceDigest(takoformModule)),
     writeFile(artifactPath, artifact),
@@ -248,7 +254,7 @@ exit 0
     `#!/bin/sh
 set -eu
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
-if [ "$1" = "api" ] && [ "$2" = "repos/tako0614/yurucommu/immutable-releases" ]; then
+if [ "$1" = "api" ] && [ "$2" = "repos/takos-inc/yurucommu/immutable-releases" ]; then
   printf '%s' "$FAKE_GH_IMMUTABLE_SETTINGS"
   exit 0
 fi
@@ -392,7 +398,10 @@ describe("release version", () => {
   });
 
   test("binds the repository manifest module and asset pins to one package release", () => {
-    const artifactUrl = `https://github.com/tako0614/yurucommu/releases/download/${packageTag}/yurucommu-worker.js`;
+    const release = releaseLock.releases[packageTag];
+    const artifactUrl =
+      release?.artifact.url ??
+      `${releaseRepository}/releases/download/${packageTag}/yurucommu-worker.js`;
     expect(repositoryManifest.apiVersion).toBe("takosumi.com/v2.4");
     expect(repositoryManifest.kind).toBe("Repository");
     const rootModule = repositoryManifest.install.modules["."];
@@ -422,9 +431,12 @@ describe("release version", () => {
     expect(deploymentDefault(moduleSource, "worker_bundle_url")).toBe(
       artifactUrl,
     );
-    expect(deploymentDefault(moduleSource, "worker_bundle_sha256")).toBe(
-      "sha256:9968a04573a6b224f56f1aead0c09ed8bf835c7d808235a7013aff1ea44c7d3c",
+    const artifactDigest = deploymentDefault(
+      moduleSource,
+      "worker_bundle_sha256",
     );
+    expect(artifactDigest).toMatch(/^sha256:[0-9a-f]{64}$/u);
+    if (release) expect(artifactDigest).toBe(release.artifact.sha256);
     expect(takoformModuleSource).not.toContain('variable "worker_release_tag"');
     expect(takoformModuleSource).not.toContain('variable "worker_bundle_url"');
     expect(takoformModuleSource).toContain(
@@ -435,13 +447,15 @@ describe("release version", () => {
   test("keeps every published release lock entry internally consistent", () => {
     for (const [tag, pin] of Object.entries(releaseLock.releases)) {
       expect(pin.commit).toMatch(/^[a-f0-9]{40}$/u);
-      expect(pin.artifact.url).toBe(
-        `https://github.com/tako0614/yurucommu/releases/download/${tag}/yurucommu-worker.js`,
+      const bases = [releaseRepository, historicalRepository].map(
+        (repository) => `${repository}/releases/download/${tag}`,
       );
+      const base = bases.find(
+        (candidate) => pin.artifact.url === `${candidate}/yurucommu-worker.js`,
+      );
+      expect(base).toBeDefined();
       expect(pin.artifact.sha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
-      expect(pin.manifest.url).toBe(
-        `https://github.com/tako0614/yurucommu/releases/download/${tag}/takosumi-artifact.json`,
-      );
+      expect(pin.manifest.url).toBe(`${base}/takosumi-artifact.json`);
       expect(pin.manifest.sha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
     }
   });
@@ -713,9 +727,10 @@ describe("release surface status", () => {
     expect(new Set(installHrefs).size).toBe(1);
     for (const href of installHrefs) {
       const parsed = new URL(href.replaceAll("&amp;", "&"));
-      expect(parsed.searchParams.get("git")).toBe(
-        "https://github.com/tako0614/yurucommu.git",
-      );
+      expect([
+        `${releaseRepository}.git`,
+        `${historicalRepository}.git`,
+      ]).toContain(parsed.searchParams.get("git") ?? "");
       expect(parsed.searchParams.has("kind")).toBe(false);
       expect(parsed.searchParams.get("path")).toBe("deploy/takoform");
       expect(parsed.searchParams.get("ref")).toMatch(/^[0-9a-f]{40}$/u);
@@ -739,8 +754,8 @@ function readbackPayload(
   const artifactDigest = sha256(artifact);
   const version = options.version ?? packageVersion;
   const tag = `v${version}`;
-  const artifactUrl = `https://github.com/tako0614/yurucommu/releases/download/${tag}/yurucommu-worker.js`;
-  const manifestUrl = `https://github.com/tako0614/yurucommu/releases/download/${tag}/takosumi-artifact.json`;
+  const artifactUrl = `${releaseRepository}/releases/download/${tag}/yurucommu-worker.js`;
+  const manifestUrl = `${releaseRepository}/releases/download/${tag}/takosumi-artifact.json`;
   const manifest = {
     kind: "takosumi.worker-artifact@v1",
     app: "yurucommu",
@@ -779,7 +794,7 @@ function readbackPayload(
     isPrerelease: options.isPrerelease ?? version.includes("-"),
     isImmutable,
     tagName: tag,
-    url: `https://github.com/tako0614/yurucommu/releases/tag/${tag}`,
+    url: `${releaseRepository}/releases/tag/${tag}`,
     assets,
   };
   if (isImmutable === undefined) delete payload.isImmutable;
@@ -971,7 +986,7 @@ describe("immutable GitHub release guard", () => {
     const commands = result.ghLog.trim().split("\n");
     const settingRead = commands.findIndex(
       (command) =>
-        command === "api repos/tako0614/yurucommu/immutable-releases",
+        command === "api repos/takos-inc/yurucommu/immutable-releases",
     );
     const create = commands.findIndex((command) =>
       command.startsWith("release create "),
@@ -979,7 +994,15 @@ describe("immutable GitHub release guard", () => {
     expect(result.exitCode).toBe(0);
     expect(settingRead).toBeGreaterThanOrEqual(0);
     expect(create).toBe(settingRead + 1);
+    for (const command of commands.filter((value) =>
+      value.startsWith("release "),
+    )) {
+      expect(command).toContain("--repo takos-inc/yurucommu");
+    }
     expect(result.stdout).toContain('"status": "PUBLISHED"');
+    expect(result.stdout).toContain(
+      `github-release:takos-inc/yurucommu/${packageTag}`,
+    );
   });
 
   test("retains lost-ack behavior when create fails after the setting read", async () => {
@@ -991,12 +1014,27 @@ describe("immutable GitHub release guard", () => {
 
     expect(result.exitCode).not.toBe(0);
     expect(result.ghLog).toContain(
-      "api repos/tako0614/yurucommu/immutable-releases",
+      "api repos/takos-inc/yurucommu/immutable-releases",
     );
     expect(result.ghLog).toContain("release create");
     expect(result.stdout).not.toContain('"status": "PUBLISHED"');
     expect(result.stderr).toContain(
       `publication of ${packageTag} started but did not complete cleanly`,
     );
+  });
+
+  test("withholds PUBLISHED when readback names the former repository", async () => {
+    const readback = JSON.parse(readbackPayload(true));
+    readback.url = `${historicalRepository}/releases/tag/${packageTag}`;
+    const result = await createReleaseHarness({
+      immutableSettings: JSON.stringify({ enabled: true }),
+      readback: JSON.stringify(readback),
+    });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.ghLog).toContain("release create");
+    expect(result.ghLog).not.toContain("release download");
+    expect(result.stdout).not.toContain('"status": "PUBLISHED"');
+    expect(result.stderr).toContain("does not name the canonical repository");
   });
 });
