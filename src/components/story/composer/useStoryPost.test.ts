@@ -18,6 +18,7 @@ for (const scenario of [
   "logout-before-post",
   "hosted-user-before-post",
   "server-during-render",
+  "snapshot-failure",
   "actor-during-upload",
   "server-during-upload",
 ]) {

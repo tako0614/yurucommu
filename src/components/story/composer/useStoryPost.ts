@@ -27,7 +27,6 @@ import { runAcknowledgedStoryEffects } from "./submission/story-ack-lifecycle.ts
 import { useI18n } from "../../../lib/i18n.tsx";
 import {
   captureStorySubmission,
-  copyStorySubmissionCanvas,
   type StorySubmissionDraft,
 } from "./submission/story-submission.ts";
 import { exportCanvasWithVideo, FFmpegError } from "../../../lib/ffmpeg.ts";
@@ -432,7 +431,7 @@ export function useStoryPost(opts: UseStoryPostOptions) {
       // Render canvas first
       await storyCanvas.render();
       if (!identityMatches() || coordinator !== attemptCoordinator) return;
-      const canvas = copyStorySubmissionCanvas(storyCanvas.getCanvas());
+      const canvas = storyCanvas.snapshotRenderedCanvas();
 
       let blob: Blob;
       let contentType: string;
