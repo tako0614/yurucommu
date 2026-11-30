@@ -47,7 +47,8 @@ import {
   acknowledgeFeedEditAtom,
   hideFeedAuthorAtom,
 } from "../atoms/feed-cache.ts";
-import { editPost, blockUser, muteUser, reportContent } from "../lib/api.ts";
+import { blockUser, muteUser, reportContent } from "../lib/api.ts";
+import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import type { ActorStories, Post } from "../types/index.ts";
 
 export function useTimelineState() {
@@ -389,34 +390,15 @@ export function useTimelineState() {
     }
   };
 
-  // Edit your own post. The modal is opened by stashing the target post; saving
-  // PATCHes content/summary and merges the server's confirmed fields back into
-  // the in-memory feed (also into the staged "new posts" buffer in case the
-  // edited post is still queued there) so the change shows without a refetch.
-  const [editingPost, setEditingPost] = createSignal<Post | null>(null);
-  const [savingEdit, setSavingEdit] = createSignal(false);
-
+  const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
+    usePostEditor(
+      (key) => t()(key),
+      setToasts,
+      (target, updated) => {
+        acknowledgeFeedEdit(target.ap_id, updated);
+      },
+    );
   const handleEdit = (post: Post) => setEditingPost(post);
-
-  const handleSaveEdit = async (data: {
-    content: string;
-    summary: string | null;
-  }) => {
-    const target = editingPost();
-    if (!target || savingEdit()) return;
-    setSavingEdit(true);
-    try {
-      const updated = await editPost(target.ap_id, data);
-      acknowledgeFeedEdit(target.ap_id, updated);
-      setEditingPost(null);
-      pushToast(setToasts, t()("feedback.postEdited"), { kind: "success" });
-    } catch (e) {
-      console.error("Failed to edit post:", e);
-      toastError("feedback.editFailed");
-    } finally {
-      setSavingEdit(false);
-    }
-  };
 
   const handleMute = async (post: Post) => {
     try {
