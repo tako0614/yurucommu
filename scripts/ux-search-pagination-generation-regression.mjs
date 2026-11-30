@@ -65,6 +65,8 @@ let web,
   profile,
   alpha,
   beta,
+  remoteOld,
+  remoteCurrent,
   origin,
   mode = "actors",
   sortCase = false;
@@ -170,6 +172,8 @@ try {
   });
   alpha = pending();
   beta = pending();
+  remoteOld = pending();
+  remoteCurrent = pending();
   profile = await mkdtemp(join(tempRoot, "yuru-search-pagination-profile-"));
   context = await chromium.launchPersistentContext(profile, {
     executablePath: browserExecutable,
@@ -201,6 +205,26 @@ try {
         });
       return route.abort();
     }
+    if (url.pathname === "/api/search/remote") {
+      const query = url.searchParams.get("q");
+      const request =
+        query === "old@fixture.invalid"
+          ? remoteOld
+          : query === "new@fixture.invalid"
+            ? remoteCurrent
+            : null;
+      if (!request) return json(route, { actors: [] });
+      request.count++;
+      request.entered.resolve();
+      await request.release.promise;
+      return json(route, {
+        actors: [
+          named(
+            query === "old@fixture.invalid" ? "remote-stale" : "remote-current",
+          ),
+        ],
+      });
+    }
     if (["/api/search/actors", "/api/search/posts"].includes(url.pathname)) {
       const kind = url.pathname.endsWith("actors") ? "actors" : "posts";
       const q = url.searchParams.get("q");
@@ -211,6 +235,11 @@ try {
         offset,
         sort: url.searchParams.get("sort"),
       });
+      if (
+        kind === "actors" &&
+        ["old@fixture.invalid", "new@fixture.invalid"].includes(q)
+      )
+        return json(route, { actors: [], has_more: false });
       if (kind !== mode)
         return json(
           route,
@@ -287,9 +316,11 @@ try {
         const url = new URL(this.url);
         const query = url.searchParams.get("q");
         if (
-          ["/api/search/actors", "/api/search/posts"].includes(url.pathname) &&
-          ["alpha", "beta"].includes(query) &&
-          url.searchParams.get("offset") === "1"
+          (["/api/search/actors", "/api/search/posts"].includes(url.pathname) &&
+            ["alpha", "beta"].includes(query) &&
+            url.searchParams.get("offset") === "1") ||
+          (url.pathname === "/api/search/remote" &&
+            ["old@fixture.invalid", "new@fixture.invalid"].includes(query))
         ) {
           const key = `${url.pathname}:${query}`;
           globalThis.__uxPaginationBodies[key] =
@@ -510,6 +541,79 @@ try {
         (r) => r.kind === "actors" && r.q === "retry" && r.offset === 1,
       ).length === 2,
   );
+  const remoteResponse = (query) =>
+    page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === "/api/search/remote" &&
+          url.searchParams.get("q") === query
+        );
+      },
+      { timeout },
+    );
+  await page.goto(`${origin}/search?search=old@fixture.invalid&tab=users`);
+  const remoteToggle = page
+    .getByRole("button", {
+      name: /他のサーバーを探す|Search other servers/,
+    })
+    .first();
+  await remoteToggle.click();
+  await bounded(remoteOld.entered.promise, "old remote lookup intercepted");
+  const remoteIndicator = page.getByText(
+    /他のサーバーを検索中|Searching other servers/,
+  );
+  await remoteIndicator.waitFor();
+  await remoteToggle.click();
+  const currentLocal = page.waitForResponse(
+    (response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/search/actors" &&
+        url.searchParams.get("q") === "new@fixture.invalid"
+      );
+    },
+    { timeout },
+  );
+  await input().fill("new@fixture.invalid");
+  await input().press("Enter");
+  await currentLocal;
+  await remoteToggle.waitFor();
+  await remoteToggle.click();
+  await bounded(
+    remoteCurrent.entered.promise,
+    "current remote lookup intercepted",
+  );
+  await remoteIndicator.waitFor();
+  const oldResponse = remoteResponse("old@fixture.invalid");
+  remoteOld.release.resolve();
+  await oldResponse;
+  await bodyRead("remote", "old@fixture.invalid", 1);
+  await settle();
+  check(
+    "remote: stale completion keeps the current loading indicator",
+    await remoteIndicator.isVisible(),
+  );
+  check(
+    "remote: stale actor does not enter current results",
+    (await page.getByText("remote-stale", { exact: true }).count()) === 0,
+  );
+  const currentResponse = remoteResponse("new@fixture.invalid");
+  remoteCurrent.release.resolve();
+  await currentResponse;
+  await bodyRead("remote", "new@fixture.invalid", 1);
+  await page.getByText("remote-current", { exact: true }).waitFor();
+  check(
+    "remote: current response shows only one current actor",
+    (await page.getByText("remote-current", { exact: true }).count()) === 1 &&
+      remoteOld.count === 1 &&
+      remoteCurrent.count === 1,
+  );
+  await remoteIndicator.waitFor({ state: "hidden" });
+  check(
+    "remote: current completion clears the loading indicator",
+    !(await remoteIndicator.isVisible()),
+  );
   if (process.env.YURU_SYNTHETIC_UNEXPECTED_CONSOLE === "1")
     await page.addScriptTag({
       url: `${origin}/assets/__ux-unexpected-console.js`,
@@ -519,6 +623,8 @@ try {
 } finally {
   alpha?.release.resolve();
   beta?.release.resolve();
+  remoteOld?.release.resolve();
+  remoteCurrent?.release.resolve();
   if (context)
     try {
       await bounded(context.close(), "browser cleanup");

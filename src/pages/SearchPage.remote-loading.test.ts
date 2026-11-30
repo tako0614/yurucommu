@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 // Exercise the result owner directly and retain the existing page-wiring probe.
 // There is no DOM test runtime in this package; the page probe replaces only
 // its JSX return, while both modes run the real controller callbacks and effects.
+// Any other JSX is compiled but throws if the probe invokes it.
 // Module mocks remain in a child process so they cannot leak into other tests.
 const childSource = String.raw`
 import { mock } from "bun:test";
@@ -22,10 +23,10 @@ const fields = [
   "changePostsSort", "loadMorePosts", "searchPostsResult",
 ];
 let returnReplacements = 0;
-const iconReplacements = [];
 const events = new EventTarget();
 globalThis.addEventListener = events.addEventListener.bind(events);
 globalThis.removeEventListener = events.removeEventListener.bind(events);
+globalThis.__searchProbeJsx = () => { throw new Error("unexpected JSX invocation outside the page render"); };
 let networkCalls = 0;
 globalThis.fetch = () => { networkCalls++; throw new Error("unexpected_network"); };
 
@@ -40,7 +41,9 @@ if (mode === "page") Bun.plugin({
         compilerOptions: {
           module: ts.ModuleKind.ESNext,
           target: ts.ScriptTarget.ES2022,
-          jsx: ts.JsxEmit.Preserve,
+          jsx: ts.JsxEmit.React,
+          jsxFactory: "globalThis.__searchProbeJsx",
+          jsxFragmentFactory: "globalThis.__searchProbeFragment",
           verbatimModuleSyntax: false,
         },
         transformers: {
@@ -68,23 +71,6 @@ if (mode === "page") Bun.plugin({
                   ts.factory.updateBlock(node.body, statements),
                 );
               }
-              // Neutralize exactly the three standalone SVG helpers. Do not
-              // silently transform any newly introduced JSX or callback.
-              if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) &&
-                  ["SearchEmptyIcon", "CloseIcon", "SearchIcon"].includes(node.name.text)) {
-                const arrow = node.initializer;
-                assert.ok(arrow && ts.isArrowFunction(arrow));
-                assert.ok(ts.isParenthesizedExpression(arrow.body) && ts.isJsxElement(arrow.body.expression));
-                iconReplacements.push(node.name.text);
-                return ts.factory.updateVariableDeclaration(
-                  node, node.name, node.exclamationToken, node.type,
-                  ts.factory.updateArrowFunction(arrow, arrow.modifiers, arrow.typeParameters,
-                    arrow.parameters, arrow.type, arrow.equalsGreaterThanToken, ts.factory.createNull()),
-                );
-              }
-              if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
-                throw new Error("unexpected JSX outside the exact render seam");
-              }
               return ts.visitEachChild(node, visit, context);
             };
             return (root) => ts.visitNode(root, visit);
@@ -92,7 +78,6 @@ if (mode === "page") Bun.plugin({
         },
       });
       assert.equal(returnReplacements, 1);
-      assert.deepEqual(iconReplacements, ["SearchEmptyIcon", "CloseIcon", "SearchIcon"]);
       return { contents: transformed.outputText, loader: "js" };
     });
   },
