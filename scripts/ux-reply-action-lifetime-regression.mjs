@@ -99,7 +99,9 @@ try {
       }
       const path = new URL(request.url, "http://127.0.0.1").pathname;
       const file =
-        path.startsWith("/assets/") || path === "/manifest.webmanifest"
+        path.startsWith("/assets/") ||
+        path === "/manifest.webmanifest" ||
+        path === "/language-init.js"
           ? resolve(dist, `.${decodeURIComponent(path)}`)
           : join(dist, "index.html");
       if (!file.startsWith(dist + sep)) throw new Error("outside built assets");
@@ -925,14 +927,17 @@ try {
       reply.entered.promise,
       "unmounted intercepted synthetic reply",
     );
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     const cardA = page
       .getByText("Post A current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     const cardB = page
       .getByText("Post B current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     await cardA
       .getByRole("button", { name: /^(返信|Reply) 3$/ })
       .waitFor({ timeout: TIMEOUT });
@@ -991,7 +996,10 @@ try {
       reply.entered.promise,
       "reentered A intercepted synthetic reply",
     );
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     await page.getByRole("link", { name: "Post A current" }).click();
     await page
@@ -1048,11 +1056,14 @@ try {
       .getByRole("button", { name: /^(返信|Reply)$/ })
       .click();
     await bounded(reply.entered.promise, "older timeline intercepted reply");
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     const cardA = page
       .getByText("Post A current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     await cardA
       .getByRole("button", { name: /^(返信|Reply) 2$/ })
       .waitFor({ timeout: TIMEOUT });
@@ -1103,11 +1114,14 @@ try {
       reply.entered.promise,
       "newer lower timeline intercepted reply",
     );
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     const cardA = page
       .getByText("Post A current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     await cardA
       .getByRole("button", { name: /^(返信|Reply) 2$/ })
       .waitFor({ timeout: TIMEOUT });
@@ -1158,11 +1172,14 @@ try {
       reply.entered.promise,
       "refreshed timeline intercepted reply",
     );
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     const cardA = page
       .getByText("Post A current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     await cardA
       .getByRole("button", { name: /^(返信|Reply) 4$/ })
       .waitFor({ timeout: TIMEOUT });
@@ -1214,11 +1231,14 @@ try {
       reply.entered.promise,
       "old-session intercepted synthetic reply",
     );
-    await page.locator('aside a[href="/"]').click();
+    await page
+      .locator("aside nav")
+      .getByRole("link", { name: /^(ホーム|Home)$/ })
+      .click();
     await page.waitForURL(origin + "/", { timeout: TIMEOUT });
     const cardA = page
       .getByText("Post A current", { exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'border-b')][1]");
+      .locator("xpath=ancestor::article[1]");
     await cardA
       .getByRole("button", { name: /^(返信|Reply) 3$/ })
       .waitFor({ timeout: TIMEOUT });
