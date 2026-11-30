@@ -10,14 +10,8 @@ import {
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
+import { CommunityDetail, fetchTrendingHashtags } from "../lib/api.ts";
 import {
-  CommunityDetail,
-  fetchCommunities,
-  fetchTrendingHashtags,
-  getYurucommuApiTransport,
-} from "../lib/api.ts";
-import {
-  searchLikeActorIdAtom,
   searchLikeScopeAtom,
   settleSearchLikeWhenReady,
 } from "./searchLikeFollowRegistry.ts";
@@ -40,10 +34,8 @@ import {
   actorAtom,
   hostedUserAtom,
   instancesLoadingAtom,
-  logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -56,6 +48,7 @@ import { EmptyState } from "../components/EmptyState.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { isComposingKey } from "../lib/ime.ts";
+import { useSearchCommunityDiscovery } from "./useSearchCommunityDiscovery.ts";
 import { HeartIcon } from "../components/icons/SocialIcons.tsx";
 import {
   AttachmentGrid,
@@ -119,6 +112,19 @@ export function SearchPage() {
   const scopeCommunities = useAtomValue(scopeCommunitiesAtom);
   const lightbox = useMediaLightbox();
   const [error, setError] = createSignal<string | null>(null);
+  let mounted = true;
+  const {
+    communities,
+    setCommunities,
+    communitiesError,
+    invalidateDiscoverRead,
+    clearDiscoverCommunities,
+    refreshDiscoverCommunities,
+  } = useSearchCommunityDiscovery({
+    store,
+    isMounted: () => mounted,
+    t,
+  });
   const isJoinPending = (id: string) => {
     currentActor();
     currentInstance();
@@ -165,12 +171,6 @@ export function SearchPage() {
       ? `${query} — ${t("nav.search")}`
       : t("nav.search");
   });
-  const [communities, setCommunities] = createSignal<CommunityDetail[]>([]);
-  // Distinguishes a failed community fetch from a genuinely-empty list, so a
-  // transient /api/communities failure shows a retry instead of "no communities".
-  const [communitiesError, setCommunitiesError] = createSignal<string | null>(
-    null,
-  );
   // A public list response does not identify its viewer. Keep an in-flight or
   // unresolved original visible even if that response says it is a member.
   const discoverCommunities = createMemo(() =>
@@ -191,11 +191,9 @@ export function SearchPage() {
       new Set(communities().map((community) => community.ap_id)),
     );
   });
-  let mounted = true;
-  let discoverReadGen = 0;
   onCleanup(() => {
     mounted = false;
-    discoverReadGen++;
+    invalidateDiscoverRead();
   });
   const {
     checkingJoinStatus,
@@ -212,69 +210,13 @@ export function SearchPage() {
     t,
     setToasts,
     isMounted: () => mounted,
-    invalidateDiscoverRead: () => {
-      discoverReadGen++;
-    },
+    invalidateDiscoverRead,
     settleWhenReady: settleSearchLikeWhenReady,
   });
   const [trendingHashtags, setTrendingHashtags] = createSignal<
     { tag: string; count: number }[]
   >([]);
   const [trendingError, setTrendingError] = createSignal<string | null>(null);
-
-  // Pull the community list that backs the discover surface. Kept in a function
-  // so it can be re-run when the list goes stale (window refocus, membership
-  // change) rather than only once on mount.
-  const refreshDiscoverCommunities = () => {
-    const gen = ++discoverReadGen;
-    let scope: symbol;
-    let strategy: ReturnType<typeof getAuthStrategy>;
-    let transport: ReturnType<typeof getYurucommuApiTransport>;
-    let url: string;
-    try {
-      if (
-        !store.get(searchLikeActorIdAtom) ||
-        store.get(logoutBusyAtom) ||
-        store.get(instancesLoadingAtom)
-      )
-        return;
-      scope = store.get(searchLikeScopeAtom);
-      strategy = getAuthStrategy();
-      transport = getYurucommuApiTransport();
-      url = transport.resolveUrl("/api/communities");
-    } catch {
-      if (mounted && gen === discoverReadGen)
-        setCommunitiesError(t("common.loadFailed"));
-      return;
-    }
-    const current = () => {
-      try {
-        return (
-          mounted &&
-          gen === discoverReadGen &&
-          !store.get(logoutBusyAtom) &&
-          !store.get(instancesLoadingAtom) &&
-          store.get(searchLikeScopeAtom) === scope &&
-          getAuthStrategy() === strategy &&
-          getYurucommuApiTransport() === transport &&
-          transport.resolveUrl("/api/communities") === url
-        );
-      } catch {
-        return false;
-      }
-    };
-    fetchCommunities()
-      .then((list) => {
-        if (!current()) return;
-        setCommunities(list);
-        setCommunitiesError(null);
-      })
-      .catch((e) => {
-        if (!current()) return;
-        console.error("Failed to fetch communities", e);
-        setCommunitiesError(t("common.loadFailed"));
-      });
-  };
 
   let previousDiscoveryScope: symbol | undefined;
   let previousDiscoveryLoading = false;
@@ -290,11 +232,8 @@ export function SearchPage() {
     const wasLoading = previousDiscoveryLoading;
     previousDiscoveryScope = nextScope;
     previousDiscoveryLoading = loading;
-    if (changed || loading) discoverReadGen++;
-    if (changed) {
-      setCommunities([]);
-      setCommunitiesError(null);
-    }
+    if (changed || loading) invalidateDiscoverRead();
+    if (changed) clearDiscoverCommunities();
     if (!loading && (changed || wasLoading)) refreshDiscoverCommunities();
   });
 
