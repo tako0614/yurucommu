@@ -11,7 +11,6 @@ import type { Actor } from "../../types/index.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { CloseIcon, CloseIconLarge, ImageIcon } from "./TimelineIcons.tsx";
 import type { PostVisibility } from "../../atoms/post-draft.ts";
-import type { InhabitedScope } from "../../atoms/scope.ts";
 import { EmojiPicker } from "../story/EmojiPicker.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
 import { isComposingKey } from "../../lib/ime.ts";
@@ -49,9 +48,6 @@ export type DraftRecoveryControls = {
 interface TimelinePostModalProps {
   isOpen: boolean;
   actor: Actor;
-  // Posting is always personal (a post goes to your reach). `scope` is only
-  // used to render the reach line; callers pass PERSONAL_SCOPE.
-  scope: InhabitedScope;
   postContent: string;
   onPostContentChange: (value: string) => void;
   postSummary: string;

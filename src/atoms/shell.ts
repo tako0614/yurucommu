@@ -17,5 +17,5 @@ export const createScopeOpenAtom = atom(false);
 
 export const showPostModalAtom = atom(false);
 
-// The shell mounts one ScopeSwitcherSheet for the home and composer controls.
+// The shell mounts one ScopeSwitcherSheet for the home filter controls.
 export const showScopeSwitcherAtom = atom(false);
