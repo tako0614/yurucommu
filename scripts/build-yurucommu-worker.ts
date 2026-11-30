@@ -90,6 +90,7 @@ export function shouldEmbedClientAsset(relativePath: string): boolean {
   return (
     relativePath !== "yurucommu-worker.js" &&
     relativePath !== "yurucommu-entry.generated.ts" &&
+    !relativePath.startsWith("takoform-v2/") &&
     // A previous explicit D-candidate build may share dist/ with client assets.
     // It must never be served as a public static asset by the normal Worker.
     relativePath !== "yurucommu-call-dispatcher.js"
@@ -144,6 +145,7 @@ export function createEntrySource(
   assets: Record<string, StaticAsset>,
   profile: WorkerEntryProfile = "default",
   migrations: readonly BundledD1Migration[] = [],
+  takoformV2 = false,
 ): string {
   const actorBindingTypes =
     profile === "actor-candidate"
@@ -160,16 +162,22 @@ type ActorBindings = YurucommuWorkerBindings & Pick<Env, "REALTIME_STREAM" | "CA
       : "";
   // This shim serializes build data and selects the explicit Actor-only type
   // and exports. The imported authored module owns all runtime behavior.
-  return `import { createYurucommuWorkerEntry } from "../scripts/yurucommu-worker-entry.ts";
+  const entryImport = takoformV2
+    ? 'import { createTakoformV2WorkerEntry } from "../scripts/yurucommu-takoform-v2-worker.ts";'
+    : 'import { createYurucommuWorkerEntry } from "../scripts/yurucommu-worker-entry.ts";';
+  const factory = takoformV2
+    ? "createTakoformV2WorkerEntry"
+    : `createYurucommuWorkerEntry${actorTypeArgument}`;
+  return `${entryImport}
 import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
 ${actorBindingTypes}
 const EMBEDDED_ASSETS = ${JSON.stringify(assets, null, 2)};
 const BUNDLED_D1_MIGRATIONS: readonly BundledD1Migration[] = ${JSON.stringify(migrations)};
-export default createYurucommuWorkerEntry${actorTypeArgument}(EMBEDDED_ASSETS, BUNDLED_D1_MIGRATIONS);
+export default ${factory}(EMBEDDED_ASSETS, BUNDLED_D1_MIGRATIONS);
 ${actorExports}`;
 }
 
-export async function main(): Promise<void> {
+export async function main(takoformV2 = false): Promise<void> {
   resolveWorkerEntryProfile();
   const migrations = await readBundledD1Migrations();
   await run(["bun", "run", "build:client"]);
@@ -177,12 +185,15 @@ export async function main(): Promise<void> {
   await collectAssets(distDir, assets);
   await writeFile(
     tempEntryFile,
-    createEntrySource(assets, "default", migrations),
+    createEntrySource(assets, "default", migrations, takoformV2),
   );
   try {
     await build({
       entryPoints: [tempEntryFile.pathname],
-      outfile: outputFile.pathname,
+      outfile: (takoformV2
+        ? new URL("takoform-v2/yurucommu-worker.js", distDir)
+        : outputFile
+      ).pathname,
       bundle: true,
       format: "esm",
       platform: "browser",
@@ -277,7 +288,7 @@ if (import.meta.main) {
     } else if (process.argv.includes("--dispatcher-candidate-only")) {
       await buildCallDispatcherCandidate();
     } else {
-      await main();
+      await main(process.argv.includes("--takoform-v2"));
     }
   } finally {
     stop();

@@ -1,0 +1,199 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  prepareTakoformV2Artifacts,
+  takoformV2Migrations,
+} from "./prepare-takoform-v2-artifacts.ts";
+import { handleTakoformV2Queue } from "./yurucommu-takoform-v2-worker.ts";
+
+const schema = new URL(
+  "../deploy/takoform/migrations/schema-bundle.json",
+  import.meta.url,
+);
+
+test("v2 SQL preserves seeded rows in the foreign-key-safe rebuilds", async () => {
+  const original = JSON.parse(await readFile(schema, "utf8"));
+  const migrations = takoformV2Migrations(original);
+  expect(
+    migrations
+      .filter((entry, i) => entry.sql !== original.entries[i].sql)
+      .map(({ name }) => name),
+  ).toEqual([
+    "0003_activity_remote_object_edges.sql",
+    "0011_drop_remote_actor_fks.sql",
+  ]);
+  const db = new Database(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    for (const { name, sql } of migrations) {
+      if (name.startsWith("0003_")) {
+        db.exec(`
+          INSERT INTO actors (ap_id,type,preferred_username,inbox,outbox,followers_url,following_url,public_key_pem,private_key_pem)
+          VALUES ('actor','Person','actor','i','o','f','g','fixture-pk','fixture-sk');
+          INSERT INTO activities (ap_id,type,actor_ap_id,raw_json) VALUES ('activity','Create','actor','{}');
+          INSERT INTO inbox (actor_ap_id,activity_ap_id,read) VALUES ('actor','activity',1);
+        `);
+      }
+      if (name.startsWith("0011_")) {
+        db.exec(`
+          INSERT INTO objects (ap_id, attributed_to) VALUES ('object', 'actor');
+          INSERT INTO likes (actor_ap_id, object_ap_id) VALUES ('actor', 'object');
+          INSERT INTO bookmarks (actor_ap_id, object_ap_id) VALUES ('actor', 'object');
+          INSERT INTO object_recipients (object_ap_id, recipient_ap_id, type)
+          VALUES ('object','actor','to');
+        `);
+      }
+      expect(sql).not.toMatch(/^\s*pragma\s/imu);
+      db.transaction(() => db.exec(sql)).immediate();
+      if (name.startsWith("0003_")) {
+        expect(
+          db.query("SELECT activity_ap_id, read FROM inbox").all(),
+        ).toEqual([{ activity_ap_id: "activity", read: 1 }]);
+      }
+      if (name.startsWith("0011_")) {
+        for (const table of ["likes", "bookmarks", "object_recipients"]) {
+          expect(db.query(`SELECT object_ap_id FROM ${table}`).all()).toEqual([
+            { object_ap_id: "object" },
+          ]);
+        }
+      }
+    }
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+test("writes manifests whose public descriptors identify the exact local bytes", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "yuru-takoform-v2-test-"));
+  const output = join(scratch, "release");
+  const root = "https://artifacts.example.invalid/yuru/commit/";
+  try {
+    const { artifacts } = await prepareTakoformV2Artifacts(
+      output,
+      root,
+      new URL(import.meta.url),
+      schema,
+    );
+    for (const [kind, artifact] of Object.entries(artifacts)) {
+      expect(artifact.url).toBe(root + kind + "-manifest.json");
+      const manifest = await readFile(join(output, kind + "-manifest.json"));
+      expect(artifact.sha256).toBe(
+        createHash("sha256").update(manifest).digest("hex"),
+      );
+      const parsed = JSON.parse(manifest.toString());
+      if (kind === "worker")
+        expect(parsed.entrypoint).toBe(parsed.files[0].path);
+      for (const file of parsed.files) {
+        expect(file.url).toBe(root + file.path);
+        const bytes = await readFile(join(output, file.path));
+        expect(file.sha256).toBe(
+          createHash("sha256").update(bytes).digest("hex"),
+        );
+      }
+    }
+    await expect(
+      prepareTakoformV2Artifacts(
+        output,
+        root,
+        new URL(import.meta.url),
+        schema,
+      ),
+    ).rejects.toThrow("EEXIST");
+    await expect(
+      prepareTakoformV2Artifacts(
+        output,
+        root + "?token=fixture",
+        new URL(import.meta.url),
+        schema,
+      ),
+    ).rejects.toThrow("no credentials, query, or fragment");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("forwards v2 queue bytes and awaits ordered durable settlement", async () => {
+  const events: unknown[][] = [];
+  let release!: () => void;
+  const latch = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started!: () => void;
+  const acknowledged = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const handle = handleTakoformV2Queue(
+    {
+      batchId: "batch",
+      queue: "yuru-fixture-delivery",
+      messages: [
+        {
+          id: "message",
+          timestampMillis: 0,
+          attempts: 1,
+          body: Uint8Array.of(0, 127, 255),
+        },
+      ],
+      acknowledge: async (id) => {
+        events.push(["ack", id]);
+        started();
+        await latch;
+      },
+      retry: async () => {
+        throw new Error("unexpected single retry");
+      },
+      acknowledgeAll: async () => {
+        throw new Error("unexpected batch acknowledgement");
+      },
+      retryAll: async (delay) => {
+        events.push(["retryAll", delay]);
+      },
+    },
+    async (batch) => {
+      expect(batch.batchId).toBe("batch");
+      expect(batch.messages[0]?.body).toEqual({
+        encoding: "base64",
+        data: "AH//",
+      });
+      batch.messages[0]!.acknowledge();
+      batch.retryAll({ delaySeconds: 60 });
+    },
+  );
+  await acknowledged;
+  expect(events).toEqual([["ack", "message"]]);
+  release();
+  await handle;
+  expect(events).toEqual([
+    ["ack", "message"],
+    ["retryAll", 60],
+  ]);
+});
+
+test("throws a rejected Host settlement so remaining messages stay retryable", async () => {
+  await expect(
+    handleTakoformV2Queue(
+      {
+        batchId: "batch",
+        queue: "yuru-fixture-delivery-dlq",
+        messages: [],
+        acknowledge: async () => {},
+        retry: async () => {},
+        acknowledgeAll: async () => {
+          throw new Error("backend_unavailable");
+        },
+        retryAll: async () => {
+          throw new Error("should not run after an unknown result");
+        },
+      },
+      async (batch) => {
+        batch.acknowledgeAll();
+        batch.retryAll();
+      },
+    ),
+  ).rejects.toThrow("backend_unavailable");
+});
