@@ -13,6 +13,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { TAKOFORM_PROVIDER_VERSION } from "./takoform-provider-pin.ts";
+import {
+  readPrivateFile,
+  readPrivateFileForTest,
+} from "./managed-staging-private-file.ts";
 
 import {
   assertManagedLauncher,
@@ -47,8 +51,6 @@ import {
   parseRunMutationResponse,
   readManagedStagingConfig,
   readTakosumiDeployReceipt,
-  readPrivateFile,
-  readPrivateFileForTest,
   validateManagedSessionCookie,
   STAGING_ENVIRONMENT,
   TAKOFORM_PROVIDER_SOURCE,
@@ -2510,7 +2512,8 @@ describe("Takosumi managed staging contract", () => {
     expect(source).toContain("client.requestJson(path, options)");
     expect(source).toContain("runEnvironmentEvidenceDigest");
     expect(source).not.toContain("apply.completed");
-    expect(source).toContain("readPrivateFile");
+    expect(source).toContain("await readPrivateFile(");
+    expect(source).toContain("await readSecretFile(");
     expect(source).toContain("takosumi.platform-worker-release-evidence@v2");
     expect(source).toContain("createPinnedHttpTransport");
     expect(source).toContain("DNS");
@@ -2528,11 +2531,15 @@ describe("Takosumi managed staging contract", () => {
     );
     expect(source).not.toContain("providerConnectionsFile");
     expect(source).not.toContain("deriveProviderBindings");
-    expect(source).toContain("ctimeMs");
-    expect(source).toContain("left.uid");
-    expect(source).toContain("left.mode");
-    expect(source).toContain("O_NOFOLLOW");
-    expect(source).toContain("realpath");
+    const privateFileSource = await readFile(
+      new URL("./managed-staging-private-file.ts", import.meta.url),
+      "utf8",
+    );
+    expect(privateFileSource).toContain("ctimeMs");
+    expect(privateFileSource).toContain("left.uid");
+    expect(privateFileSource).toContain("left.mode");
+    expect(privateFileSource).toContain("O_NOFOLLOW");
+    expect(privateFileSource).toContain("realpath");
     expect(source).not.toContain("pinnedRequestUrl");
     expect(source).not.toContain("fetchBounded");
     expect(source).not.toContain("YURUCOMMU_E2E_PASSWORD");
