@@ -1,4 +1,4 @@
-import { A } from "@solidjs/router";
+import { A, useNavigate } from "@solidjs/router";
 import { Show, createSignal, onCleanup } from "solid-js";
 import type { Post, PostWithRepost } from "../../types/index.ts";
 import { formatRelativeTime } from "../../lib/datetime.ts";
@@ -58,6 +58,10 @@ const isCoarsePointer = () =>
 
 export function TimelinePostItem(props: TimelinePostItemProps) {
   const { t, language } = useI18n();
+  const navigate = useNavigate();
+  const postHref = () => `/post/${encodeURIComponent(props.post.ap_id)}`;
+  const publishedTime = () =>
+    formatRelativeTime(props.post.published, { locale: language() });
   const lightbox = useMediaLightbox();
   const [burst, setBurst] = createSignal(false);
   // Like/repost COUNTS are shown only on your own posts — the same
@@ -73,6 +77,35 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
   const hasSummary = () => !!props.post.summary && !!props.post.summary.trim();
   // The media hero is hidden behind the CW until revealed.
   const mediaHidden = () => hasSummary() && !cwRevealed();
+
+  // The timestamp is the native detail link. The body also opens the post
+  // when clicked, while its own links and warning toggle stay independent.
+  const onBodyClick = (event: MouseEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey ||
+      (event.target instanceof Element && event.target.closest("a, button")) ||
+      window.getSelection()?.type === "Range"
+    )
+      return;
+    navigate(postHref());
+  };
+
+  const postBody = (className: string) => (
+    <div class={`cursor-pointer ${className}`} onClick={onBodyClick}>
+      <PostContent
+        content={props.post.content}
+        summary={props.post.summary}
+        class="text-[15px] text-neutral-200"
+        revealed={cwRevealed()}
+        onToggleReveal={() => setCwRevealed((value) => !value)}
+      />
+    </div>
+  );
 
   // Single tap on the media opens the lightbox; a second tap within the window
   // is a double-tap that adds a like (Instagram-style: like-only, never
@@ -208,9 +241,13 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
         </span>
       </span>
       <span class="text-neutral-500 shrink-0">{"·"}</span>
-      <span class="text-sm text-neutral-500 shrink-0 whitespace-nowrap">
-        {formatRelativeTime(props.post.published, { locale: language() })}
-      </span>
+      <A
+        href={postHref()}
+        aria-label={t("posts.openPost").replace("{time}", publishedTime())}
+        class="text-sm text-neutral-500 shrink-0 whitespace-nowrap hover:underline"
+      >
+        <time dateTime={props.post.published}>{publishedTime()}</time>
+      </A>
       <PostVisibilityIndicator visibility={props.post.visibility} />
       <Show when={props.post.edited_at}>
         <span class="text-neutral-500 shrink-0">{"·"}</span>
@@ -352,16 +389,7 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
             </A>
             <div class="flex-1 min-w-0">
               {header}
-              <A
-                href={`/post/${encodeURIComponent(props.post.ap_id)}`}
-                class="block"
-              >
-                <PostContent
-                  content={props.post.content}
-                  summary={props.post.summary}
-                  class="text-[15px] text-neutral-200 mt-1"
-                />
-              </A>
+              {postBody("mt-1")}
               {actions}
             </div>
             {lightboxOverlay}
@@ -384,20 +412,7 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
         </div>
 
         {/* Optional text above the hero */}
-        <Show when={props.post.content}>
-          <A
-            href={`/post/${encodeURIComponent(props.post.ap_id)}`}
-            class="block px-4 pb-2"
-          >
-            <PostContent
-              content={props.post.content}
-              summary={props.post.summary}
-              class="text-[15px] text-neutral-200"
-              revealed={cwRevealed()}
-              onToggleReveal={() => setCwRevealed((v) => !v)}
-            />
-          </A>
-        </Show>
+        <Show when={props.post.content}>{postBody("px-4 pb-2")}</Show>
 
         {/* Edge-to-edge media hero with double-tap-to-like. When the post has a
             content warning, the hero stays hidden behind a blurred placeholder
