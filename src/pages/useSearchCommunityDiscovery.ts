@@ -19,7 +19,7 @@ interface SearchCommunityDiscoveryOptions {
   t: Translate;
 }
 
-/** Owns the scoped discovery list read and its identity/transport fence. */
+/** Owns the scoped discovery list and its read/acknowledgement ordering. */
 export function useSearchCommunityDiscovery({
   store,
   isMounted,
@@ -33,6 +33,35 @@ export function useSearchCommunityDiscovery({
 
   const invalidateDiscoverRead = () => {
     discoverReadGen++;
+  };
+
+  const applyJoinAcknowledgement = (
+    originalRow: CommunityDetail,
+    status: "joined" | "pending",
+    prepareScopeRefresh?: () => void,
+  ): boolean => {
+    // Retire earlier discovery reads even if the original row is gone. The
+    // action reserves its scope refresh before we inspect the current rows.
+    invalidateDiscoverRead();
+    prepareScopeRefresh?.();
+    if (!isMounted() || !communities().includes(originalRow)) return false;
+
+    setCommunities((previous) =>
+      previous.map((item) =>
+        item !== originalRow
+          ? item
+          : status === "joined"
+            ? {
+                ...item,
+                is_member: true,
+                member_role: "member",
+                join_status: null,
+                member_count: item.member_count + 1,
+              }
+            : { ...item, join_status: "pending" },
+      ),
+    );
+    return true;
   };
 
   const clearDiscoverCommunities = () => {
@@ -93,8 +122,8 @@ export function useSearchCommunityDiscovery({
 
   return {
     communities,
-    setCommunities,
     communitiesError,
+    applyJoinAcknowledgement,
     invalidateDiscoverRead,
     clearDiscoverCommunities,
     refreshDiscoverCommunities,

@@ -306,8 +306,7 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
   };
   const callback = actions.createSearchCommunityJoinActions({
     store,
-    communities: () => [],
-    setCommunities: () => {
+    applyJoinAcknowledgement: () => {
       throw new Error("unexpected list update");
     },
     language: () => "en",
@@ -316,7 +315,6 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
       toastList = typeof update === "function" ? update(toastList) : update;
     },
     isMounted: () => true,
-    invalidateDiscoverRead: () => {},
     settleWhenReady: settlement.settleSearchLikeWhenReady,
   }).refreshCurrentJoinScopes;
   const pendingRead = callback(token, attempt.sameScope, {

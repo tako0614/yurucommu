@@ -115,8 +115,8 @@ export function SearchPage() {
   let mounted = true;
   const {
     communities,
-    setCommunities,
     communitiesError,
+    applyJoinAcknowledgement,
     invalidateDiscoverRead,
     clearDiscoverCommunities,
     refreshDiscoverCommunities,
@@ -204,13 +204,11 @@ export function SearchPage() {
     handleJoin,
   } = createSearchCommunityJoinActions({
     store,
-    communities,
-    setCommunities,
+    applyJoinAcknowledgement,
     language,
     t,
     setToasts,
     isMounted: () => mounted,
-    invalidateDiscoverRead,
     settleWhenReady: settleSearchLikeWhenReady,
   });
   const [trendingHashtags, setTrendingHashtags] = createSignal<
