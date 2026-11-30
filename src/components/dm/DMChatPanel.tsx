@@ -15,12 +15,10 @@ import {
   DMContact,
   fetchCommunityMessages,
   fetchUserDMMessages,
-  fetchUserDMTyping,
   markCommunityAsRead,
   markDMAsRead,
   sendCommunityMessage,
   sendUserDMMessage,
-  sendUserDMTyping,
 } from "../../lib/api.ts";
 import { ApiError } from "../../lib/api.ts";
 import { classifyWriteFailure } from "../../lib/write-outcome.ts";
@@ -33,6 +31,7 @@ import { isComposingKey } from "../../lib/ime.ts";
 import { ChatMessagesSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { formatMessageDay, messageDayKey } from "./message-day.ts";
+import { useDMTypingPresence } from "./useDMTypingPresence.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
@@ -55,7 +54,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
   const [deletingMessage, setDeletingMessage] = createSignal<
     Record<string, boolean>
   >({});
-  const [isTyping, setIsTyping] = createSignal(false);
   const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
   const [historyError, setHistoryError] = createSignal<
     "initial" | "older" | null
@@ -75,7 +73,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
   });
   let messagesEndRef!: HTMLDivElement;
   let scrollContainerRef!: HTMLDivElement;
-  let lastTypingSent = 0;
   // Scroll-tracking: remember the previous last-message id and count so the
   // auto-scroll effect only fires when the conversation actually grows, not on
   // every 4s poll (which would yank the user away from history they are reading).
@@ -310,50 +307,7 @@ export function DMChatPanel(props: DMChatPanelProps) {
     }
   });
 
-  createEffect(() => {
-    const contactApId = props.contact.ap_id;
-    const contactType = props.contact.type;
-
-    if (contactType !== "user" || isRemoteContact(contactApId)) {
-      setIsTyping(false);
-      return;
-    }
-
-    let cancelled = false;
-    const pollTyping = async () => {
-      if (document.hidden) return; // don't poll typing state in a backgrounded tab
-      try {
-        const typing = await fetchUserDMTyping(contactApId);
-        if (!cancelled) {
-          setIsTyping(typing.is_typing);
-        }
-      } catch {
-        if (!cancelled) {
-          setIsTyping(false);
-        }
-      }
-    };
-
-    pollTyping();
-    const intervalId = window.setInterval(pollTyping, 4000);
-    onCleanup(() => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-    });
-  });
-
-  const sendTyping = async (value: string) => {
-    if (props.contact.type !== "user") return;
-    if (!value.trim()) return;
-    const now = Date.now();
-    if (now - lastTypingSent < 2000) return;
-    lastTypingSent = now;
-    try {
-      await sendUserDMTyping(props.contact.ap_id);
-    } catch (e) {
-      console.error("Failed to send typing:", e);
-    }
-  };
+  const { isTyping, sendTyping } = useDMTypingPresence(() => props.contact);
 
   const handleSend = async (e: SubmitEvent) => {
     e.preventDefault();
@@ -466,17 +420,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
 
   const getSenderApId = (msg: DMMessage | CommunityMessage): string => {
     return msg.sender.ap_id;
-  };
-
-  // A contact is remote when its AP-ID host differs from this instance's host.
-  // Typing indicators are local-only (no federation delivery), so polling a
-  // remote peer's typing state can never return true and is a dead 4s request.
-  const isRemoteContact = (apId: string): boolean => {
-    try {
-      return new URL(apId).host !== window.location.host;
-    } catch {
-      return false;
-    }
   };
 
   return (
