@@ -1,7 +1,7 @@
 import { atom, type Getter, type Setter } from "jotai/vanilla";
 import { feedItemKey, type Post } from "../types/index.ts";
 import { tAtom } from "./i18n.ts";
-import { fetchTimeline, unbookmarkPost, deletePost } from "../lib/api.ts";
+import { fetchTimeline } from "../lib/api.ts";
 import { fetchFollowingTimeline } from "../lib/following-timeline.ts";
 import {
   actorAtom,
@@ -10,7 +10,13 @@ import {
   logoutBusyAtom,
 } from "./auth.ts";
 import { pushToast, toastWriter } from "./toast.ts";
-import { toggleBookmark, toggleLike, toggleRepost } from "./posts.ts";
+import {
+  beginPostBookmarkMutationAtom,
+  settlePostBookmarkMutationAtom,
+  toggleBookmark,
+  toggleLike,
+  toggleRepost,
+} from "./posts.ts";
 import { scopeQueryAtom } from "./scope.ts";
 import {
   timelinePostsAtom,
@@ -40,9 +46,7 @@ import {
   timelineHeadWindowAtom,
   followingHeadWindowAtom,
   reconcileHeadAcknowledgements,
-  markDeletedFeedPostAtom,
   projectOptimisticFeedInteractionAtom,
-  acknowledgeFeedBookmarkAtom,
 } from "./feed-cache.ts";
 export {
   timelinePostsAtom,
@@ -67,8 +71,6 @@ export {
 import {
   type BookmarkMutation,
   type BookmarkRead,
-  acknowledgeBookmarkReadAtom,
-  beginBookmarkMutation,
   beginBookmarkRead,
   bindBookmarkReadMutation,
   finishBookmarkRead,
@@ -76,7 +78,6 @@ import {
   isBookmarkMutationCurrent,
   ownsBookmarkRead,
   reconcileBookmarkRead,
-  settleBookmarkMutation,
 } from "./bookmark-reads.ts";
 // --- Home feed tab ---
 //
@@ -94,80 +95,6 @@ export const toggleHomeFeedInteractionAtom = atom(
     return toggle(post, (update) =>
       set(projectOptimisticFeedInteractionAtom, "home", update),
     );
-  },
-);
-
-export const togglePostListLikeAtom = atom(
-  null,
-  (_get, set, post: Post, setLocalPosts: Parameters<typeof toggleLike>[1]) =>
-    toggleLike(post, (update) => {
-      setLocalPosts(update);
-      set(projectOptimisticFeedInteractionAtom, "post-list", update);
-    }),
-);
-
-// Keep both deletion entrypoints on the same success-only cache transition.
-// A refusal or missing ACK throws without registering a deletion or hiding rows.
-export const deleteTimelinePostAtom = atom(
-  null,
-  async (get, set, apId: string) => {
-    await deletePost(apId);
-    set(markDeletedFeedPostAtom, apId);
-  },
-);
-
-export const beginTimelineBookmarkMutationAtom = atom(
-  null,
-  (
-    get,
-    set,
-    change: { actorApId: string; apId: string; bookmarked: boolean },
-  ): BookmarkMutation | null => beginBookmarkMutation(get, set, change),
-);
-
-export const settleTimelineBookmarkMutationAtom = atom(
-  null,
-  (
-    get,
-    set,
-    input: { mutation: BookmarkMutation; success: boolean },
-  ): { current: boolean; applied: boolean } => {
-    const result = settleBookmarkMutation(
-      get,
-      set,
-      input.mutation,
-      input.success,
-    );
-    if (result.markRead) set(acknowledgeBookmarkReadAtom, result.markRead);
-    if (result.publish) set(acknowledgeFeedBookmarkAtom, result.publish);
-    return {
-      current: result.current,
-      applied: result.publish?.ticket === input.mutation.ticket,
-    };
-  },
-);
-
-export const unbookmarkTimelinePostAtom = atom(
-  null,
-  async (get, set, apId: string): Promise<boolean> => {
-    const actorApId = get(actorAtom)?.ap_id;
-    if (!actorApId || get(logoutBusyAtom)) return false;
-    const mutation = set(beginTimelineBookmarkMutationAtom, {
-      actorApId,
-      apId,
-      bookmarked: false,
-    });
-    if (!mutation) return false;
-    try {
-      await unbookmarkPost(apId);
-      return set(settleTimelineBookmarkMutationAtom, {
-        mutation,
-        success: true,
-      }).current;
-    } catch (error) {
-      set(settleTimelineBookmarkMutationAtom, { mutation, success: false });
-      throw error;
-    }
   },
 );
 
@@ -191,7 +118,7 @@ export const toggleTimelineBookmarkAtom = atom(
           // toggleBookmark can decline a duplicate before this callback. Start
           // a ticket only once it actually applies the optimistic update.
           if (!mutation) {
-            mutation = set(beginTimelineBookmarkMutationAtom, {
+            mutation = set(beginPostBookmarkMutationAtom, {
               actorApId,
               apId: post.ap_id,
               bookmarked: !post.bookmarked,
@@ -205,13 +132,13 @@ export const toggleTimelineBookmarkAtom = atom(
         () => {
           if (!mutation) return;
           settled = true;
-          set(settleTimelineBookmarkMutationAtom, { mutation, success: true });
+          set(settlePostBookmarkMutationAtom, { mutation, success: true });
         },
         () => !hasBookmarkAcknowledgement(get, interaction, post.ap_id),
       );
     } finally {
       if (mutation && !settled)
-        set(settleTimelineBookmarkMutationAtom, { mutation, success: false });
+        set(settlePostBookmarkMutationAtom, { mutation, success: false });
       finishBookmarkRead(get, set, interaction);
     }
   },

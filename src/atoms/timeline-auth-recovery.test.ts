@@ -111,6 +111,7 @@ async function fixture() {
   });
   let plugin: typeof import("../lib/plugin.ts");
   let timeline: typeof import("./timeline.ts");
+  let postActions: typeof import("./posts.ts");
   let stories: typeof import("./stories.ts");
   let bookmarks: typeof import("./bookmarks.ts");
   let reads: typeof import("./bookmark-reads.ts");
@@ -119,14 +120,16 @@ async function fixture() {
   try {
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    [timeline, stories, bookmarks, reads, auth, scope] = await Promise.all([
-      import("./timeline.ts"),
-      import("./stories.ts"),
-      import("./bookmarks.ts"),
-      import("./bookmark-reads.ts"),
-      import("./auth.ts"),
-      import("./scope.ts"),
-    ]);
+    [timeline, postActions, stories, bookmarks, reads, auth, scope] =
+      await Promise.all([
+        import("./timeline.ts"),
+        import("./posts.ts"),
+        import("./stories.ts"),
+        import("./bookmarks.ts"),
+        import("./bookmark-reads.ts"),
+        import("./auth.ts"),
+        import("./scope.ts"),
+      ]);
   } catch (error) {
     restoreGlobals();
     throw error;
@@ -136,6 +139,7 @@ async function fixture() {
   return {
     store,
     timeline,
+    postActions,
     stories,
     bookmarks,
     reads,
@@ -404,10 +408,7 @@ test("a held A bookmark ACK cannot affect a new A feed after unobserved A-B-A", 
   try {
     const target = post("bookmark-aba", 10, true);
     h.store.set(h.timeline.timelinePostsAtom, [target]);
-    const pending = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const pending = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(pending);
     const old = await h.waitFor(1);
     const checkB = h.store.set(h.auth.checkAuthAtom);

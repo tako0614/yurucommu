@@ -81,6 +81,7 @@ function deferred<T>() {
 type HeldResponse = ReturnType<typeof deferred<Response>> & { path: string };
 type Harness = {
   atoms: typeof import("./timeline.ts");
+  postActions: typeof import("./posts.ts");
   composer: typeof import("./post-composer.ts");
   auth: typeof import("./auth.ts");
   scope: typeof import("./scope.ts");
@@ -175,8 +176,9 @@ async function fixture(): Promise<Harness> {
   });
 
   try {
-    const [atoms, composer, auth, scope] = await Promise.all([
+    const [atoms, postActions, composer, auth, scope] = await Promise.all([
       import("./timeline.ts"),
+      import("./posts.ts"),
       import("./post-composer.ts"),
       import("./auth.ts"),
       import("./scope.ts"),
@@ -186,6 +188,7 @@ async function fixture(): Promise<Harness> {
     store.set(auth.actorAtom, actor());
     return {
       atoms,
+      postActions,
       composer,
       auth,
       scope,
@@ -273,7 +276,7 @@ for (const kind of ["unified", "following"] as const) {
       const loading = h.store.set(f.load);
       await h.waitForHeads(1);
       expect(
-        await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id),
+        await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id),
       ).toBe(true);
       expect(h.store.get(f.posts)[0]!.bookmarked).toBe(false);
       h.heads[0]!.resolve(page([target, other], "older-saved-cursor", true));
@@ -317,7 +320,7 @@ for (const kind of ["unified", "following"] as const) {
       h.store.set(f.posts, [other]);
       const loading = h.store.set(f.load);
       await h.waitForHeads(1);
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
       h.heads[0]!.resolve(
         page(
           [boost, target, { ...other, liked: false }],
@@ -337,7 +340,7 @@ for (const kind of ["unified", "following"] as const) {
       expect(h.store.get(f.cursor)).toBe("absent-cursor");
       const later = h.store.set(f.load);
       await h.waitForHeads(2);
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
       // Respect a later local bookmark change rather than a permanent false
       // overlay. This is field reconciliation, not server mutation ordering.
       h.store.set(f.posts, (rows) =>
@@ -365,7 +368,7 @@ for (const kind of ["unified", "following"] as const) {
           return new Response("refused", { status: 503 });
         });
         await expect(
-          h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id),
+          h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id),
         ).rejects.toThrow();
         expect(h.store.get(f.posts)[0]!.bookmarked).toBe(true);
         h.heads[0]!.resolve(page([target], "refused-cursor", false));
@@ -387,7 +390,7 @@ for (const kind of ["unified", "following"] as const) {
       h.store.set(f.posts, [target]);
       const loading = h.store.set(f.load);
       await h.waitForHeads(1);
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
       h.store.set(h.auth.actorAtom, {
         ...actor(),
         ap_id: `${origin}/ap/users/persona`,
@@ -689,7 +692,7 @@ test("a successful delete mask prevents a later create ACK from restoring the ro
   const h = await fixture();
   const deleted = post("masked-ack", 9);
   try {
-    await h.store.set(h.atoms.deleteTimelinePostAtom, deleted.ap_id);
+    await h.store.set(h.postActions.deletePostAtom, deleted.ap_id);
     await acknowledge(h, deleted);
     expect(h.store.get(h.atoms.timelinePostsAtom)).toEqual([]);
     expect(h.store.get(h.atoms.followingPostsAtom)).toEqual([]);
@@ -883,7 +886,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
             : h.atoms.loadMoreTimelineAtom;
       const loading = h.store.set(read);
       await h.waitForHeads(1);
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
       h.heads[0]!.resolve(
         page([boost, target, unrelated], "next-cursor", false),
       );
@@ -941,7 +944,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
           return new Response("refused", { status: 503 });
         });
         await expect(
-          h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id),
+          h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id),
         ).rejects.toThrow();
         h.heads[0]!.resolve(page([target], "next", true));
         await loading;
@@ -1025,7 +1028,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
             : h.atoms.loadMoreTimelineAtom;
       const loading = h.store.set(read);
       await h.waitForHeads(1);
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
       h.heads[0]!.resolve(page([target], "next", true));
       await loading;
       h.store.set(f.posts, [post("authority-anchor", 10)]);
@@ -1103,7 +1106,7 @@ test("overlapping read windows retain ACKs independently and leave later server 
     const polling = h.store.set(h.atoms.checkNewPostsAtom);
     const paging = h.store.set(h.atoms.loadMoreFollowingTimelineAtom);
     await h.waitForHeads(2);
-    await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id);
+    await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     h.heads[0]!.resolve(page([target], "poll", false));
     await polling;
     expect(h.store.get(h.atoms.pendingNewPostsAtom)[0]!.bookmarked).toBe(false);
@@ -1134,7 +1137,7 @@ test("a failed optimistic Home unsave cannot roll back a later confirmed Bookmar
       async () => new Response(JSON.stringify({ success: true })),
     );
     expect(
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, target.ap_id),
+      await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id),
     ).toBe(true);
     failedDelete.reject(new TypeError("earlier Home ACK lost"));
     await expect(toggling).rejects.toThrow();
@@ -1162,7 +1165,7 @@ for (const later of ["none", "other-object"] as const) {
           async () => new Response(JSON.stringify({ success: true })),
         );
         await h.store.set(
-          h.atoms.unbookmarkTimelinePostAtom,
+          h.postActions.unbookmarkPostAtom,
           objectId("other-rollback-target"),
         );
       }
@@ -1211,9 +1214,13 @@ for (const source of ["Home like", "Home repost", "post-list like"] as const) {
       store.set(atoms.pendingNewPostsAtom, rows);
       const changing =
         source === "post-list like"
-          ? store.set(atoms.togglePostListLikeAtom, target, (update) => {
-              local = update(local);
-            })
+          ? store.set(
+              h.postActions.togglePostListLikeAtom,
+              target,
+              (update) => {
+                local = update(local);
+              },
+            )
           : store.set(atoms.toggleHomeFeedInteractionAtom, op, target);
       const delta = source === "post-list like" ? 0 : 1;
       const checkRows = (visible: Post[], delta: number) => {

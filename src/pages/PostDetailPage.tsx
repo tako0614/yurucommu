@@ -38,10 +38,10 @@ import {
 } from "../atoms/auth.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
-  beginTimelineBookmarkMutationAtom,
-  deleteTimelinePostAtom,
-  settleTimelineBookmarkMutationAtom,
-} from "../atoms/timeline.ts";
+  beginPostBookmarkMutationAtom,
+  deletePostAtom,
+  settlePostBookmarkMutationAtom,
+} from "../atoms/posts.ts";
 import {
   acknowledgeDetailInteractionAtom,
   acknowledgeFeedReplyAtom,
@@ -134,8 +134,8 @@ export function PostDetailPage() {
   const currentInstance = useAtomValue(selectedInstanceIdAtom);
   const currentHostedUser = useAtomValue(hostedUserAtom);
   const store = useStore();
-  const beginBookmarkMutation = useSetAtom(beginTimelineBookmarkMutationAtom);
-  const settleBookmarkMutation = useSetAtom(settleTimelineBookmarkMutationAtom);
+  const beginBookmarkMutation = useSetAtom(beginPostBookmarkMutationAtom);
+  const settleBookmarkMutation = useSetAtom(settlePostBookmarkMutationAtom);
   const params = useParams();
   const navigate = useNavigate();
   const { t, language } = useI18n();
@@ -144,7 +144,7 @@ export function PostDetailPage() {
     acknowledgeDetailInteractionAtom,
   );
   const acknowledgeFeedReply = useSetAtom(acknowledgeFeedReplyAtom);
-  const deleteTimelinePost = useSetAtom(deleteTimelinePostAtom);
+  const deletePost = useSetAtom(deletePostAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
   useDocumentTitle(() => {
@@ -729,7 +729,7 @@ export function PostDetailPage() {
     const attempt = interactions.begin("delete", pending.post.ap_id);
     if (!attempt) return;
     try {
-      await deleteTimelinePost(pending.post.ap_id);
+      await deletePost(pending.post.ap_id);
       if (!pending.sameScope()) return;
       if (!samePage()) {
         await interactions.notify({

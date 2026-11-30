@@ -5,10 +5,7 @@ import { Post } from "../types/index.ts";
 import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
 import { createBookmarksState } from "../atoms/bookmarks.ts";
-import {
-  togglePostListLikeAtom,
-  unbookmarkTimelinePostAtom,
-} from "../atoms/timeline.ts";
+import { togglePostListLikeAtom, unbookmarkPostAtom } from "../atoms/posts.ts";
 import { formatRelativeTime } from "../lib/datetime.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -44,7 +41,7 @@ export function BookmarksPage() {
   const loadMore = useSetAtom(bookmarks.loadMore);
   const disposeBookmarks = useSetAtom(bookmarks.dispose);
   const togglePostListLike = useSetAtom(togglePostListLikeAtom);
-  const unbookmarkTimelinePost = useSetAtom(unbookmarkTimelinePostAtom);
+  const unbookmarkPost = useSetAtom(unbookmarkPostAtom);
   let disposed = false;
   onCleanup(() => {
     disposed = true;
@@ -80,7 +77,7 @@ export function BookmarksPage() {
     if (!actorApId) return;
     unbookmarkInFlight.add(postApId);
     try {
-      const confirmed = await unbookmarkTimelinePost(postApId);
+      const confirmed = await unbookmarkPost(postApId);
       if (!disposed && confirmed) {
         setPosts((prev) => prev.filter((p) => p.ap_id !== postApId));
       }
