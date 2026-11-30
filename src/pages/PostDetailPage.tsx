@@ -12,7 +12,6 @@ import { MediaAttachment, Post } from "../types/index.ts";
 import {
   bookmarkPost,
   createPost,
-  editPost,
   fetchPost,
   getYurucommuApiTransport,
   likePost,
@@ -23,6 +22,7 @@ import {
 } from "../lib/api.ts";
 import { ApiError } from "../lib/api.ts";
 import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
+import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -663,37 +663,15 @@ export function PostDetailPage() {
     });
   };
 
-  // Edit your own post or reply. Mirrors the timeline edit path: PATCH the
-  // content/CW and merge the server's confirmed fields into whichever of the
-  // main post / replies matches by ap_id (no refetch). The same modal serves
-  // both since a reply is just a Post.
-  const [editingPost, setEditingPost] = createSignal<Post | null>(null);
-  const [savingEdit, setSavingEdit] = createSignal(false);
-
-  const handleSaveEdit = async (data: {
-    content: string;
-    summary: string | null;
-  }) => {
-    const target = editingPost();
-    if (!target || savingEdit()) return;
-    setSavingEdit(true);
-    try {
-      const updated = await editPost(target.ap_id, data);
+  const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
+    usePostEditor(t, setToasts, (target, updated) => {
       const merge = (p: Post) =>
         p.ap_id === target.ap_id
           ? { ...p, content: updated.content, summary: updated.summary }
           : p;
       setPost((prev) => (prev ? merge(prev) : prev));
       setReplies((prev) => prev.map(merge));
-      setEditingPost(null);
-      pushToast(setToasts, t("feedback.postEdited"), { kind: "success" });
-    } catch (e) {
-      console.error("Failed to edit post:", e);
-      pushToast(setToasts, t("feedback.editFailed"), { kind: "error" });
-    } finally {
-      setSavingEdit(false);
-    }
-  };
+    });
 
   const confirmDelete = async () => {
     const pending = pendingDelete();
