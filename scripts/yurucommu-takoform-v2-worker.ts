@@ -5,14 +5,21 @@ import type {
 import type { YurucommuPortableBindings } from "./yurucommu-worker-bindings.ts";
 import { createYurucommuWorkerEntry } from "./yurucommu-worker-entry.ts";
 
+type TakoformV2ObjectBucket = Omit<EdgeObjectsBinding, "list" | "put"> & {
+  put(
+    key: string,
+    body: string | ArrayBuffer | ReadableStream,
+    options: Parameters<EdgeObjectsBinding["put"]>[2],
+  ): ReturnType<EdgeObjectsBinding["put"]>;
+  list(options: Parameters<EdgeObjectsBinding["list"]>[0]): Promise<
+    Omit<Awaited<ReturnType<EdgeObjectsBinding["list"]>>, "prefixes"> & {
+      readonly prefixes?: readonly string[];
+    }
+  >;
+};
+
 type V2Bindings = Omit<YurucommuPortableBindings, "MEDIA"> & {
-  readonly MEDIA: Omit<EdgeObjectsBinding, "list"> & {
-    list(options: Parameters<EdgeObjectsBinding["list"]>[0]): Promise<
-      Omit<Awaited<ReturnType<EdgeObjectsBinding["list"]>>, "prefixes"> & {
-        readonly prefixes?: readonly string[];
-      }
-    >;
-  };
+  readonly MEDIA: TakoformV2ObjectBucket;
 };
 
 export type TakoformV2QueueBatch = {
@@ -30,8 +37,9 @@ export type TakoformV2QueueBatch = {
   retryAll(delaySeconds?: number): Promise<void>;
 };
 
-function adaptBindings(env: V2Bindings): YurucommuPortableBindings {
-  const media = env.MEDIA;
+export function adaptTakoformV2ObjectBucket(
+  media: TakoformV2ObjectBucket,
+): EdgeObjectsBinding {
   if (
     !media ||
     typeof media.head !== "function" ||
@@ -43,17 +51,30 @@ function adaptBindings(env: V2Bindings): YurucommuPortableBindings {
     throw new TypeError("Takoform v2 requires the MEDIA ObjectBucket binding");
   }
   return {
-    ...env,
-    MEDIA: {
-      head: (key) => media.head(key),
-      get: (key, options) => media.get(key, options),
-      put: (key, body, options) => media.put(key, body, options),
-      delete: (key) => media.delete(key),
-      list: async (options) => {
-        const page = await media.list(options);
-        return { ...page, prefixes: page.prefixes ?? [] };
-      },
+    head: (key) => media.head(key),
+    get: (key, options) => media.get(key, options),
+    put: (key, body, options) => {
+      // The v2 bucket accepts an ArrayBuffer, while Core can supply a view.
+      // Copy only the view's byte range, including for non-Uint8Array views.
+      const payload = ArrayBuffer.isView(body)
+        ? Uint8Array.from(
+            new Uint8Array(body.buffer, body.byteOffset, body.byteLength),
+          ).buffer
+        : body;
+      return media.put(key, payload, options);
     },
+    delete: (key) => media.delete(key),
+    list: async (options) => {
+      const page = await media.list(options);
+      return { ...page, prefixes: page.prefixes ?? [] };
+    },
+  };
+}
+
+function adaptBindings(env: V2Bindings): YurucommuPortableBindings {
+  return {
+    ...env,
+    MEDIA: adaptTakoformV2ObjectBucket(env.MEDIA),
   };
 }
 

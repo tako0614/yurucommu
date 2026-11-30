@@ -1,3 +1,4 @@
+import { wrapEdgeObjectsAsBucket } from "@takosjp/yurucommu-core/server";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -9,7 +10,10 @@ import {
   prepareTakoformV2Artifacts,
   takoformV2Migrations,
 } from "./prepare-takoform-v2-artifacts.ts";
-import { handleTakoformV2Queue } from "./yurucommu-takoform-v2-worker.ts";
+import {
+  adaptTakoformV2ObjectBucket,
+  handleTakoformV2Queue,
+} from "./yurucommu-takoform-v2-worker.ts";
 
 const schema = new URL(
   "../deploy/takoform/migrations/schema-bundle.json",
@@ -136,6 +140,41 @@ test("writes manifests whose public descriptors identify the exact local bytes",
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+});
+
+test("the v2 bucket accepts exact view bytes and Core's buffered stream bytes", async () => {
+  const uploads: { bytes: number[]; contentLength: number | undefined }[] = [];
+  const bucket = adaptTakoformV2ObjectBucket({
+    head: async () => null,
+    get: async () => null,
+    put: async (_key, body, options) => {
+      if (!(body instanceof ArrayBuffer)) {
+        throw new TypeError("The v2 bucket requires an ArrayBuffer here");
+      }
+      uploads.push({
+        bytes: Array.from(new Uint8Array(body)),
+        contentLength: options?.contentLength,
+      });
+      return { etag: "fixture", size: body.byteLength };
+    },
+    delete: async () => {},
+    list: async () => ({ objects: [], truncated: false }),
+  });
+  const view = Uint8Array.of(42, 17, 91, 7).subarray(1, 3);
+  await bucket.put("media", view, { contentLength: 2 });
+  await wrapEdgeObjectsAsBucket(bucket).put(
+    "stream",
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(view);
+        controller.close();
+      },
+    }),
+  );
+  expect(uploads).toEqual([
+    { bytes: [17, 91], contentLength: 2 },
+    { bytes: [17, 91], contentLength: 2 },
+  ]);
 });
 
 test("forwards v2 queue bytes and awaits ordered durable settlement", async () => {
