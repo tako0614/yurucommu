@@ -633,12 +633,13 @@ export function createStoryIntentCoordinator(
         status: "pending",
         writeHistory: hadUnknown ? "has-unknown" : "no-unknown",
       };
+      const makeUnconfirmed = (): CurrentStoryIntentRecord => ({
+        ...pending,
+        status: "unconfirmed",
+        writeHistory: "has-unknown",
+      });
       if (!save(pending)) {
-        record = {
-          ...pending,
-          status: "unconfirmed",
-          writeHistory: "has-unknown",
-        };
+        record = makeUnconfirmed();
         return blocked();
       }
       let response: unknown;
@@ -646,28 +647,22 @@ export function createStoryIntentCoordinator(
         response = await create(structuredClone(pending.payload));
       } catch (error) {
         const kind = hadUnknown ? "unconfirmed" : storyFailure(error);
-        const next: CurrentStoryIntentRecord = {
-          ...pending,
-          status: kind,
-          writeHistory: kind === "unconfirmed" ? "has-unknown" : "no-unknown",
-          ...(kind === "rejected" && isExpiredStoryMedia(error)
-            ? { failureCode: "MEDIA_EXPIRED" as const }
-            : {}),
-        };
-        if (!save(next))
-          record = {
-            ...pending,
-            status: "unconfirmed",
-            writeHistory: "has-unknown",
-          };
+        const next: CurrentStoryIntentRecord =
+          kind === "unconfirmed"
+            ? makeUnconfirmed()
+            : {
+                ...pending,
+                status: kind,
+                writeHistory: "no-unknown",
+                ...(isExpiredStoryMedia(error)
+                  ? { failureCode: "MEDIA_EXPIRED" as const }
+                  : {}),
+              };
+        if (!save(next)) record = makeUnconfirmed();
         return { ...snapshot(), kind: failed ? "unconfirmed" : kind, error };
       }
       if (!acknowledgesStory(response, scope, pending.payload)) {
-        const next: CurrentStoryIntentRecord = {
-          ...pending,
-          status: "unconfirmed",
-          writeHistory: "has-unknown",
-        };
+        const next = makeUnconfirmed();
         if (!save(next)) record = next;
         return { ...snapshot(), kind: "unconfirmed" };
       }
@@ -677,18 +672,14 @@ export function createStoryIntentCoordinator(
         status: "confirmed",
         serverId: acknowledged.ap_id,
       };
-      if (!save(confirmed)) {
+      if (save(confirmed)) {
+        // The response is confirmed even if local cleanup is denied.
+        remove();
+      } else {
         // The server ACK is already conclusive for this tab. A local storage
         // fault must not turn it into a retryable unknown in memory.
         record = confirmed;
-        return {
-          ...snapshot(),
-          kind: "confirmed",
-          record: structuredClone(confirmed),
-        };
       }
-      // The response is confirmed even if local cleanup is denied. Keep it locked.
-      remove();
       return {
         ...snapshot(),
         kind: "confirmed",

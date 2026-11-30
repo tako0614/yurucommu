@@ -106,6 +106,33 @@ test("an explicit repeat stage can recover a denied write only when storage is s
   expect((await intent.submit(async () => ack())).kind).toBe("confirmed");
 });
 
+test("a pending save failure blocks the POST and retains unknown history in memory", async () => {
+  for (const fault of ["denyWrite", "partialWrite"] as const) {
+    const store = new Store();
+    const intent = createStoryIntentCoordinator(scope, store);
+    const ready = intent.stage(payload);
+    expect(ready.failed).toBe(false);
+    store[fault] = true;
+    let sends = 0;
+    const outcome = await intent.submit(async () => {
+      sends++;
+      return ack();
+    });
+    expect(sends).toBe(0);
+    expect(outcome).toEqual({
+      kind: "blocked",
+      failed: true,
+      record: {
+        ...ready.record!,
+        status: "unconfirmed",
+        writeHistory: "has-unknown",
+      },
+    });
+    expect(intent.read().record).toEqual(outcome.record);
+    expect(intent.read().record).not.toBe(outcome.record);
+  }
+});
+
 test("readback denial before POST blocks submission; caller cannot mutate stored payload", async () => {
   const store = new Store();
   const intent = createStoryIntentCoordinator(scope, store);
@@ -381,19 +408,26 @@ test("staged metadata omits unknown fields and rejects credential-bearing media 
 });
 
 test("a failed post-result write retains unknown memory and pending durable record", async () => {
-  const store = new Store();
-  const intent = createStoryIntentCoordinator(scope, store);
-  intent.stage(payload);
-  const result = await intent.submit(async () => {
-    store.denyWrite = true;
-    throw new ApiError(400, "rejected");
-  });
-  expect(result.kind).toBe("unconfirmed");
-  expect(result.failed).toBe(true);
-  expect(result.record?.status).toBe("unconfirmed");
-  expect(createStoryIntentCoordinator(scope, store).read().record?.status).toBe(
-    "unconfirmed",
-  );
+  const error = new ApiError(400, "rejected");
+  for (const rejected of [true, false]) {
+    const store = new Store();
+    const intent = createStoryIntentCoordinator(scope, store);
+    intent.stage(payload);
+    const result = await intent.submit(async () => {
+      store.denyWrite = true;
+      if (rejected) throw error;
+      return { story: ack() };
+    });
+    expect(result.kind).toBe("unconfirmed");
+    expect(result.failed).toBe(true);
+    expect(result.record?.status).toBe("unconfirmed");
+    expect(result.record?.writeHistory).toBe("has-unknown");
+    expect(result.error).toBe(rejected ? error : undefined);
+    expect(JSON.parse(store.values.get(intent.key)!).status).toBe("pending");
+    expect(
+      createStoryIntentCoordinator(scope, store).read().record?.status,
+    ).toBe("unconfirmed");
+  }
 });
 
 test("dismiss only removes the matching local record and verifies deletion", () => {
