@@ -215,29 +215,23 @@ export function createSearchResults({
     }
   };
 
-  // Append the next page of INWARD users (deduped by ap_id; the offset cursor
-  // tracks inward fetches only, so a prior remote merge does not skew it).
-  const loadMoreUsers = async () => {
-    if (loadingMore() || !usersHasMore()) return;
+  const loadMorePage = async <Result>(
+    tab: "users" | "posts",
+    hasMore: Accessor<boolean>,
+    request: (query: string) => Promise<Result>,
+    append: (result: Result) => void,
+  ) => {
+    if (loadingMore() || !hasMore()) return;
     const query = lastQuery();
     if (!query) return;
     const gen = searchGen;
     setLoadingMore(true);
     try {
-      const res = await searchActors(query, {
-        sort: usersSort(),
-        offset: usersOffset(),
-        limit: SEARCH_PAGE_SIZE,
-      });
+      const res = await request(query);
       if (gen !== searchGen) return;
-      setSearchUsersResult((prev) => {
-        const seen = new Set(prev.map((u) => u.ap_id));
-        return [...prev, ...res.items.filter((u) => !seen.has(u.ap_id))];
-      });
-      setUsersOffset((o) => o + res.items.length);
-      setUsersHasMore(res.hasMore);
+      append(res);
     } catch (e) {
-      console.error("Load more users failed:", e);
+      console.error(`Load more ${tab} failed:`, e);
       if (gen === searchGen) {
         pushToast(setToasts, t("common.error"), { kind: "error" });
       }
@@ -246,30 +240,42 @@ export function createSearchResults({
     }
   };
 
-  const loadMorePosts = async () => {
-    if (loadingMore() || !postsHasMore()) return;
-    const query = lastQuery();
-    if (!query) return;
-    const gen = searchGen;
-    setLoadingMore(true);
-    try {
-      const res = await requestPostPage(query, postsSort(), postsOffset());
-      if (gen !== searchGen) return;
-      setSearchPostsResult((prev) => {
-        const seen = new Set(prev.map((p) => p.ap_id));
-        return [...prev, ...res.items.filter((p) => !seen.has(p.ap_id))];
-      });
-      setPostsOffset((o) => o + res.items.length);
-      setPostsHasMore(res.hasMore);
-    } catch (e) {
-      console.error("Load more posts failed:", e);
-      if (gen === searchGen) {
-        pushToast(setToasts, t("common.error"), { kind: "error" });
-      }
-    } finally {
-      if (gen === searchGen) setLoadingMore(false);
-    }
-  };
+  // Advance each cursor by all inward rows returned, including rows that
+  // already appear in the results or were merged by a remote lookup.
+  const loadMoreUsers = () =>
+    loadMorePage(
+      "users",
+      usersHasMore,
+      (query) =>
+        searchActors(query, {
+          sort: usersSort(),
+          offset: usersOffset(),
+          limit: SEARCH_PAGE_SIZE,
+        }),
+      (res) => {
+        setSearchUsersResult((prev) => {
+          const seen = new Set(prev.map((u) => u.ap_id));
+          return [...prev, ...res.items.filter((u) => !seen.has(u.ap_id))];
+        });
+        setUsersOffset((o) => o + res.items.length);
+        setUsersHasMore(res.hasMore);
+      },
+    );
+
+  const loadMorePosts = () =>
+    loadMorePage(
+      "posts",
+      postsHasMore,
+      (query) => requestPostPage(query, postsSort(), postsOffset()),
+      (res) => {
+        setSearchPostsResult((prev) => {
+          const seen = new Set(prev.map((p) => p.ap_id));
+          return [...prev, ...res.items.filter((p) => !seen.has(p.ap_id))];
+        });
+        setPostsOffset((o) => o + res.items.length);
+        setPostsHasMore(res.hasMore);
+      },
+    );
 
   // Re-sort a SINGLE tab from the top, leaving the OTHER tab's loaded pages and
   // pagination cursor intact. performSearch re-fetches BOTH tabs from offset 0,
