@@ -13,13 +13,13 @@ import { useI18n } from "../../lib/i18n.tsx";
 import { notificationUnreadAtom } from "../../atoms/notifications.ts";
 import { dmUnreadCountAtom } from "../../atoms/dm-unread.ts";
 import {
+  composeAsideOnScreenAtom,
   conversationOnScreenAtom,
   showPostModalAtom,
 } from "../../atoms/shell.ts";
 import { NavBadge } from "./NavBadge.tsx";
 import { MOBILE_NAV_ITEMS, type NavItem } from "./navItems.ts";
 import { CreateNavIcon } from "./NavIcons.tsx";
-import { composeAsideOnScreen } from "./routeChrome.ts";
 
 // X-like mobile bar: keep only core destinations in the bottom rail. Compose is
 // a floating action button; Profile stays in the avatar menu.
@@ -30,6 +30,7 @@ export function BottomNav() {
   const dmUnread = useAtomValue(dmUnreadCountAtom);
   const openComposer = useSetAtom(showPostModalAtom);
   const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
+  const composeAsideOnScreen = useAtomValue(composeAsideOnScreenAtom);
 
   // The compose button floats over the last row of every scrolling page (a
   // post's その他, a community's last member). Hide it once the reader has

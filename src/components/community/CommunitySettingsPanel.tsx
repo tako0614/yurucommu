@@ -1,7 +1,6 @@
 import { Show } from "solid-js";
 import type { CommunityDetail, CommunitySettings } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.tsx";
-import { markComposeAside } from "../layout/routeChrome.ts";
 
 interface CommunitySettingsPanelProps {
   community: CommunityDetail;
@@ -21,8 +20,6 @@ interface CommunitySettingsPanelProps {
 
 export function CommunitySettingsPanel(props: CommunitySettingsPanelProps) {
   const { t } = useI18n();
-  // On a phone the compose button sat over the 説明 field.
-  markComposeAside();
   let panelRef: HTMLDivElement | undefined;
   let displayNameInputRef: HTMLInputElement | undefined;
 

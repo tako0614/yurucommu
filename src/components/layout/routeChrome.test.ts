@@ -3,7 +3,9 @@ import { createStore } from "jotai/vanilla";
 import {
   backHeaderOnScreenAtom,
   changeMountedBackHeaderCountAtom,
+  changeMountedComposeAsideCountAtom,
   changeMountedConversationCountAtom,
+  composeAsideOnScreenAtom,
   conversationOnScreenAtom,
 } from "../../atoms/shell.ts";
 import { hasOwnBackHeader } from "./routeChrome.ts";
@@ -79,4 +81,21 @@ test("overlapping back headers suppress only their own app shell avatar", () => 
 
   shell.set(changeMountedBackHeaderCountAtom, -1);
   expect(shell.get(backHeaderOnScreenAtom)).toBe(false);
+});
+
+test("overlapping compose aside branches affect only their own app shell", () => {
+  const shell = createStore();
+  const otherShell = createStore();
+
+  shell.set(changeMountedComposeAsideCountAtom, -1);
+  shell.set(changeMountedComposeAsideCountAtom, 1);
+  expect(shell.get(composeAsideOnScreenAtom)).toBe(true);
+  expect(otherShell.get(composeAsideOnScreenAtom)).toBe(false);
+
+  shell.set(changeMountedComposeAsideCountAtom, 1);
+  shell.set(changeMountedComposeAsideCountAtom, -1);
+  expect(shell.get(composeAsideOnScreenAtom)).toBe(true);
+
+  shell.set(changeMountedComposeAsideCountAtom, -1);
+  expect(shell.get(composeAsideOnScreenAtom)).toBe(false);
 });

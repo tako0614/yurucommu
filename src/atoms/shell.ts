@@ -50,3 +50,18 @@ export const changeMountedBackHeaderCountAtom = atom(
       Math.max(0, get(mountedBackHeaderCountAtom) + change),
     ),
 );
+
+const mountedComposeAsideCountAtom = atom(0);
+
+export const composeAsideOnScreenAtom = atom(
+  (get) => get(mountedComposeAsideCountAtom) > 0,
+);
+
+export const changeMountedComposeAsideCountAtom = atom(
+  null,
+  (get, set, change: 1 | -1) =>
+    set(
+      mountedComposeAsideCountAtom,
+      Math.max(0, get(mountedComposeAsideCountAtom) + change),
+    ),
+);
