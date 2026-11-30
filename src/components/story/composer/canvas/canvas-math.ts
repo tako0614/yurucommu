@@ -10,7 +10,7 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   type Layer,
-} from "../../../../lib/story-canvas.ts";
+} from "../../../../lib/story-canvas-model.ts";
 
 // Snap guide types
 export interface SnapGuide {

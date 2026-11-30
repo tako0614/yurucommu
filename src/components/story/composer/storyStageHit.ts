@@ -1,4 +1,4 @@
-import { CANVAS_WIDTH, type Layer } from "../../../lib/story-canvas.ts";
+import { CANVAS_WIDTH, type Layer } from "../../../lib/story-canvas-model.ts";
 import { isPointInLayer } from "../../../lib/story-canvas-transforms.ts";
 
 type StageRect = Pick<DOMRect, "left" | "top" | "width">;
