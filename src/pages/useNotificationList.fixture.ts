@@ -63,9 +63,7 @@ function harness(
     return useNotificationList({
       filter,
       archived,
-      mutationPending: () => false,
       refreshUnread: () => {},
-      onScopeRetired: () => {},
       onError: () => {},
       t: (key) => key,
       auth: { actor, authEpoch, hostedUser, logoutBusy, instance },
@@ -255,10 +253,14 @@ test("an archive invalidation retires a pending in-place refresh", async () => {
   try {
     await settle();
     const pendingRefresh = h.owner.refreshInPlace();
-    h.owner.invalidateList();
+    const archive = h.owner.beginArchiveAll();
+    expect(archive).not.toBeNull();
     refresh.resolve(page(stale));
     await pendingRefresh;
     expect(h.owner.notifications()).toEqual([existing]);
+    archive!.apply();
+    archive!.finish();
+    expect(h.owner.notifications()).toEqual([]);
   } finally {
     h.dispose();
   }
@@ -286,12 +288,17 @@ test("notification scope compares both ordered URLs and propagates resolver fail
     calls.push("transport");
     return activeTransport;
   });
-  const h = harness(async () => page());
+  const existing = notification("existing", "2026-11-30T10:00:00Z", true);
+  const h = harness(async () => page(existing));
   try {
     await settle();
     calls.length = 0;
-    const current = h.owner.captureCurrent();
-    expect(calls).toEqual(["transport", listPath, readPath]);
+    const archive = h.owner.beginArchiveAll();
+    expect(archive).not.toBeNull();
+    const current = archive!.current;
+    const fullCheck = ["transport", listPath, readPath];
+    // Capture the attempt, then verify the retained list and current attempt.
+    expect(calls).toEqual([...fullCheck, ...fullCheck, ...fullCheck]);
 
     calls.length = 0;
     activeTransport = { ...transport };
@@ -312,7 +319,7 @@ test("notification scope compares both ordered URLs and propagates resolver fail
 
     listOrigin = "https://example.test";
     expect(current).toThrow("read destination is unavailable");
-    expect(h.owner.captureCurrent).toThrow("read destination is unavailable");
+    expect(h.owner.beginArchiveAll).toThrow("read destination is unavailable");
   } finally {
     h.dispose();
     setYurucommuApiTransportResolver(getApiTransport);

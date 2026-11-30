@@ -146,66 +146,42 @@ export function NotificationPage() {
   const instance = useAtomValue(selectedInstanceIdAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
-  const [pendingAction, setPendingAction] = createSignal<
-    Record<string, boolean>
-  >({});
   const [filter, setFilter] = createSignal<NotificationFilter>("all");
   // Inbox vs the archived view. Archived notifications are read-only history.
   const [viewArchived, setViewArchived] = createSignal(false);
-  const [archivingAll, setArchivingAll] = createSignal(false);
-  const [archiving, setArchiving] = createSignal<Record<string, boolean>>({});
-  const archiveMutationPending = () =>
-    archivingAll() || Object.values(archiving()).some(Boolean);
-  const notificationMutationPending = () =>
-    archiveMutationPending() || Object.values(pendingAction()).some(Boolean);
 
   const list = useNotificationList({
     filter,
     archived: viewArchived,
-    mutationPending: notificationMutationPending,
     refreshUnread,
     auth: { actor, authEpoch, hostedUser, logoutBusy, instance },
-    onScopeRetired: () => {
-      setPendingAction({});
-      setArchiving({});
-      setArchivingAll(false);
-    },
     onError: setError,
     t,
   });
   const {
     notifications,
-    setNotifications,
     loading,
     loadError,
     hasMoreOlder,
-    setHasMoreOlder,
-    setNextCursor,
     loadingOlder,
     retryLoad,
     loadOlder,
     refreshInPlace,
-    captureCurrent,
-    hasCurrentList,
-    invalidateList,
+    pendingAction,
+    archiving,
+    notificationMutationPending,
+    beginArchiveToggle,
+    beginArchiveAll,
+    beginFollowRequest,
   } = list;
 
   // Archive (inbox view) or unarchive (archived view) a single notification.
   // Optimistically drop the row from the current view; on failure reload to
   // restore the true state and surface an inline error.
   const handleArchiveToggle = async (notification: Notification) => {
-    const current = captureCurrent();
-    if (!hasCurrentList() || !current()) return;
-    if (
-      archivingAll() ||
-      archiving()[notification.id] ||
-      pendingAction()[notification.id]
-    )
-      return;
-    const wasArchived = viewArchived();
-    invalidateList();
-    setArchiving((p) => ({ ...p, [notification.id]: true }));
-    setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+    const attempt = beginArchiveToggle(notification);
+    if (!attempt) return;
+    const { current, wasArchived, apply, finish } = attempt;
     try {
       if (wasArchived) {
         await unarchiveNotifications([notification.id]);
@@ -215,11 +191,7 @@ export function NotificationPage() {
       if (!current()) return;
       // Re-sync the badge: archiving an unread item lowers the count.
       void refreshUnread();
-      // Keep the optimistic removal in place — no full reload on success (that
-      // reset the list to page 1, flashed the skeleton and lost scroll on every
-      // archive). A load-older page that raced the write may have re-added the
-      // row after the filter above; drop it again.
-      setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+      apply();
     } catch (e) {
       if (!current()) return;
       console.error("Failed to (un)archive notification:", e);
@@ -233,43 +205,26 @@ export function NotificationPage() {
       retryLoad(); // restore the true list
     } finally {
       if (!current()) return;
-      setArchiving((p) => {
-        const next = { ...p };
-        delete next[notification.id];
-        return next;
-      });
+      finish();
     }
   };
 
   const handleArchiveAll = async () => {
-    const current = captureCurrent();
-    if (!hasCurrentList() || !current()) return;
-    if (
-      notificationMutationPending() ||
-      viewArchived() ||
-      filter() !== "all" ||
-      notifications().length === 0
-    ) {
-      return;
-    }
-    invalidateList();
-    setArchivingAll(true);
+    const attempt = beginArchiveAll();
+    if (!attempt) return;
+    const { current, apply, finish } = attempt;
     try {
       await archiveAllNotifications();
       if (!current()) return;
       void refreshUnread();
-      // Everything moved to the archive: the inbox is now empty by definition,
-      // so reflect that in place instead of a skeleton-flashing full reload.
-      setNotifications([]);
-      setHasMoreOlder(false);
-      setNextCursor(null);
+      apply();
     } catch (e) {
       if (!current()) return;
       console.error("Failed to archive all notifications:", e);
       setError(t("notifications.archiveAllFailed"));
       retryLoad();
     } finally {
-      if (current()) setArchivingAll(false);
+      if (current()) finish();
     }
   };
 
@@ -290,17 +245,9 @@ export function NotificationPage() {
     notification: Notification,
     action: "accept" | "reject",
   ) => {
-    const current = captureCurrent();
-    if (!hasCurrentList() || !current()) return;
-    if (
-      viewArchived() ||
-      pendingAction()[notification.id] ||
-      archivingAll() ||
-      archiving()[notification.id]
-    )
-      return;
-    invalidateList();
-    setPendingAction((prev) => ({ ...prev, [notification.id]: true }));
+    const attempt = beginFollowRequest(notification);
+    if (!attempt) return;
+    const { current, apply, finish } = attempt;
     try {
       if (action === "accept") {
         await acceptFollowRequest(notification.actor.ap_id);
@@ -308,16 +255,14 @@ export function NotificationPage() {
         await rejectFollowRequest(notification.actor.ap_id);
       }
       if (!current()) return;
-      invalidateList();
-      setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+      apply();
       void refreshUnread();
     } catch (e) {
       if (!current()) return;
       console.error("Failed to handle follow request:", e);
       setError(t("common.error"));
     } finally {
-      if (current())
-        setPendingAction((prev) => ({ ...prev, [notification.id]: false }));
+      if (current()) finish();
     }
   };
 

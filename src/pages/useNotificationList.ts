@@ -18,9 +18,7 @@ type AuthScope = {
 type UseNotificationListOptions = {
   filter: Accessor<NotificationFilter>;
   archived: Accessor<boolean>;
-  mutationPending: () => boolean;
   refreshUnread: () => unknown;
-  onScopeRetired: () => void;
   onError: (message: string) => void;
   t: Translate;
   auth: AuthScope;
@@ -80,8 +78,100 @@ export function useNotificationList(options: UseNotificationListOptions) {
   const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
   const [nextCursor, setNextCursor] = createSignal<string | null>(null);
   const [loadingOlder, setLoadingOlder] = createSignal(false);
+  const [pendingAction, setPendingAction] = createSignal<
+    Record<string, boolean>
+  >({});
+  const [archivingAll, setArchivingAll] = createSignal(false);
+  const [archiving, setArchiving] = createSignal<Record<string, boolean>>({});
+  const notificationMutationPending = () =>
+    archivingAll() ||
+    Object.values(archiving()).some(Boolean) ||
+    Object.values(pendingAction()).some(Boolean);
   let listVersion = 0;
   let listScope: (() => boolean) | null = null;
+
+  const clearList = () => {
+    setNotifications([]);
+    setHasMoreOlder(false);
+    setNextCursor(null);
+  };
+
+  const removeNotification = (notification: Notification) =>
+    setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+
+  const captureMutation = () => {
+    const current = captureCurrent();
+    return listScope?.() && current() ? current : null;
+  };
+
+  const beginArchiveToggle = (notification: Notification) => {
+    const current = captureMutation();
+    if (
+      !current ||
+      archivingAll() ||
+      archiving()[notification.id] ||
+      pendingAction()[notification.id]
+    )
+      return null;
+    const wasArchived = options.archived();
+    listVersion++;
+    setArchiving((prev) => ({ ...prev, [notification.id]: true }));
+    removeNotification(notification);
+    return {
+      current,
+      wasArchived,
+      // An older page may have re-added the row while the write was pending.
+      apply: () => removeNotification(notification),
+      finish: () =>
+        setArchiving((prev) => {
+          const next = { ...prev };
+          delete next[notification.id];
+          return next;
+        }),
+    };
+  };
+
+  const beginArchiveAll = () => {
+    const current = captureMutation();
+    if (
+      !current ||
+      notificationMutationPending() ||
+      options.archived() ||
+      options.filter() !== "all" ||
+      notifications().length === 0
+    )
+      return null;
+    listVersion++;
+    setArchivingAll(true);
+    return {
+      current,
+      apply: clearList,
+      finish: () => setArchivingAll(false),
+    };
+  };
+
+  const beginFollowRequest = (notification: Notification) => {
+    const current = captureMutation();
+    if (
+      !current ||
+      options.archived() ||
+      pendingAction()[notification.id] ||
+      archivingAll() ||
+      archiving()[notification.id]
+    )
+      return null;
+    listVersion++;
+    setPendingAction((prev) => ({ ...prev, [notification.id]: true }));
+    return {
+      current,
+      apply: () => {
+        listVersion++;
+        removeNotification(notification);
+      },
+      finish: () =>
+        setPendingAction((prev) => ({ ...prev, [notification.id]: false })),
+    };
+  };
 
   createEffect(() => {
     const currentFilter = options.filter();
@@ -91,13 +181,13 @@ export function useNotificationList(options: UseNotificationListOptions) {
 
     if (listScope && !listScope()) {
       scopeGeneration++;
-      options.onScopeRetired();
+      setPendingAction({});
+      setArchiving({});
+      setArchivingAll(false);
     }
     olderRequest++;
     setLoadingOlder(false);
-    setNotifications([]);
-    setHasMoreOlder(false);
-    setNextCursor(null);
+    clearList();
     setLoadError(null);
     setLoading(true);
 
@@ -162,7 +252,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
   const loadOlder = async () => {
     const current = captureCurrent();
     if (!listScope?.() || !current()) return;
-    if (loadingOlder() || options.mutationPending()) return;
+    if (loadingOlder() || notificationMutationPending()) return;
     const before = nextCursor();
     if (!before) return;
     const currentFilter = options.filter();
@@ -245,7 +335,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       retryLoad();
       return;
     }
-    if (loading() || loadError() || options.mutationPending()) return;
+    if (loading() || loadError() || notificationMutationPending()) return;
     const currentFilter = options.filter();
     const archived = options.archived();
     const version = listVersion;
@@ -306,21 +396,19 @@ export function useNotificationList(options: UseNotificationListOptions) {
 
   return {
     notifications,
-    setNotifications,
     loading,
     loadError,
     hasMoreOlder,
-    setHasMoreOlder,
     nextCursor,
-    setNextCursor,
     loadingOlder,
     retryLoad,
     loadOlder,
     refreshInPlace,
-    captureCurrent,
-    hasCurrentList: () => !!listScope?.(),
-    invalidateList: () => {
-      listVersion++;
-    },
+    pendingAction,
+    archiving,
+    notificationMutationPending,
+    beginArchiveToggle,
+    beginArchiveAll,
+    beginFollowRequest,
   };
 }
