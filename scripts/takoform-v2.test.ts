@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,6 +15,26 @@ const schema = new URL(
   "../deploy/takoform/migrations/schema-bundle.json",
   import.meta.url,
 );
+
+test("v2 module stays out of the install catalog until explicitly adopted", async () => {
+  const module = new URL("../deploy/takoform-v2/", import.meta.url);
+  expect(
+    (await readdir(module)).filter((name) =>
+      /\.(?:tf|tofu)(?:\.json)?$/u.test(name),
+    ),
+  ).toEqual([]);
+  for (const template of ["main.tf.template", "outputs.tf.template"]) {
+    const source = await readFile(new URL(template, module), "utf8");
+    const result = spawnSync("tofu", ["fmt", "-"], {
+      input: source,
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(source);
+  }
+});
 
 test("v2 SQL preserves seeded rows in the foreign-key-safe rebuilds", async () => {
   const original = JSON.parse(await readFile(schema, "utf8"));

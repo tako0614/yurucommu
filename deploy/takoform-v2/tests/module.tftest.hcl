@@ -35,6 +35,15 @@ run "fresh_install" {
 
   assert {
     condition = (
+      length(output.takoform_resource_ids) == 15 &&
+      output.takoform_resource_ids.worker_endpoint == takoform_worker_endpoint.worker.uid &&
+      output.takoform_resource_ids.database == takoform_sqlite_database.database.uid
+    )
+    error_message = "Resource identity outputs must include each installed resource and use its Host-assigned UID."
+  }
+
+  assert {
+    condition = (
       takoform_worker_endpoint.worker.spec.worker.resource_uid == takoform_module_worker.worker.uid &&
       one(takoform_worker_deployment.worker.spec.versions).worker_version.resource_uid == takoform_worker_version.worker.uid &&
       one(takoform_worker_deployment.worker.spec.versions).weight == 10000 &&

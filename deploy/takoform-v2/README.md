@@ -5,6 +5,9 @@ published Edge Forms. The existing [v1 module](../takoform/README.md), its state
 and its install selectors continue to use Provider 4.1.0. The v2 module follows
 the same [product resource contract](../product-resources.json) and requires a
 new state and a project name that is free in the selected Host Space.
+The module source uses templates until v2 is qualified for the public install
+catalog. To evaluate it, copy the two templates to `main.tf` and `outputs.tf`
+in a new scratch directory. Copy the `tests/` directory there for local tests.
 
 ## Prepare the bytes
 
@@ -72,7 +75,7 @@ Yurucommu origin policy.
 ## Verify locally
 
 Use a filesystem mirror with the reviewed Provider 5 binary to run OpenTofu
-`init -backend=false`, `validate` and `test` here. The module tests mock the
+`init -backend=false`, `validate` and `test` in the scratch directory. The module tests mock the
 Provider and cover its schema, UID relationships, the private-input name and
 endpoint-derived outputs. `bun test scripts/takoform-v2.test.ts` covers the
 artifacts, SQLite projection and native queue adaptation.
