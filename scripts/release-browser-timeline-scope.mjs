@@ -165,7 +165,7 @@ function scopedTimelineRequest(request, communityApId) {
   );
 }
 
-async function switchScope(page, name, communityApId, expectedContent) {
+async function openScopeSwitcher(page) {
   await page
     .locator(
       'header button[title="表示を絞り込む"], header button[title="Filter the view"]',
@@ -175,6 +175,11 @@ async function switchScope(page, name, communityApId, expectedContent) {
     name: /表示を絞り込む|Filter the view/,
   });
   await sheet.waitFor({ state: "visible", timeout: 10_000 });
+  return sheet;
+}
+
+async function switchScope(page, name, communityApId, expectedContent) {
+  const sheet = await openScopeSwitcher(page);
   const loaded = page.waitForResponse(
     (response) => scopedTimelineRequest(response.request(), communityApId),
     { timeout: 20_000 },
@@ -188,6 +193,34 @@ async function switchScope(page, name, communityApId, expectedContent) {
     timeout: 15_000,
   });
   return response;
+}
+
+async function checkCommunityOverlayEntries(page, origin) {
+  const createLabel = /^(コミュニティを作成|Create a community)$/;
+  const create = page.getByRole("dialog", { name: createLabel });
+  const sheet = await openScopeSwitcher(page);
+  await sheet.getByRole("button", { name: createLabel }).click();
+  await create.waitFor({ state: "visible", timeout: 10_000 });
+  await sheet.waitFor({ state: "hidden", timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await create.waitFor({ state: "hidden", timeout: 10_000 });
+
+  await page
+    .getByRole("complementary")
+    .getByRole("button", { name: createLabel })
+    .click();
+  await create.waitFor({ state: "visible", timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await create.waitFor({ state: "hidden", timeout: 10_000 });
+
+  await openScopeSwitcher(page);
+  await sheet
+    .getByRole("button", { name: /コミュニティを探す|Discover communities/ })
+    .click();
+  await page.waitForURL(`${origin}/search`, { timeout: 10_000 });
+  await sheet.waitFor({ state: "hidden", timeout: 10_000 });
+  await page.goBack({ waitUntil: "domcontentloaded" });
+  await page.waitForURL(`${origin}/`, { timeout: 10_000 });
 }
 
 function timelinePill(page) {
@@ -380,6 +413,8 @@ export async function qualifyBrowserTimelineScope({
       () => page.reload({ waitUntil: "domcontentloaded" }),
       quotaRecovery,
     );
+    await checkCommunityOverlayEntries(page, origin);
+    checks.push("browser-community-overlays-open-from-home-and-sidebar");
     await switchScope(page, names.a, a.ap_id, contents.aBase);
     await page.waitForTimeout(30);
     const aNew = await ownerPost(page, contents.aNew, a.ap_id, actorApId);

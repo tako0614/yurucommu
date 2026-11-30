@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
-import { useNavigate } from "@solidjs/router";
 import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import {
   actorAtom,
@@ -8,12 +7,7 @@ import {
   selectedInstanceIdAtom,
 } from "../../atoms/auth.ts";
 import { tAtom } from "../../atoms/i18n.ts";
-import {
-  createScopeOpenAtom,
-  showPostModalAtom,
-  showScopeSwitcherAtom,
-} from "../../atoms/shell.ts";
-import { PERSONAL_SCOPE } from "../../atoms/scope.ts";
+import { showPostModalAtom } from "../../atoms/shell.ts";
 import {
   canEditPostDraftAtom,
   closePostModalAtom,
@@ -43,8 +37,6 @@ import {
   TimelinePostModal,
   type DraftRecoveryControls,
 } from "../timeline/TimelinePostModal.tsx";
-import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
-import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 
 // App-shell-level post composer. Opened by `showPostModalAtom` so the IG-like
 // center "Create" affordance works from any route. A confirmed post updates
@@ -57,11 +49,8 @@ import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 // post to one group is a separate, future affordance.)
 export function GlobalPostComposer() {
   const t = useAtomValue(tAtom);
-  const navigate = useNavigate();
   const actor = useAtomValue(actorAtom);
   const [showModal] = useAtom(showPostModalAtom);
-  // Layout-level "create a community" modal, shared with the desktop Sidebar.
-  const [createScopeOpen, setCreateScopeOpen] = useAtom(createScopeOpenAtom);
 
   const [postContent, setPostContent] = useAtom(postContentAtom);
   const [postSummary, setPostSummary] = useAtom(postSummaryAtom);
@@ -79,14 +68,6 @@ export function GlobalPostComposer() {
   const uploadsPending = () => uploading() || pendingSelections() > 0;
   const uploadError = useAtomValue(uploadErrorAtom);
   const submitError = useAtomValue(postSubmitErrorAtom);
-
-  // The scope switcher is reachable from inside the composer to re-aim the
-  // audience, and from the home header pill / scope rail. It is mounted once
-  // here (the shell-level owner) and shared via showScopeSwitcherAtom so no
-  // page owns a private duplicate.
-  const [scopeSwitcherOpen, setScopeSwitcherOpen] = useAtom(
-    showScopeSwitcherAtom,
-  );
 
   const doCreatePost = useSetAtom(createPostAtom);
   const doUploadMedia = useSetAtom(uploadMediaAtom);
@@ -197,59 +178,39 @@ export function GlobalPostComposer() {
   return (
     <Show when={actor()}>
       {(currentActor) => (
-        <>
-          <TimelinePostModal
-            isOpen={showModal()}
-            actor={currentActor()}
-            scope={PERSONAL_SCOPE}
-            postContent={postContent()}
-            onPostContentChange={(value) => {
-              if (canEditDraft()) setPostContent(value);
-            }}
-            postSummary={postSummary()}
-            onPostSummaryChange={(value) => {
-              if (canEditDraft()) setPostSummary(value);
-            }}
-            postVisibility={postVisibility()}
-            onPostVisibilityChange={(value) => {
-              if (canEditDraft()) setPostVisibility(value);
-            }}
-            placeholder={t()("posts.placeholder")}
-            submitLabel={t()("posts.post")}
-            submittingLabel={t()("posts.posting")}
-            onClose={handleClose}
-            onSubmitSuccess={doCloseSubmittedPostModal}
-            canEditDraft={canEditDraft()}
-            draftRecovery={draftRecovery()}
-            onSubmit={handlePost}
-            posting={posting()}
-            onFileSelect={handleFileSelect}
-            uploadedMedia={uploadedMedia()}
-            onRemoveMedia={doRemoveMedia}
-            onReuploadMedia={doReuploadMedia}
-            onMediaAltChange={(index, alt) => doSetMediaAlt({ index, alt })}
-            uploading={uploadsPending()}
-            uploadError={uploadError()}
-            submitError={submitError()}
-          />
-          {/* Home filter picker. Selecting a community writes the transient
-              inhabitedScopeAtom, narrowing the home view to that community. The
-              sheet is mounted at layout level here, so without these callbacks
-              "Create a community" / "Discover" would fall back to /search. Wire
-              them to the shared create modal and the discover surface. */}
-          <ScopeSwitcherSheet
-            open={scopeSwitcherOpen()}
-            onClose={() => setScopeSwitcherOpen(false)}
-            onCreate={() => setCreateScopeOpen(true)}
-            onDiscover={() => navigate("/search")}
-          />
-          {/* Shared community composer. Driven by the layout-level atom so the
-              desktop Sidebar's "create a community" button opens the same one. */}
-          <CreateScopeModal
-            open={createScopeOpen()}
-            onClose={() => setCreateScopeOpen(false)}
-          />
-        </>
+        <TimelinePostModal
+          isOpen={showModal()}
+          actor={currentActor()}
+          postContent={postContent()}
+          onPostContentChange={(value) => {
+            if (canEditDraft()) setPostContent(value);
+          }}
+          postSummary={postSummary()}
+          onPostSummaryChange={(value) => {
+            if (canEditDraft()) setPostSummary(value);
+          }}
+          postVisibility={postVisibility()}
+          onPostVisibilityChange={(value) => {
+            if (canEditDraft()) setPostVisibility(value);
+          }}
+          placeholder={t()("posts.placeholder")}
+          submitLabel={t()("posts.post")}
+          submittingLabel={t()("posts.posting")}
+          onClose={handleClose}
+          onSubmitSuccess={doCloseSubmittedPostModal}
+          canEditDraft={canEditDraft()}
+          draftRecovery={draftRecovery()}
+          onSubmit={handlePost}
+          posting={posting()}
+          onFileSelect={handleFileSelect}
+          uploadedMedia={uploadedMedia()}
+          onRemoveMedia={doRemoveMedia}
+          onReuploadMedia={doReuploadMedia}
+          onMediaAltChange={(index, alt) => doSetMediaAlt({ index, alt })}
+          uploading={uploadsPending()}
+          uploadError={uploadError()}
+          submitError={submitError()}
+        />
       )}
     </Show>
   );

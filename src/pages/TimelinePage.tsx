@@ -88,7 +88,7 @@ export function TimelinePage() {
   };
 
   // The scope switcher sheet and the "create a community" modal are mounted
-  // once at shell level (GlobalPostComposer). The home header pill, the scope
+  // once in AppLayout. The home header pill, the scope
   // rail's "+", and the first-feed empty state drive those single instances via
   // the shared atoms instead of mounting private duplicates here.
   const openSwitcher = useSetAtom(showScopeSwitcherAtom);

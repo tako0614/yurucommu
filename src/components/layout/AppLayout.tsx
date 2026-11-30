@@ -1,10 +1,16 @@
-import { onCleanup, onMount, type JSX } from "solid-js";
+import { onCleanup, onMount, Show, type JSX } from "solid-js";
 import { useNavigate } from "@solidjs/router";
-import { useAtomValue, useSetAtom } from "solid-jotai";
+import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { classifyGlobalShortcut } from "../../lib/shortcuts.ts";
 import { hasOpenDialogStack } from "../../lib/useDialog.ts";
-import { appMenuOpenAtom, showPostModalAtom } from "../../atoms/shell.ts";
+import { actorAtom } from "../../atoms/auth.ts";
+import {
+  appMenuOpenAtom,
+  createScopeOpenAtom,
+  showPostModalAtom,
+  showScopeSwitcherAtom,
+} from "../../atoms/shell.ts";
 import { Sidebar } from "./Sidebar.tsx";
 import { BottomNav } from "./BottomNav.tsx";
 import { RightSidebar } from "./RightSidebar.tsx";
@@ -12,6 +18,8 @@ import { AppHeaderMobile } from "./AppHeaderMobile.tsx";
 import { AppMenu } from "./AppMenu.tsx";
 import { conversationOnScreen, rememberHistoryStart } from "./routeChrome.ts";
 import { GlobalPostComposer } from "./GlobalPostComposer.tsx";
+import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
+import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
 import { ToastLayer } from "../ToastLayer.tsx";
 import { refreshNotificationUnreadAtom } from "../../atoms/notifications.ts";
 import { useUnreadPolling } from "../../hooks/useUnreadPolling.ts";
@@ -21,8 +29,13 @@ import { hydrateScopeAtom } from "../../atoms/scope.ts";
 export function AppLayout(props: { children?: JSX.Element }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const actor = useAtomValue(actorAtom);
   const appMenuOpen = useAtomValue(appMenuOpenAtom);
   const openComposer = useSetAtom(showPostModalAtom);
+  const [scopeSwitcherOpen, setScopeSwitcherOpen] = useAtom(
+    showScopeSwitcherAtom,
+  );
+  const [createScopeOpen, setCreateScopeOpen] = useAtom(createScopeOpenAtom);
   rememberHistoryStart();
   // Single mount point for unread polling (both pause when the tab is hidden).
   useUnreadPolling(refreshNotificationUnreadAtom);
@@ -108,6 +121,18 @@ export function AppLayout(props: { children?: JSX.Element }) {
       {/* App-shell overlays mounted once so they work from any route. */}
       <AppMenu />
       <GlobalPostComposer />
+      <Show when={actor()}>
+        <ScopeSwitcherSheet
+          open={scopeSwitcherOpen()}
+          onClose={() => setScopeSwitcherOpen(false)}
+          onCreate={() => setCreateScopeOpen(true)}
+          onDiscover={() => navigate("/search")}
+        />
+        <CreateScopeModal
+          open={createScopeOpen()}
+          onClose={() => setCreateScopeOpen(false)}
+        />
+      </Show>
       <ToastLayer />
     </div>
   );
