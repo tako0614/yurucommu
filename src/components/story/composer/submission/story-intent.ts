@@ -306,6 +306,36 @@ function validMediaDeadline(value: unknown): value is string {
   );
 }
 
+function captureStoryIntentPayload(
+  payload: StoryCreatePayload,
+  scope: StoryIntentScope,
+  mediaExpiresAt?: string,
+): StoryCreatePayload {
+  // JSON round trip removes caller-owned references and cannot serialize Files.
+  const captured = JSON.parse(
+    JSON.stringify({
+      attachment: {
+        url: payload.attachment.url,
+        r2_key: payload.attachment.r2_key,
+        content_type: payload.attachment.content_type,
+      },
+      displayDuration: payload.displayDuration,
+      caption: payload.caption,
+      overlays: payload.overlays,
+      community_ap_id: payload.community_ap_id,
+    }),
+  ) as StoryCreatePayload;
+  if (
+    !validPayload(captured) ||
+    (mediaExpiresAt !== undefined && !validMediaDeadline(mediaExpiresAt)) ||
+    (captured.community_ap_id !== undefined &&
+      !localCommunityId(captured.community_ap_id, scope.origin)) ||
+    JSON.stringify(captured).length > 131072
+  )
+    throw new Error("Invalid Story payload");
+  return captured;
+}
+
 export function isExpiredStoryMedia(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -480,30 +510,9 @@ export function createStoryIntentCoordinator(
     if (busy || (record && record.status !== "ready") || (record && !failed))
       return snapshot();
     if (!failed && !unchanged() && conflict) return snapshot();
-    // JSON round trip removes caller-owned references and cannot serialize Files.
     let captured: StoryCreatePayload;
     try {
-      captured = JSON.parse(
-        JSON.stringify({
-          attachment: {
-            url: payload.attachment.url,
-            r2_key: payload.attachment.r2_key,
-            content_type: payload.attachment.content_type,
-          },
-          displayDuration: payload.displayDuration,
-          caption: payload.caption,
-          overlays: payload.overlays,
-          community_ap_id: payload.community_ap_id,
-        }),
-      ) as StoryCreatePayload;
-      if (
-        !validPayload(captured) ||
-        (mediaExpiresAt !== undefined && !validMediaDeadline(mediaExpiresAt)) ||
-        (captured.community_ap_id !== undefined &&
-          !localCommunityId(captured.community_ap_id, scope.origin)) ||
-        JSON.stringify(captured).length > 131072
-      )
-        throw new Error("Invalid Story payload");
+      captured = captureStoryIntentPayload(payload, scope, mediaExpiresAt);
     } catch {
       failed = true;
       return snapshot();
