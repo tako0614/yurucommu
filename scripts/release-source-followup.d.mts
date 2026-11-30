@@ -1,3 +1,7 @@
+export const RELEASE_REPOSITORY: string;
+export const RELEASE_REPOSITORY_URL: string;
+export const LEGACY_REPOSITORY_URL: string;
+
 export interface ReleaseFollowupSource {
   readonly commit: string;
   readonly version: string;

@@ -21,11 +21,11 @@ const assetDigests = {
 const published = {
   kind: "takos.deploy-result@v1",
   surface: "yurucommu-worker-release",
-  target: `github-release:tako0614/yurucommu/${tag}`,
+  target: `github-release:takos-inc/yurucommu/${tag}`,
   commit,
   tag,
   sourceIdentity: "PACKAGE_REPOSITORY_MODULE_ARTIFACT_ALIGNED",
-  releaseUrl: `https://github.com/tako0614/yurucommu/releases/tag/${tag}`,
+  releaseUrl: `https://github.com/takos-inc/yurucommu/releases/tag/${tag}`,
   assetDigests,
   postConditions: "EXACT_RELEASE_READBACK_AND_RUNTIME_NATIVE_SMOKE",
   status: "PUBLISHED",
@@ -40,7 +40,7 @@ const source = (): ReleaseFollowupSource => ({
   commit: sourceCommit,
   version: tag.slice(1),
   workerReleaseTag: tag,
-  workerBundleUrl: `https://github.com/tako0614/yurucommu/releases/download/${tag}/yurucommu-worker.js`,
+  workerBundleUrl: `https://github.com/takos-inc/yurucommu/releases/download/${tag}/yurucommu-worker.js`,
   workerBundleSha256: `sha256:${assetDigests["yurucommu-worker.js"]}`,
   modulePath: "deploy/takoform",
   ledger,
@@ -233,6 +233,11 @@ describe("publisher source follow-up", () => {
       { ...published, status: "FAILED" },
       { ...published, status: "POST_PUBLICATION_INDETERMINATE" },
       { ...published, surface: "cloudflare-pages" },
+      {
+        ...published,
+        target: `github-release:tako0614/yurucommu/${tag}`,
+        releaseUrl: `https://github.com/tako0614/yurucommu/releases/tag/${tag}`,
+      },
       { ...published, assetDigests: { "yurucommu-worker.js": "true" } },
       { ...published, commit: oldRef, target: "arbitrary receipt" },
     ]) {
@@ -262,7 +267,7 @@ describe("publisher source follow-up", () => {
             sha256: input.workerBundleSha256,
           },
           manifest: {
-            url: `https://github.com/tako0614/yurucommu/releases/download/${tag}/takosumi-artifact.json`,
+            url: `https://github.com/takos-inc/yurucommu/releases/download/${tag}/takosumi-artifact.json`,
             sha256: `sha256:${assetDigests["takosumi-artifact.json"]}`,
           },
           commit,
@@ -316,6 +321,13 @@ describe("publisher source follow-up", () => {
   test("identity mismatches or a conflicting old row never propose an overwrite", () => {
     for (const current of [
       { ...source(), version: "1.0.0" },
+      {
+        ...source(),
+        workerBundleUrl: source().workerBundleUrl.replace(
+          "takos-inc",
+          "tako0614",
+        ),
+      },
       { ...source(), workerBundleSha256: `sha256:${"0".repeat(64)}` },
       { ...source(), site: source().site.replace("deploy%2Ftakoform", ".") },
       {
