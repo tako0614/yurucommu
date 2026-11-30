@@ -1039,7 +1039,9 @@ for (const kind of ["unified", "following", "poll"] as const) {
     const target = post("home-toggle-target", kind === "poll" ? 12 : 8, {
       bookmarked: true,
     });
+    const bookmarkAck = deferred<Response>();
     try {
+      h.setDeleteResponder(() => bookmarkAck.promise);
       h.store.set(f.posts, [target, post("home-toggle-anchor", 10)]);
       h.store.set(f.cursor, "start");
       const read =
@@ -1050,18 +1052,13 @@ for (const kind of ["unified", "following", "poll"] as const) {
             : h.atoms.loadMoreTimelineAtom;
       const loading = h.store.set(read);
       await h.waitForHeads(1);
-      const { toggleBookmark } = await import("./posts.ts");
-      await toggleBookmark(
-        target,
-        (fn) => h.store.set(f.posts, fn),
-        (bookmarked) => {
-          h.store.set(h.atoms.acknowledgeTimelineBookmarkAtom, {
-            actorApId: ownerId,
-            apId: target.ap_id,
-            bookmarked,
-          });
-        },
-      );
+      const toggling = h.store.set(h.atoms.toggleTimelineBookmarkAtom, target);
+      const { activeBookmarkMutationCountAtom } =
+        await import("./bookmark-reads.ts");
+      expect(h.store.get(activeBookmarkMutationCountAtom)).toBe(1);
+      bookmarkAck.resolve(new Response(null));
+      await toggling;
+      expect(h.store.get(activeBookmarkMutationCountAtom)).toBe(0);
       const boost: PostWithRepost = {
         ...target,
         repost_ap_id: objectId("home-toggle-boost"),
@@ -1076,6 +1073,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
           .find((row) => feedItemKey(row) === feedItemKey(boost))?.bookmarked,
       ).toBe(false);
     } finally {
+      bookmarkAck.resolve(new Response(null));
       await h.cleanup();
     }
   });

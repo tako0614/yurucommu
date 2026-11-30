@@ -141,21 +141,6 @@ export const settleTimelineBookmarkMutationAtom = atom(
   },
 );
 
-// Legacy direct ACKs are independent successful operations at their call time.
-export const acknowledgeTimelineBookmarkAtom = atom(
-  null,
-  (
-    _get,
-    set,
-    change: { actorApId: string; apId: string; bookmarked: boolean },
-  ): boolean => {
-    const mutation = set(beginTimelineBookmarkMutationAtom, change);
-    if (!mutation) return false;
-    return set(settleTimelineBookmarkMutationAtom, { mutation, success: true })
-      .current;
-  },
-);
-
 export const unbookmarkTimelinePostAtom = atom(
   null,
   async (get, set, apId: string): Promise<boolean> => {
