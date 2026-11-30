@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
 /**
  * i18n ja/en parity guard. `TranslationKey` is `keyof typeof translations.ja`
@@ -42,4 +43,19 @@ test("no translation value is empty in either language", () => {
     }
   }
   expect(empties).toEqual([]);
+});
+
+test("mounted settings translations follow the persisted language", async () => {
+  const fixture = fileURLToPath(
+    new URL("./live-language.fixture.ts", import.meta.url),
+  );
+  const child = Bun.spawn([process.execPath, "--conditions=browser", fixture], {
+    stderr: "pipe",
+    stdout: "ignore",
+  });
+  const [exit, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stderr).text(),
+  ]);
+  expect(exit, stderr).toBe(0);
 });

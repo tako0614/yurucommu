@@ -487,6 +487,63 @@ async function setupContext({
   }
 }
 
+async function qualifySettingsLanguage(page) {
+  const options = { timeout: TIMEOUT };
+  const heading = await page
+    .getByRole("heading", { level: 1, name: "設定", exact: true })
+    .elementHandle(options);
+  const url = page.url();
+  need(
+    await heading.evaluate(
+      () =>
+        document.documentElement.lang === "ja" &&
+        localStorage.getItem("language") === null,
+    ),
+    "language-initialized-from-fresh-japanese-locale",
+  );
+  let navigations = 0;
+  let apiMutations = 0;
+  const observeNavigation = (frame) => {
+    if (frame === page.mainFrame()) navigations++;
+  };
+  const observeRequest = (request) => {
+    if (
+      new URL(request.url()).pathname.startsWith("/api/") &&
+      !["GET", "HEAD", "OPTIONS"].includes(request.method())
+    )
+      apiMutations++;
+  };
+  page.on("framenavigated", observeNavigation);
+  page.on("request", observeRequest);
+  try {
+    for (const [button, language, title] of [
+      [/^言語/, "en", "Settings"],
+      [/^Language/, "ja", "設定"],
+    ]) {
+      await page.getByRole("button", { name: button }).click(options);
+      await page.waitForFunction(
+        ({ node, language, title }) =>
+          node.isConnected &&
+          node.ownerDocument === document &&
+          node.textContent === title &&
+          document.documentElement.lang === language &&
+          localStorage.getItem("language") === JSON.stringify(language),
+        { node: heading, language, title },
+        options,
+      );
+      need(page.url() === url, "language-switch-keeps-settings-url");
+    }
+    need(
+      navigations === 0 && apiMutations === 0,
+      "language-switch-stays-in-the-document-without-api-mutations",
+    );
+  } finally {
+    page.off("request", observeRequest);
+    page.off("framenavigated", observeNavigation);
+    await heading.dispose();
+  }
+}
+
 async function settingsLogout(page, logoutResponses, events) {
   const logoutButtons = await page
     .getByRole("button", { name: "ログアウト" })
@@ -558,6 +615,7 @@ export async function qualifySettingsSignout({
 }) {
   need(mode === "baseline" || mode === "candidate", "mode-required");
   need(issuer && typeof issuer.login === "function", "issuer-required");
+  const firstCheck = checks.length;
   let context;
   let primary;
   try {
@@ -595,6 +653,10 @@ export async function qualifySettingsSignout({
       (await settingsLogoutButton.count()) === 1,
       "settings-route-and-owner-visible",
     );
+    if (mode === "candidate") {
+      await qualifySettingsLanguage(auth.page);
+      checks.push("settings-language-switch-updates-mounted-document");
+    }
     const logout = await settingsLogout(
       auth.page,
       auth.logoutResponses,
@@ -855,7 +917,7 @@ export async function qualifySettingsSignout({
     return {
       observations: { ...auth.events },
       mode,
-      checks: checks.slice(mode === "candidate" ? -5 : -3),
+      checks: checks.slice(firstCheck),
       logout,
       revocation: {
         oldCookieStatus: oldCookie.status(),
