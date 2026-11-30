@@ -60,6 +60,7 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
   const { t, language } = useI18n();
   const navigate = useNavigate();
   const postHref = () => `/post/${encodeURIComponent(props.post.ap_id)}`;
+  const authorName = () => props.post.author.name || props.post.author.username;
   const publishedTime = () =>
     formatRelativeTime(props.post.published, { locale: language() });
   const lightbox = useMediaLightbox();
@@ -234,7 +235,7 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
           href={`/profile/${encodeURIComponent(props.post.author.ap_id)}`}
           class="truncate font-bold text-white hover:underline shrink-0 max-w-full"
         >
-          {props.post.author.name || props.post.author.username}
+          {authorName()}
         </A>
         <span class="truncate text-neutral-500 min-w-0">
           @{props.post.author.username}
@@ -243,7 +244,9 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
       <span class="text-neutral-500 shrink-0">{"·"}</span>
       <A
         href={postHref()}
-        aria-label={t("posts.openPost").replace("{time}", publishedTime())}
+        aria-label={t("posts.openPost")
+          .replace("{time}", publishedTime)
+          .replace("{author}", authorName)}
         class="text-sm text-neutral-500 shrink-0 whitespace-nowrap hover:underline"
       >
         <time dateTime={props.post.published}>{publishedTime()}</time>
