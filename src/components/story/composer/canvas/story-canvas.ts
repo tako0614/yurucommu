@@ -1,199 +1,19 @@
-/**
- * Story Canvas Engine
- *
- * Canvas-first rendering for WYSIWYG story editing.
- * Single source of truth for both preview and export.
- *
- * Drawing logic is in story-canvas-drawing.ts
- * Transform/hit-test logic is in story-canvas-transforms.ts
- */
-
-import {
-  drawBackground,
-  drawDrawing,
-  drawMedia,
-  drawSticker,
-  drawText,
-} from "./story-canvas-drawing.ts";
-import {
-  getLayerCorners as getLayerCornersImpl,
-  hitTest as hitTestImpl,
-} from "./story-canvas-transforms.ts";
-
+import { drawStoryLayers } from "./story-canvas-drawing.ts";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
+  FONTS,
   type BackgroundFill,
   type BackgroundLayer,
   type BaseLayer,
   type DrawingLayer,
   type DrawingPath,
-  type ImageFilter,
   type Layer,
   type MediaLayer,
   type StickerLayer,
   type TextLayer,
 } from "./story-canvas-model.ts";
-export {
-  CANVAS_HEIGHT,
-  CANVAS_WIDTH,
-  type BackgroundFill,
-  type BackgroundLayer,
-  type BaseLayer,
-  type DrawingLayer,
-  type DrawingPath,
-  type ImageFilter,
-  type Layer,
-  type MediaLayer,
-  type StickerLayer,
-  type TextLayer,
-} from "./story-canvas-model.ts";
-
-// Available fonts
-export const FONTS = [
-  {
-    id: "sans",
-    name: "story.fontGothic",
-    family: '"Hiragino Sans", "Noto Sans JP", sans-serif',
-  },
-  {
-    id: "serif",
-    name: "story.fontMincho",
-    family: '"Hiragino Mincho ProN", "Noto Serif JP", serif',
-  },
-  {
-    id: "rounded",
-    name: "story.fontRounded",
-    family: '"Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", sans-serif',
-  },
-  {
-    id: "handwriting",
-    name: "story.fontHandwriting",
-    family: '"Zen Kurenaido", "Klee One", cursive',
-  },
-  {
-    id: "pop",
-    name: "story.fontPop",
-    family: '"Kosugi Maru", "M PLUS Rounded 1c", sans-serif',
-  },
-  {
-    id: "mono",
-    name: "story.fontMono",
-    family: '"Source Code Pro", "Noto Sans Mono", monospace',
-  },
-];
-
-// Filter presets
-export const FILTER_PRESETS: {
-  id: string;
-  name: string;
-  filter: ImageFilter;
-}[] = [
-  {
-    id: "none",
-    name: "story.none",
-    filter: {
-      brightness: 100,
-      contrast: 100,
-      saturation: 100,
-      blur: 0,
-      sepia: 0,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "vivid",
-    name: "story.filterVivid",
-    filter: {
-      brightness: 105,
-      contrast: 110,
-      saturation: 130,
-      blur: 0,
-      sepia: 0,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "warm",
-    name: "story.filterWarm",
-    filter: {
-      brightness: 105,
-      contrast: 100,
-      saturation: 110,
-      blur: 0,
-      sepia: 20,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "cool",
-    name: "story.filterCool",
-    filter: {
-      brightness: 100,
-      contrast: 105,
-      saturation: 90,
-      blur: 0,
-      sepia: 0,
-      grayscale: 0,
-      hueRotate: 180,
-    },
-  },
-  {
-    id: "vintage",
-    name: "story.filterVintage",
-    filter: {
-      brightness: 110,
-      contrast: 85,
-      saturation: 80,
-      blur: 0,
-      sepia: 30,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "bw",
-    name: "story.filterMonochrome",
-    filter: {
-      brightness: 100,
-      contrast: 110,
-      saturation: 0,
-      blur: 0,
-      sepia: 0,
-      grayscale: 100,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "fade",
-    name: "story.filterFade",
-    filter: {
-      brightness: 110,
-      contrast: 90,
-      saturation: 80,
-      blur: 0,
-      sepia: 10,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-  {
-    id: "dramatic",
-    name: "story.filterDramatic",
-    filter: {
-      brightness: 95,
-      contrast: 130,
-      saturation: 110,
-      blur: 0,
-      sepia: 0,
-      grayscale: 0,
-      hueRotate: 0,
-    },
-  },
-];
+import { hitTest } from "./story-canvas-transforms.ts";
 
 // Generate unique ID
 function generateLayerId(): string {
@@ -406,34 +226,7 @@ export class StoryCanvas {
 
   // Render all layers
   async render(): Promise<void> {
-    // Clear canvas
-    this.ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-    // Sort layers by zIndex
-    const sortedLayers = [...this.layers].sort((a, b) => a.zIndex - b.zIndex);
-
-    // Draw each layer
-    for (const layer of sortedLayers) {
-      if (!layer.visible) continue;
-
-      switch (layer.type) {
-        case "background":
-          drawBackground(this.ctx, layer, this.imageCache);
-          break;
-        case "media":
-          drawMedia(this.ctx, layer, this.imageCache);
-          break;
-        case "text":
-          drawText(this.ctx, layer);
-          break;
-        case "sticker":
-          drawSticker(this.ctx, layer, this.imageCache);
-          break;
-        case "drawing":
-          drawDrawing(this.ctx, layer);
-          break;
-      }
-    }
+    drawStoryLayers(this.ctx, this.layers, this.imageCache);
   }
 
   // Export to blob
@@ -466,12 +259,7 @@ export class StoryCanvas {
 
   // Hit test - find layer at point
   hitTest(x: number, y: number): Layer | null {
-    return hitTestImpl(this.layers, x, y);
-  }
-
-  // Get bounding box corners for a layer (for resize handles)
-  getLayerCorners(layer: Layer): { x: number; y: number }[] {
-    return getLayerCornersImpl(layer);
+    return hitTest(this.layers, x, y);
   }
 
   // Create default text layer

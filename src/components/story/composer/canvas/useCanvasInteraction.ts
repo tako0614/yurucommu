@@ -18,20 +18,16 @@
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "solid-js/jsx-runtime";
-import type {
-  DrawingPath,
-  Layer,
-  StoryCanvas,
-} from "../../../../lib/story-canvas.ts";
+import type { DrawingPath, Layer } from "./story-canvas-model.ts";
+import type { StoryCanvas } from "./story-canvas.ts";
 import {
-  applySnap as applySnapImpl,
-  calculateSnapGuides as calculateSnapGuidesImpl,
+  applySnap,
+  calculateSnapGuides,
   displayToCanvas as displayToCanvasImpl,
   getTouchInfo,
   type SnapGuide,
 } from "./canvas-math.ts";
 
-export type { SnapGuide };
 export type InteractionMode = "select" | "draw";
 
 interface InteractionState {
@@ -91,16 +87,6 @@ export function useCanvasInteraction(opts: UseCanvasInteractionOptions) {
   const displayToCanvas = (displayX: number, displayY: number) => {
     const rect = containerRefEl?.getBoundingClientRect() ?? null;
     return displayToCanvasImpl(displayX, displayY, rect);
-  };
-
-  // Calculate snap guides for a layer
-  const calculateSnapGuides = (layer: Layer): SnapGuide[] => {
-    return calculateSnapGuidesImpl(layer);
-  };
-
-  // Apply snap to position
-  const applySnap = (x: number, y: number, width: number, height: number) => {
-    return applySnapImpl(x, y, width, height);
   };
 
   // Set the container ref

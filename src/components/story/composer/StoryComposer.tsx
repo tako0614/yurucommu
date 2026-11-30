@@ -28,15 +28,13 @@ import { ConfirmSheet } from "../../ConfirmSheet.tsx";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
-  StoryCanvas,
   type Layer,
   type TextLayer,
-} from "../../../lib/story-canvas.ts";
+} from "./canvas/story-canvas-model.ts";
+import { StoryCanvas } from "./canvas/story-canvas.ts";
 import type { StorySubmissionDraft } from "./submission/story-submission.ts";
-import {
-  type SnapGuide,
-  useCanvasInteraction,
-} from "./canvas/useCanvasInteraction.ts";
+import type { SnapGuide } from "./canvas/canvas-math.ts";
+import { useCanvasInteraction } from "./canvas/useCanvasInteraction.ts";
 import { useVideoTransform } from "./canvas/useVideoTransform.ts";
 import type { StoryOverlay } from "../../../types/index.ts";
 import { TextEditorModal } from "../TextEditorModal.tsx";
@@ -56,7 +54,7 @@ import { StoryComposerRecovery } from "./StoryComposerRecovery.tsx";
 import { StoryComposerStatusOverlay } from "./StoryComposerStatusOverlay.tsx";
 import { useStoryBackground } from "./useStoryBackground.ts";
 import { useStoryCanvasRenderer } from "./useStoryCanvasRenderer.ts";
-import { useStoryVideo } from "./useStoryVideo.ts";
+import { useStoryVideo } from "./video/useStoryVideo.ts";
 import { useStoryTextEditor } from "./useStoryTextEditor.ts";
 import { useStoryLayerActions } from "./useStoryLayerActions.ts";
 import { useStoryPost } from "./useStoryPost.ts";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { storyDurationFromMetadata } from "./story-video-duration.ts";
+import { storyDurationFromMetadata } from "./story-video.ts";
 
 test("Story duration policy keeps the measured cap and unavailable fallback separate", () => {
   expect(
@@ -64,7 +64,7 @@ if (config.case === "init") {
   }));
   // The production module itself is the real file under test and lives in
   // this isolated child process, so dependency mocks cannot leak to other suites.
-  const ffmpegModule = await import(config.target);
+  const ffmpegModule = await import(config.ffmpegModuleURL);
   const first = ffmpegModule.initFFmpeg();
   await Promise.resolve();
   await Promise.resolve();
@@ -109,7 +109,7 @@ if (config.case === "init") {
       return Promise.resolve(url);
     },
   }));
-  const target = await import(config.target);
+  const target = await import(config.ffmpegModuleURL);
   const first = await settleWithin(target.initFFmpeg());
   const retry = await settleWithin(target.initFFmpeg());
   releaseDownload();
@@ -117,7 +117,7 @@ if (config.case === "init") {
   const cached = await settleWithin(target.initFFmpeg());
   result = { first, retry, cached, instanceCount, loads, terminated, revocations };
 } else {
-  const target = await import(config.target);
+  const { getVideoDuration } = await import(config.storyVideoModuleURL);
   const revocations = [];
   const removals = [];
   const video = {
@@ -136,8 +136,8 @@ if (config.case === "init") {
   const file = new Blob(["video"], { type: "video/mp4" });
   const controller = new AbortController();
   const call = config.case === "abort"
-    ? target.getVideoDuration(file, controller.signal)
-    : target.getVideoDuration(file);
+    ? getVideoDuration(file, controller.signal)
+    : getVideoDuration(file);
   const lateMetadata = video.onloadedmetadata;
   if (config.case === "abort") controller.abort();
   if (config.case === "metadata") video.onloadedmetadata?.();
@@ -156,10 +156,16 @@ async function runHarness(
   scenario: string,
   extra: Record<string, unknown> = {},
 ): Promise<Record<string, any>> {
-  const target = new URL("./ffmpeg.ts", import.meta.url).href;
+  const ffmpegModuleURL = new URL("./ffmpeg.ts", import.meta.url).href;
+  const storyVideoModuleURL = new URL("./story-video.ts", import.meta.url).href;
   const source = childHarness.replace(
     "__CONFIG__",
-    JSON.stringify({ case: scenario, target, ...extra }),
+    JSON.stringify({
+      case: scenario,
+      ffmpegModuleURL,
+      storyVideoModuleURL,
+      ...extra,
+    }),
   );
   const child = Bun.spawn([process.execPath, "--eval", source], {
     stdout: "pipe",

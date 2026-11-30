@@ -1,11 +1,12 @@
 import { createEffect, on } from "solid-js";
-import type { SnapGuide } from "./canvas/useCanvasInteraction.ts";
-import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { SnapGuide } from "./canvas/canvas-math.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   type Layer,
-} from "../../../lib/story-canvas-model.ts";
+} from "./canvas/story-canvas-model.ts";
+import { getLayerCorners } from "./canvas/story-canvas-transforms.ts";
 
 interface StoryCanvasRendererOptions {
   storyCanvas: StoryCanvas | null;
@@ -17,12 +18,10 @@ interface StoryCanvasRendererOptions {
 
 const drawSelectionIndicator = (
   ctx: CanvasRenderingContext2D,
-  storyCanvas: StoryCanvas,
   layer: Layer,
   scale: number,
 ) => {
-  const corners = storyCanvas.getLayerCorners(layer);
-  if (!corners) return;
+  const corners = getLayerCorners(layer);
 
   const scaledCorners = corners.map((corner) => ({
     x: corner.x * scale,
@@ -115,12 +114,7 @@ export function useStoryCanvasRenderer(opts: StoryCanvasRendererOptions) {
 
           const selectedLayer = opts.getSelectedLayer();
           if (selectedLayer && selectedLayer.type !== "background") {
-            drawSelectionIndicator(
-              displayCtx,
-              storyCanvas,
-              selectedLayer,
-              scale,
-            );
+            drawSelectionIndicator(displayCtx, selectedLayer, scale);
           }
         };
 

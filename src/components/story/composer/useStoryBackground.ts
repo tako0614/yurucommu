@@ -1,5 +1,6 @@
 import { createEffect } from "solid-js";
-import type { BackgroundFill, StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { BackgroundFill } from "./canvas/story-canvas-model.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 
 interface StoryBackgroundOptions {
   storyCanvas: StoryCanvas | null;

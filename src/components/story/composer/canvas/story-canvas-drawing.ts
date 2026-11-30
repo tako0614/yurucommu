@@ -1,25 +1,52 @@
-/**
- * Story Canvas Drawing Functions
- *
- * Drawing/rendering functions for each layer type.
- * These are called by the main StoryCanvas class.
- */
-
-import type {
-  BackgroundLayer,
-  DrawingLayer,
-  ImageFilter,
-  MediaLayer,
-  StickerLayer,
-  TextLayer,
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  type BackgroundLayer,
+  type DrawingLayer,
+  type ImageFilter,
+  type Layer,
+  type MediaLayer,
+  type StickerLayer,
+  type TextLayer,
 } from "./story-canvas-model.ts";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas-model.ts";
+
+/** Render the layer stack shared by Story preview and export. */
+export function drawStoryLayers(
+  ctx: CanvasRenderingContext2D,
+  layers: readonly Layer[],
+  imageCache: ReadonlyMap<string, HTMLImageElement>,
+): void {
+  ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  const sortedLayers = [...layers].sort((a, b) => a.zIndex - b.zIndex);
+
+  for (const layer of sortedLayers) {
+    if (!layer.visible) continue;
+
+    switch (layer.type) {
+      case "background":
+        drawBackground(ctx, layer, imageCache);
+        break;
+      case "media":
+        drawMedia(ctx, layer, imageCache);
+        break;
+      case "text":
+        drawText(ctx, layer);
+        break;
+      case "sticker":
+        drawSticker(ctx, layer, imageCache);
+        break;
+      case "drawing":
+        drawDrawing(ctx, layer);
+        break;
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Filter string builder
 // ---------------------------------------------------------------------------
 
-export function getFilterString(filter: ImageFilter): string {
+function getFilterString(filter: ImageFilter): string {
   const parts: string[] = [];
   if (filter.brightness !== 100) {
     parts.push(`brightness(${filter.brightness}%)`);
@@ -37,10 +64,10 @@ export function getFilterString(filter: ImageFilter): string {
 // Background drawing
 // ---------------------------------------------------------------------------
 
-export function drawBackground(
+function drawBackground(
   ctx: CanvasRenderingContext2D,
   layer: BackgroundLayer,
-  imageCache: Map<string, HTMLImageElement>,
+  imageCache: ReadonlyMap<string, HTMLImageElement>,
 ): void {
   const { fill } = layer;
 
@@ -83,10 +110,10 @@ export function drawBackground(
 // Media drawing
 // ---------------------------------------------------------------------------
 
-export function drawMedia(
+function drawMedia(
   ctx: CanvasRenderingContext2D,
   layer: MediaLayer,
-  imageCache: Map<string, HTMLImageElement>,
+  imageCache: ReadonlyMap<string, HTMLImageElement>,
 ): void {
   const img = imageCache.get(layer.src);
   if (!img) return;
@@ -268,10 +295,7 @@ function roundRect(
 // Text drawing
 // ---------------------------------------------------------------------------
 
-export function drawText(
-  ctx: CanvasRenderingContext2D,
-  layer: TextLayer,
-): void {
+function drawText(ctx: CanvasRenderingContext2D, layer: TextLayer): void {
   ctx.save();
 
   // Apply transform
@@ -350,10 +374,10 @@ export function drawText(
 // Sticker drawing
 // ---------------------------------------------------------------------------
 
-export function drawSticker(
+function drawSticker(
   ctx: CanvasRenderingContext2D,
   layer: StickerLayer,
-  imageCache: Map<string, HTMLImageElement>,
+  imageCache: ReadonlyMap<string, HTMLImageElement>,
 ): void {
   ctx.save();
 
@@ -389,10 +413,7 @@ export function drawSticker(
 // Drawing layer (freehand paths)
 // ---------------------------------------------------------------------------
 
-export function drawDrawing(
-  ctx: CanvasRenderingContext2D,
-  layer: DrawingLayer,
-): void {
+function drawDrawing(ctx: CanvasRenderingContext2D, layer: DrawingLayer): void {
   ctx.save();
 
   ctx.translate(layer.x, layer.y);

@@ -1,5 +1,12 @@
 import { FFmpegError } from "./ffmpeg-error.ts";
 
+export interface StoryVideoTransform {
+  scale: number;
+  position: { x: number; y: number };
+  rotation: number; // Degrees
+  displayScale: number; // Scale from the authoring canvas to the display
+}
+
 const VIDEO_METADATA_TIMEOUT = 15000;
 export const STORY_VIDEO_DURATION_LIMIT = 60;
 const STORY_VIDEO_DURATION_FALLBACK = 5;

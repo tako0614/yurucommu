@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import type { StoryCanvas } from "./canvas/story-canvas.ts";
 import type { TextData } from "../TextEditorModal.tsx";
 
 interface UseStoryTextEditorOptions {

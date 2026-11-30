@@ -1,11 +1,7 @@
-import { assert, assertAlmostEquals, assertEquals } from "#test/assert";
+import { assertAlmostEquals, assertEquals } from "#test/assert";
 import { test } from "bun:test";
-import type { Layer } from "./story-canvas.ts";
-import {
-  getLayerCorners,
-  hitTest,
-  isPointInLayer,
-} from "./story-canvas-transforms.ts";
+import type { Layer } from "./story-canvas-model.ts";
+import { getLayerCorners, hitTest } from "./story-canvas-transforms.ts";
 
 function mediaLayer(overrides: Partial<Layer> = {}): Layer {
   return {
@@ -27,11 +23,11 @@ function mediaLayer(overrides: Partial<Layer> = {}): Layer {
   } as Layer;
 }
 
-test("isPointInLayer accounts for layer rotation", () => {
+test("hitTest accounts for layer rotation", () => {
   const layer = mediaLayer();
 
-  assert(isPointInLayer(150, 170, layer));
-  assertEquals(isPointInLayer(195, 125, layer), false);
+  assertEquals(hitTest([layer], 150, 170), layer);
+  assertEquals(hitTest([layer], 195, 125), null);
 });
 
 test("hitTest uses rotated layer bounds and zIndex order", () => {

@@ -3,10 +3,10 @@ import { expect, expectTypeOf, test } from "bun:test";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
-  StoryCanvas,
   type DrawingLayer,
   type TextLayer,
-} from "./story-canvas.ts";
+} from "./story-canvas-model.ts";
+import { StoryCanvas } from "./story-canvas.ts";
 
 test("StoryCanvas renders the background and hit-tests an added layer", async () => {
   const calls: unknown[][] = [];
@@ -33,6 +33,32 @@ test("StoryCanvas renders the background and hit-tests an added layer", async ()
 
   const sticker = story.addLayer(story.createStickerLayer("⭐", true));
   assertEquals(story.hitTest(sticker.x + 75, sticker.y + 75)?.id, sticker.id);
+});
+
+test("StoryCanvas renders only visible layers in z-index order", async () => {
+  const calls: string[] = [];
+  const context = {
+    clearRect: () => calls.push("clear"),
+    fillRect: () => calls.push("background"),
+    fillText: (text: string) => calls.push(text),
+    save() {},
+    translate() {},
+    rotate() {},
+    restore() {},
+  };
+  const canvas = { getContext: () => context } as unknown as HTMLCanvasElement;
+  const story = new StoryCanvas(canvas);
+  const first = story.addLayer(story.createStickerLayer("first", true));
+  story.addLayer(story.createStickerLayer("second", true));
+  story.addLayer({
+    ...story.createStickerLayer("hidden", true),
+    visible: false,
+  });
+  story.bringToFront(first.id);
+
+  await story.render();
+
+  assertEquals(calls, ["clear", "background", "second", "first"]);
 });
 
 test("StoryCanvas snapshots rendered pixels independently and reports a missing copy context", () => {

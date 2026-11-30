@@ -3,7 +3,7 @@
 // replacing modules in the rest of the portable test process.
 import assert from "node:assert/strict";
 import type { Actor } from "../../../../types/index.ts";
-import { StoryCanvas } from "../../../../lib/story-canvas.ts";
+import { StoryCanvas } from "../canvas/story-canvas.ts";
 
 const origin = "https://story.example";
 const values = new Map<string, string>();
