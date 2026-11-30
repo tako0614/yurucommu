@@ -11,6 +11,7 @@ import {
   prepareTakoformV2Publication,
   takoformV2Migrations,
 } from "./prepare-takoform-v2-artifacts.ts";
+import { prepareTakoformV2QaSource } from "./prepare-takoform-v2-qa-source.ts";
 import {
   adaptTakoformV2ObjectBucket,
   handleTakoformV2Queue,
@@ -38,6 +39,59 @@ test("v2 module stays out of the install catalog until explicitly adopted", asyn
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(source);
+  }
+});
+
+test("private v2 QA overlay preserves the released modules and materializes the selected source", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "yuru-v2-qa-source-"));
+  const first = join(scratch, "qa-source");
+  const manifestPath = ".well-known/takosumi.json";
+  const readSource = (path: string) =>
+    readFile(new URL(`../${path}`, import.meta.url));
+  try {
+    const inventory = await prepareTakoformV2QaSource(first);
+    expect(await prepareTakoformV2QaSource(join(scratch, "repeat"))).toEqual(
+      inventory,
+    );
+    await expect(prepareTakoformV2QaSource(first)).rejects.toThrow("EEXIST");
+    const { modulePath, files } = inventory;
+    expect(modulePath).toBe("deploy/takoform-v2");
+    const templates = [`${modulePath}/main.tf`, `${modulePath}/outputs.tf`];
+    expect(files.map(({ path }) => path)).toEqual([manifestPath, ...templates]);
+    for (const { path, sha256 } of files) {
+      expect(
+        createHash("sha256")
+          .update(await readFile(join(first, path)))
+          .digest("hex"),
+      ).toBe(sha256);
+    }
+    for (const template of templates) {
+      expect(await readFile(join(first, template))).toEqual(
+        await readSource(`${template}.template`),
+      );
+    }
+    const published = JSON.parse((await readSource(manifestPath)).toString());
+    const privateManifest = JSON.parse(
+      await readFile(join(first, manifestPath), "utf8"),
+    );
+    const { [modulePath]: selected, ...retained } =
+      privateManifest.install.modules;
+    expect(retained).toEqual(published.install.modules);
+    const v1 = retained["deploy/takoform"];
+    expect(selected.requires).toEqual(v1.requires);
+    expect(selected.interfaces).toEqual(v1.interfaces);
+    expect(selected.sourceBuild).toBeUndefined();
+    expect(selected.inputs).toEqual([
+      ...v1.inputs,
+      expect.objectContaining({
+        name: "artifacts",
+        type: "json",
+        source: { kind: "user" },
+        required: true,
+      }),
+    ]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 });
 
