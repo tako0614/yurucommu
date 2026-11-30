@@ -212,6 +212,16 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     const record = recovery().record;
     return !!record && storyMediaExpired(record, Math.max(now(), Date.now()));
   };
+  const canOfferRetry = () => {
+    const saved = recovery();
+    return (
+      !!saved.record &&
+      !identityChanged() &&
+      saved.record.status !== "confirmed" &&
+      !expired() &&
+      (!saved.failed || saved.record.status === "ready")
+    );
+  };
   const canRenew = () => {
     const saved = recovery();
     return (
@@ -546,6 +556,7 @@ export function useStoryPost(opts: UseStoryPostOptions) {
     posting,
     progress,
     expired,
+    canOfferRetry,
     canRenew,
     hasRetainedFile,
     renewError,

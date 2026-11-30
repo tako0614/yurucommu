@@ -9,6 +9,7 @@ interface StoryComposerRecoveryProps {
   identityChanged: boolean;
   fallbackCaption: string;
   fallbackOverlays: StoryOverlay[];
+  canOfferRetry: boolean;
   onRetry: () => void;
   expired: boolean;
   canRenew: boolean;
@@ -31,12 +32,6 @@ export function StoryComposerRecovery(props: StoryComposerRecoveryProps) {
   const record = () => props.snapshot.record;
   const confirmed = () => record()?.status === "confirmed";
   const ready = () => record()?.status === "ready";
-  const retryable = () =>
-    !!record() &&
-    !props.identityChanged &&
-    !confirmed() &&
-    !props.expired &&
-    (!props.snapshot.failed || ready());
   const message = () =>
     confirmed()
       ? t("story.recoveryConfirmed")
@@ -158,7 +153,7 @@ export function StoryComposerRecovery(props: StoryComposerRecoveryProps) {
           {t("story.recoveryEdit")}
         </button>
       </Show>
-      <Show when={retryable()}>
+      <Show when={props.canOfferRetry}>
         <button
           class="rounded-full bg-accent px-4 py-3"
           onClick={() => setConfirm("retry")}
