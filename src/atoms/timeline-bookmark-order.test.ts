@@ -104,18 +104,21 @@ async function fixture() {
   });
   const plugin = await import("../lib/plugin.ts");
   plugin.clearYurucommuFrontendPlugin();
-  const [timeline, bookmarks, reads, auth, scope] = await Promise.all([
-    import("./timeline.ts"),
-    import("./bookmarks.ts"),
-    import("./bookmark-reads.ts"),
-    import("./auth.ts"),
-    import("./scope.ts"),
-  ]);
+  const [timeline, postActions, bookmarks, reads, auth, scope] =
+    await Promise.all([
+      import("./timeline.ts"),
+      import("./posts.ts"),
+      import("./bookmarks.ts"),
+      import("./bookmark-reads.ts"),
+      import("./auth.ts"),
+      import("./scope.ts"),
+    ]);
   const store = createStore();
   store.set(auth.actorAtom, actor());
   return {
     store,
     timeline,
+    postActions,
     bookmarks,
     reads,
     auth,
@@ -217,10 +220,7 @@ test("old mutation stays retired after an instance A to B to A cycle", async () 
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
     h.store.set(h.timeline.timelinePostsAtom, [target]);
-    const older = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const older = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(older);
     const olderRequest = await h.waitFor(1);
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-b");
@@ -280,10 +280,7 @@ test("an old instance ACK cannot mark a new read after A to B to A", async () =>
   const target = post("new-window", 10, true);
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-    const older = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const older = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(older);
     const olderRequest = await h.waitFor(1);
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-b");
@@ -311,7 +308,7 @@ test("a direct ACK with a retired marker is rejected", async () => {
   const target = post("retired-direct-ack", 10, true);
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-    const mutation = h.store.set(h.timeline.beginTimelineBookmarkMutationAtom, {
+    const mutation = h.store.set(h.postActions.beginPostBookmarkMutationAtom, {
       actorApId: actor().ap_id,
       apId: target.ap_id,
       bookmarked: false,
@@ -333,7 +330,7 @@ test("a direct ACK with a retired marker is rejected", async () => {
     work.push(currentRead);
     const currentRequest = await h.waitFor(2);
     const currentMutation = h.store.set(
-      h.timeline.beginTimelineBookmarkMutationAtom,
+      h.postActions.beginPostBookmarkMutationAtom,
       {
         actorApId: actor().ap_id,
         apId: target.ap_id,
@@ -349,11 +346,11 @@ test("a direct ACK with a retired marker is rejected", async () => {
     expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
       false,
     );
-    h.store.set(h.timeline.settleTimelineBookmarkMutationAtom, {
+    h.store.set(h.postActions.settlePostBookmarkMutationAtom, {
       mutation: mutation!,
       success: false,
     });
-    h.store.set(h.timeline.settleTimelineBookmarkMutationAtom, {
+    h.store.set(h.postActions.settlePostBookmarkMutationAtom, {
       mutation: currentMutation!,
       success: false,
     });
@@ -464,12 +461,9 @@ test("bookmark actions do not dispatch while instance loading is reported", asyn
     expect(h.store.get(h.auth.instancesLoadingAtom)).toBe(true);
     expect(h.store.get(h.auth.selectedInstanceIdAtom)).toBe("instance-a");
     const toggle = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
-    const saved = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const saved = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(toggle, saved);
-    const direct = h.store.set(h.timeline.beginTimelineBookmarkMutationAtom, {
+    const direct = h.store.set(h.postActions.beginPostBookmarkMutationAtom, {
       actorApId: actor().ap_id,
       apId: target.ap_id,
       bookmarked: true,
@@ -574,7 +568,7 @@ test("logout in progress blocks timeline bookmark sends", async () => {
     h.store.set(h.timeline.timelinePostsAtom, [target]);
     h.store.set(h.auth.logoutBusyAtom, true);
     work.push(h.store.set(h.timeline.toggleTimelineBookmarkAtom, target));
-    work.push(h.store.set(h.timeline.unbookmarkTimelinePostAtom, target.ap_id));
+    work.push(h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id));
     for (let index = 0; index < 5; index++) await Promise.resolve();
     expect(h.requests).toHaveLength(0);
     expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([target]);
@@ -595,10 +589,7 @@ test("older timeline bookmark ACK cannot reverse a newer confirmed unbookmark", 
     work.push(earlier);
     const postRequest = await h.waitFor(1);
     expect(postRequest.method).toBe("POST");
-    const later = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const later = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(later);
     const deleteRequest = await h.waitFor(2);
     expect(deleteRequest.method).toBe("DELETE");
@@ -629,10 +620,7 @@ test("older unbookmark ACK cannot reverse a newer optimistic bookmark and its fa
   const target = post("pending-order", 10, false);
   try {
     h.store.set(h.timeline.timelinePostsAtom, [target]);
-    const earlier = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const earlier = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(earlier);
     const deleteRequest = await h.waitFor(1);
     const later = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
@@ -668,10 +656,7 @@ test("an older feed read retains the newer confirmed unbookmark", async () => {
     const earlier = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(earlier);
     const postRequest = await h.waitFor(2);
-    const later = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const later = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(later);
     const deleteRequest = await h.waitFor(3);
     deleteRequest.pending.resolve(
@@ -703,10 +688,7 @@ test("older ACK protects an active read without hiding a pending newer bookmark"
     const read = h.store.set(h.timeline.loadTimelineAtom);
     work.push(read);
     const oldRead = await h.waitFor(1);
-    const earlier = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const earlier = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(earlier);
     const deleteRequest = await h.waitFor(2);
     const later = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
@@ -758,10 +740,7 @@ test("an old ACK cannot update the same actor after authentication generation ch
   const target = post("old-epoch", 10, true);
   try {
     h.store.set(h.timeline.timelinePostsAtom, [target]);
-    const earlier = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const earlier = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(earlier);
     const request = await h.waitFor(1);
     const login = h.store.set(h.auth.loginAtom, "synthetic");
@@ -998,10 +977,7 @@ test("a pending non-optimistic unbookmark does not mask a feed read", async () =
   const target = post("pending-non-optimistic", 10, true);
   try {
     h.store.set(h.timeline.timelinePostsAtom, [target]);
-    const unsave = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      target.ap_id,
-    );
+    const unsave = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(unsave);
     const sent = await h.waitFor(1);
     const read = h.store.set(h.timeline.loadTimelineAtom);

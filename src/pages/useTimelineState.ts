@@ -18,7 +18,6 @@ import {
   toggleTimelineBookmarkAtom,
   applyNewPostsAtom,
   checkNewPostsAtom,
-  deleteTimelinePostAtom,
   followingHasMoreAtom,
   followingCursorAtom,
   followingLoadedAtAtom,
@@ -43,6 +42,7 @@ import {
   timelineScrollTopAtom,
   type HomeFeedTab,
 } from "../atoms/timeline.ts";
+import { deletePostAtom } from "../atoms/posts.ts";
 import {
   acknowledgeFeedEditAtom,
   hideFeedAuthorAtom,
@@ -122,7 +122,7 @@ export function useTimelineState() {
 
   // Actions
   const loadTimeline = useSetAtom(loadTimelineAtom);
-  const deleteTimelinePost = useSetAtom(deleteTimelinePostAtom);
+  const deletePost = useSetAtom(deletePostAtom);
   const loadMoreAll = useSetAtom(loadMoreTimelineAtom);
   const loadFollowing = useSetAtom(loadFollowingTimelineAtom);
   const loadMoreFollowing = useSetAtom(loadMoreFollowingTimelineAtom);
@@ -381,7 +381,7 @@ export function useTimelineState() {
   // entries of the deleted post (they share the original's ap_id).
   const handleDelete = async (post: Post) => {
     try {
-      await deleteTimelinePost(post.ap_id);
+      await deletePost(post.ap_id);
       pushToast(setToasts, t()("feedback.postDeleted"), { kind: "success" });
     } catch (e) {
       console.error("Failed to delete post:", e);

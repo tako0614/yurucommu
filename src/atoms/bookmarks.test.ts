@@ -106,6 +106,7 @@ async function fixture() {
   const bookmarksModule = await import("./bookmarks.ts");
   const bookmarkReads = await import("./bookmark-reads.ts");
   const timeline = await import("./timeline.ts");
+  const postActions = await import("./posts.ts");
   const auth = await import("./auth.ts");
   const store = createStore();
   store.set(auth.actorAtom, actor("owner"));
@@ -116,6 +117,7 @@ async function fixture() {
     bookmarksModule,
     bookmarkReads,
     timeline,
+    postActions,
     auth,
     requests,
     setDeleteResponder(responder: () => Promise<Response>) {
@@ -174,10 +176,7 @@ test("initial saved-list read reconciles an acknowledged unbookmark before publi
     const loading = h.store.set(h.state.load);
     const get = await waitForRequest(h, 1);
     expect(get.path).toBe("/api/bookmarks");
-    const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      saved.ap_id,
-    );
+    const unsaving = h.store.set(h.postActions.unbookmarkPostAtom, saved.ap_id);
     await Promise.resolve();
     expect(h.requests).toHaveLength(2);
     expect(h.requests[1]!.method).toBe("DELETE");
@@ -211,7 +210,7 @@ test("older saved-list read reconciles ACKs, filters rows, deduplicates, and kee
     const get = await waitForRequest(h, 2);
     expect(get.path).toBe("/api/bookmarks?before=page-2");
     const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
+      h.postActions.unbookmarkPostAtom,
       removed.ap_id,
     );
     await Promise.resolve();
@@ -242,7 +241,7 @@ for (const outcome of ["refusal", "ack-loss"] as const) {
       const loading = h.store.set(h.state.load);
       const get = await waitForRequest(h, 1);
       const unsaving = h.store.set(
-        h.timeline.unbookmarkTimelinePostAtom,
+        h.postActions.unbookmarkPostAtom,
         saved.ap_id,
       );
       await expect(unsaving).rejects.toThrow();
@@ -262,10 +261,7 @@ test("a later saved-list GET is server authoritative after a confirmed unbookmar
   try {
     const firstLoad = h.store.set(h.state.load);
     const first = await waitForRequest(h, 1);
-    const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      saved.ap_id,
-    );
+    const unsaving = h.store.set(h.postActions.unbookmarkPostAtom, saved.ap_id);
     await Promise.resolve();
     h.requests[1]!.pending.resolve(
       new Response(JSON.stringify({ success: true })),
@@ -368,10 +364,7 @@ test("a superseded full saved-list read retires its window before its SDK fetch 
     await oldLoad;
     expect(activeReadCount(h)).toBe(1);
 
-    const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      saved.ap_id,
-    );
+    const unsaving = h.store.set(h.postActions.unbookmarkPostAtom, saved.ap_id);
     work.push(unsaving);
     const deletion = await waitForRequest(h, 3);
     expect(deletion.method).toBe("DELETE");
@@ -485,10 +478,7 @@ test("disposing one saved-list state preserves another state and an unrelated ti
     await firstLoad;
     expect(activeReadCount(h)).toBe(2);
 
-    const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
-      saved.ap_id,
-    );
+    const unsaving = h.store.set(h.postActions.unbookmarkPostAtom, saved.ap_id);
     work.push(unsaving);
     const deletion = await waitForRequest(h, 4);
     deletion.pending.resolve(new Response(JSON.stringify({ success: true })));

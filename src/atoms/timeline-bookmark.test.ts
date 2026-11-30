@@ -106,6 +106,7 @@ async function fixture() {
     },
   });
   const atoms = await import("./timeline.ts");
+  const postActions = await import("./posts.ts");
   const auth = await import("./auth.ts");
   const store = createStore();
   store.set(auth.actorAtom, actor("owner"));
@@ -128,6 +129,7 @@ async function fixture() {
   store.set(atoms.followingScrollTopAtom, 340);
   return {
     atoms,
+    postActions,
     auth,
     store,
     target,
@@ -154,7 +156,7 @@ test("confirmed unsave updates every cached feed entry after ACK without losing 
       h.store.get(h.atoms.pendingNewPostsAtom),
     ];
     const saving = h.store.set(
-      h.atoms.unbookmarkTimelinePostAtom,
+      h.postActions.unbookmarkPostAtom,
       h.target.ap_id,
     );
     expect(h.store.get(h.atoms.timelinePostsAtom)).toBe(before[0]);
@@ -200,7 +202,7 @@ for (const outcome of ["503", "ack-loss"] as const) {
       ];
       const before = feeds.map((feed) => h.store.get(feed));
       const result = h.store.set(
-        h.atoms.unbookmarkTimelinePostAtom,
+        h.postActions.unbookmarkPostAtom,
         h.target.ap_id,
       );
       if (outcome === "503") {
@@ -224,7 +226,7 @@ for (const nextActor of [null, actor("persona")]) {
     const h = await fixture();
     try {
       const result = h.store.set(
-        h.atoms.unbookmarkTimelinePostAtom,
+        h.postActions.unbookmarkPostAtom,
         h.target.ap_id,
       );
       h.store.set(h.auth.actorAtom, nextActor);
@@ -264,7 +266,7 @@ test("same actor profile refresh preserves confirmed unsave while absent feed en
   try {
     h.store.set(h.atoms.pendingNewPostsAtom, [h.unrelated]);
     const result = h.store.set(
-      h.atoms.unbookmarkTimelinePostAtom,
+      h.postActions.unbookmarkPostAtom,
       h.target.ap_id,
     );
     h.store.set(h.auth.actorAtom, {
@@ -286,7 +288,7 @@ test("anonymous unsave does not issue a mutation or change cache", async () => {
     h.store.set(h.auth.actorAtom, null);
     const before = h.store.get(h.atoms.timelinePostsAtom);
     expect(
-      await h.store.set(h.atoms.unbookmarkTimelinePostAtom, h.target.ap_id),
+      await h.store.set(h.postActions.unbookmarkPostAtom, h.target.ap_id),
     ).toBe(false);
     expect(h.requests).toEqual([]);
     expect(h.store.get(h.atoms.timelinePostsAtom)).toBe(before);

@@ -27,7 +27,7 @@ import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { useSetAtom } from "solid-jotai";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
-import { togglePostListLikeAtom } from "../atoms/timeline.ts";
+import { togglePostListLikeAtom } from "../atoms/posts.ts";
 import { hideFeedAuthorAtom } from "../atoms/feed-cache.ts";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";

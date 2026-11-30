@@ -1,13 +1,26 @@
-import { type WritableAtom } from "jotai/vanilla";
+import { atom, type WritableAtom } from "jotai/vanilla";
 import type { Post } from "../types/index.ts";
 import {
   bookmarkPost,
+  deletePost,
   likePost,
   repostPost,
   unbookmarkPost,
   unlikePost,
   unrepostPost,
 } from "../lib/api.ts";
+import { actorAtom, logoutBusyAtom } from "./auth.ts";
+import {
+  acknowledgeBookmarkReadAtom,
+  beginBookmarkMutation,
+  settleBookmarkMutation,
+  type BookmarkMutation,
+} from "./bookmark-reads.ts";
+import {
+  acknowledgeFeedBookmarkAtom,
+  markDeletedFeedPostAtom,
+  projectOptimisticFeedInteractionAtom,
+} from "./feed-cache.ts";
 
 type PostsSetter = WritableAtom<
   Post[],
@@ -118,3 +131,74 @@ export async function toggleBookmark(
     canRollback,
   );
 }
+
+export const togglePostListLikeAtom = atom(
+  null,
+  (_get, set, post: Post, setLocalPosts: Parameters<typeof toggleLike>[1]) =>
+    toggleLike(post, (update) => {
+      setLocalPosts(update);
+      set(projectOptimisticFeedInteractionAtom, "post-list", update);
+    }),
+);
+
+// Keep both deletion entrypoints on the same success-only cache transition.
+// A refusal or missing ACK throws without registering a deletion or hiding rows.
+export const deletePostAtom = atom(null, async (get, set, apId: string) => {
+  await deletePost(apId);
+  set(markDeletedFeedPostAtom, apId);
+});
+
+export const beginPostBookmarkMutationAtom = atom(
+  null,
+  (
+    get,
+    set,
+    change: { actorApId: string; apId: string; bookmarked: boolean },
+  ): BookmarkMutation | null => beginBookmarkMutation(get, set, change),
+);
+
+export const settlePostBookmarkMutationAtom = atom(
+  null,
+  (
+    get,
+    set,
+    input: { mutation: BookmarkMutation; success: boolean },
+  ): { current: boolean; applied: boolean } => {
+    const result = settleBookmarkMutation(
+      get,
+      set,
+      input.mutation,
+      input.success,
+    );
+    if (result.markRead) set(acknowledgeBookmarkReadAtom, result.markRead);
+    if (result.publish) set(acknowledgeFeedBookmarkAtom, result.publish);
+    return {
+      current: result.current,
+      applied: result.publish?.ticket === input.mutation.ticket,
+    };
+  },
+);
+
+export const unbookmarkPostAtom = atom(
+  null,
+  async (get, set, apId: string): Promise<boolean> => {
+    const actorApId = get(actorAtom)?.ap_id;
+    if (!actorApId || get(logoutBusyAtom)) return false;
+    const mutation = set(beginPostBookmarkMutationAtom, {
+      actorApId,
+      apId,
+      bookmarked: false,
+    });
+    if (!mutation) return false;
+    try {
+      await unbookmarkPost(apId);
+      return set(settlePostBookmarkMutationAtom, {
+        mutation,
+        success: true,
+      }).current;
+    } catch (error) {
+      set(settlePostBookmarkMutationAtom, { mutation, success: false });
+      throw error;
+    }
+  },
+);

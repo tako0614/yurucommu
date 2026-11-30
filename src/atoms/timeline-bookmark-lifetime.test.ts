@@ -104,18 +104,21 @@ async function fixture() {
   });
   const plugin = await import("../lib/plugin.ts");
   plugin.clearYurucommuFrontendPlugin();
-  const [timeline, bookmarks, reads, auth, scope] = await Promise.all([
-    import("./timeline.ts"),
-    import("./bookmarks.ts"),
-    import("./bookmark-reads.ts"),
-    import("./auth.ts"),
-    import("./scope.ts"),
-  ]);
+  const [timeline, postActions, bookmarks, reads, auth, scope] =
+    await Promise.all([
+      import("./timeline.ts"),
+      import("./posts.ts"),
+      import("./bookmarks.ts"),
+      import("./bookmark-reads.ts"),
+      import("./auth.ts"),
+      import("./scope.ts"),
+    ]);
   const store = createStore();
   store.set(auth.actorAtom, actor());
   return {
     store,
     timeline,
+    postActions,
     bookmarks,
     reads,
     scope,
@@ -188,7 +191,7 @@ for (const oldOutcome of ["success", "failure"] as const) {
       expect(h.store.get(h.timeline.timelineCursorAtom)).toBeNull();
 
       const unsaving = h.store.set(
-        h.timeline.unbookmarkTimelinePostAtom,
+        h.postActions.unbookmarkPostAtom,
         fresh.ap_id,
       );
       work.push(unsaving);
@@ -368,7 +371,7 @@ test("unified reload preserves a saved-list window and its later bookmark ACK", 
     expect(h.activeCount()).toBe(2);
 
     const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
+      h.postActions.unbookmarkPostAtom,
       target.ap_id,
     );
     work.push(unsaving);
@@ -413,7 +416,7 @@ test("unified reload preserves an optimistic mutation window and its rollback gu
     expect(h.activeCount()).toBe(2);
 
     const unsaving = h.store.set(
-      h.timeline.unbookmarkTimelinePostAtom,
+      h.postActions.unbookmarkPostAtom,
       target.ap_id,
     );
     work.push(unsaving);
