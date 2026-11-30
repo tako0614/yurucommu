@@ -20,7 +20,7 @@ const fields = [
   "performSearch", "resortUsers", "resortPosts", "toggleIncludeRemote",
   "acceptRemoteHandlePrompt", "resetSearch", "searchingRemote", "searching",
   "searchUsersResult", "searchError", "lastQuery", "includeRemote",
-  "changePostsSort", "loadMorePosts", "searchPostsResult",
+  "changePostsSort", "loadMoreUsers", "loadMorePosts", "loadingMore", "searchPostsResult",
 ];
 let returnReplacements = 0;
 const events = new EventTarget();
@@ -117,9 +117,10 @@ mock.module(new URL("../lib/api.ts", targetUrl).pathname, () => ({
   fetchCommunity: async () => null,
   fetchFollowing: async () => ({ actors: [] }),
   fetchTrendingHashtags: async () => [],
-  searchActors(query) {
+  searchActors(query, options) {
     const owner = fixture;
     owner.localCalls.push(query);
+    owner.actorCalls.push({ query, ...options });
     if (owner.failNextLocal) {
       owner.failNextLocal = false;
       return Promise.reject(new Error("synthetic_local_failure"));
@@ -130,7 +131,7 @@ mock.module(new URL("../lib/api.ts", targetUrl).pathname, () => ({
       owner.locals.push({ query, ...gate });
       return gate.promise;
     }
-    return Promise.resolve({ items: [localActor(query)], hasMore: false });
+    return Promise.resolve(owner.actorPages.shift() ?? { items: [localActor(query)], hasMore: false });
   },
   searchPosts: (query, options) => searchPostPage("posts", query, options),
   searchHashtag: (query, options) => searchPostPage("hashtag", query, options),
@@ -197,7 +198,7 @@ const results = [];
 const errors = [];
 console.error = (...args) => errors.push(String(args[0]));
 async function scenario(name, run) {
-  fixture = { remotes: [], locals: [], localCalls: [], postCalls: [], postPages: [], toasts: [], tasks: [] };
+  fixture = { remotes: [], locals: [], localCalls: [], actorCalls: [], actorPages: [], postCalls: [], postPages: [], pagers: [], toasts: [], tasks: [] };
   const owner = fixture;
   let dispose;
   const view = createRoot((release) => { dispose = release; return makeView(); });
@@ -216,6 +217,7 @@ async function scenario(name, run) {
     dispose();
     for (const item of owner.locals) item.resolve({ items: [localActor(item.query)], hasMore: false });
     for (const item of owner.remotes) item.resolve([remoteActor(item.query)]);
+    for (const pager of owner.pagers) pager.resolve({ items: [], hasMore: false });
     await Promise.allSettled(owner.tasks);
     await flush();
   }
@@ -225,6 +227,12 @@ const startRemote = async (context, query) => {
   const task = context.call("performSearch", query);
   await until(() => context.owner.remotes.some((item) => item.query === query));
   return { task, request: context.owner.remotes.findLast((item) => item.query === query) };
+};
+const holdPage = (owner, pages) => {
+  const pager = deferred();
+  owner.pagers.push(pager);
+  pages.push(pager.promise);
+  return pager;
 };
 
 for (const outcome of ["success", "failure"]) {
@@ -290,6 +298,86 @@ for (const [rawQuery, endpoint] of [[" #deploy ", "hashtag"], [" deploy ", "post
       { endpoint, query: "deploy", sort: "popular", offset: 0, limit: 20 },
     ]);
     assert.deepEqual(owner.localCalls, [rawQuery.trim()]);
+  });
+}
+await scenario("pagination shares its busy guard and advances the inward cursor by raw rows", async (context) => {
+  const { owner, view, call } = context;
+  const query = "owner@fixture.invalid";
+  const local = localActor(query);
+  const remote = remoteActor(query);
+  const next = localActor("next");
+  const post = { ap_id: "post:first" };
+  owner.actorPages.push({ items: [local], hasMore: true });
+  owner.postPages.push({ items: [post], hasMore: true });
+  const initial = await startRemote(context, query);
+  initial.request.resolve([local, remote, remote]);
+  await initial.task;
+  assert.deepEqual(view.searchUsersResult(), [local, remote]);
+
+  const users = holdPage(owner, owner.actorPages);
+  const usersTask = call("loadMoreUsers");
+  assert.equal(view.loadingMore(), true);
+  await call("loadMorePosts");
+  assert.equal(owner.postCalls.length, 1);
+  users.resolve({ items: [local, remote, next], hasMore: true });
+  await usersTask;
+  assert.deepEqual(view.searchUsersResult(), [local, remote, next]);
+  owner.actorPages.push({ items: [next], hasMore: false });
+  await call("loadMoreUsers");
+  assert.deepEqual(owner.actorCalls.map(({ offset }) => offset), [0, 1, 4]);
+  assert.deepEqual(view.searchUsersResult(), [local, remote, next]);
+
+  const laterPost = { ap_id: "post:later" };
+  owner.postPages.push(
+    { items: [post, laterPost], hasMore: true },
+    { items: [], hasMore: false },
+  );
+  let settled = false;
+  const immediate = call("loadMorePosts");
+  void immediate.then(() => { settled = true; });
+  assert.equal(view.loadingMore(), true);
+  await Promise.resolve();
+  assert.equal(view.loadingMore(), false);
+  assert.equal(settled, false);
+  await immediate;
+  assert.equal(settled, true);
+  assert.deepEqual(view.searchPostsResult(), [post, laterPost]);
+  await call("loadMorePosts");
+  assert.deepEqual(owner.postCalls.map(({ offset }) => offset), [0, 1, 3]);
+});
+
+for (const outcome of ["success", "failure"]) {
+  await scenario("stale user pagination " + outcome + " leaves a current post page busy", async ({ owner, view, call }) => {
+    owner.actorPages.push({ items: [localActor("old")], hasMore: true });
+    await call("performSearch", "old");
+    const stale = holdPage(owner, owner.actorPages);
+    const staleTask = call("loadMoreUsers");
+    assert.equal(view.loadingMore(), true);
+
+    const post = { ap_id: "post:current" };
+    owner.actorPages.push({ items: [localActor("current")], hasMore: true });
+    owner.postPages.push({ items: [post], hasMore: true });
+    await call("performSearch", "current");
+    const current = holdPage(owner, owner.postPages);
+    const currentTask = call("loadMorePosts");
+    const actorRequests = owner.actorCalls.length;
+    await call("loadMoreUsers");
+    assert.equal(owner.actorCalls.length, actorRequests);
+    const before = errors.length;
+    if (outcome === "failure") stale.reject(new Error("stale user page"));
+    else stale.resolve({ items: [localActor("stale")], hasMore: false });
+    await staleTask;
+    assert.deepEqual(errors.slice(before), outcome === "failure" ? ["Load more users failed:"] : []);
+    assert.deepEqual(view.searchUsersResult(), [localActor("current")]);
+    assert.equal(view.loadingMore(), true);
+    assert.deepEqual(owner.toasts, []);
+
+    current.reject(new Error("current post page"));
+    await currentTask;
+    assert.equal(errors.at(-1), "Load more posts failed:");
+    assert.deepEqual(owner.toasts.map(({ message }) => message), ["common.error"]);
+    assert.equal(view.loadingMore(), false);
+    assert.deepEqual(view.searchPostsResult(), [post]);
   });
 }
 await scenario("users sort owns its new remote loading", async (context) => {
@@ -406,7 +494,7 @@ for (const mode of ["controller", "page"] as const)
         returnReplacements: number;
         mode: string;
       };
-      expect(result.results).toHaveLength(14);
+      expect(result.results).toHaveLength(17);
       expect(result.results.filter((item) => !item.pass)).toEqual([]);
       expect(result.networkCalls).toBe(0);
       expect(result.returnReplacements).toBe(mode === "page" ? 1 : 0);
