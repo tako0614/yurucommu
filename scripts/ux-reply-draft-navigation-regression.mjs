@@ -252,7 +252,20 @@ try {
         result.expectedFaults.replies503++;
         return json(route, { error: "synthetic replies unavailable" }, 503);
       }
-      if (match[2] && (id === idA || id === idB))
+      if (match[2] && (id === idA || id === idB)) {
+        const pagination = id === idA ? current?.replyPagination : null;
+        const before = url.searchParams.get("before");
+        if (pagination && before) {
+          const held = pagination.pages.get(before);
+          if (!held) throw new Error(`Unexpected reply cursor: ${before}`);
+          held.entered.resolve();
+          await held.release.promise;
+          return json(route, {
+            replies: held.replies,
+            next_cursor: null,
+            has_more: false,
+          });
+        }
         return json(route, {
           replies:
             id === idA
@@ -261,9 +274,10 @@ try {
                   { ...shortPost, content: "Open short post" },
                 ]
               : [],
-          next_cursor: null,
-          has_more: false,
+          next_cursor: pagination?.cursor ?? null,
+          has_more: Boolean(pagination?.cursor),
         });
+      }
     }
     const response = await fetch(`${mockOrigin}${url.pathname}${url.search}`);
     return route.fulfill({
@@ -605,6 +619,89 @@ try {
       (await input().inputValue()) === "Desktop synthetic draft" &&
         (await page.getByText("Post A current", { exact: true }).isVisible()),
     );
+
+    const replyPage = (cursor, content, extraReplies = []) => {
+      const entered = deferred();
+      const release = deferred();
+      pendingReleases.push(release);
+      return {
+        cursor,
+        content,
+        entered,
+        release,
+        replies: [
+          ...extraReplies,
+          { ...postA, ap_id: `${origin}/ap/notes/${cursor}`, content },
+        ],
+      };
+    };
+    const olderPage = replyPage("older-replies", "Reply from the retired page");
+    const currentPage = replyPage(
+      "current-replies",
+      "Reply from the current page",
+      [{ ...postB, content: "Duplicate of the visible reply" }],
+    );
+    const pagination = {
+      cursor: olderPage.cursor,
+      pages: new Map([
+        [olderPage.cursor, olderPage],
+        [currentPage.cursor, currentPage],
+      ]),
+    };
+    current.replyPagination = pagination;
+    const loadMoreReplies = () =>
+      page.getByRole("button", { name: /^(もっと見る|Load more)$/ });
+    await openB();
+    await page.goBack();
+    await showA();
+    await loadMoreReplies().click();
+    await bounded(olderPage.entered.promise, "first reply page intercepted");
+    await openB();
+    pagination.cursor = currentPage.cursor;
+    await page.goBack();
+    await showA();
+    await loadMoreReplies().click();
+    await bounded(
+      currentPage.entered.promise,
+      "current reply page intercepted",
+    );
+    const retiredReplyResponse = page.waitForResponse(
+      (item) => {
+        const url = new URL(item.url());
+        return (
+          url.pathname === replyPath &&
+          url.searchParams.get("before") === olderPage.cursor
+        );
+      },
+      { timeout },
+    );
+    olderPage.release.resolve();
+    await retiredReplyResponse;
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    check(
+      "a retired reply page cannot append rows or settle the current pager after returning to the same post",
+      !(await page.getByText(olderPage.content, { exact: true }).isVisible()) &&
+        (await page
+          .getByRole("button", { name: /読み込み中|Loading/ })
+          .isDisabled()),
+    );
+    currentPage.release.resolve();
+    await page
+      .getByText(currentPage.content, { exact: true })
+      .waitFor({ timeout });
+    check(
+      "the current reply page keeps the existing reply, appends once and exhausts its cursor",
+      (await page.getByRole("link", { name: "Open post B" }).count()) === 1 &&
+        !(await page.getByText("Duplicate of the visible reply").isVisible()) &&
+        !(await loadMoreReplies().isVisible()),
+    );
+    current.replyPagination = null;
+
     await page.reload();
     await showA();
     check(

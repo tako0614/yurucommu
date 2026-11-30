@@ -14,7 +14,6 @@ import {
   createPost,
   editPost,
   fetchPost,
-  fetchReplies,
   getYurucommuApiTransport,
   likePost,
   repostPost,
@@ -28,6 +27,7 @@ import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIn
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { decodeApIdParam } from "../lib/routeApId.ts";
+import { usePostDetailThread } from "./usePostDetailThread.ts";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import {
   actorAtom,
@@ -147,22 +147,12 @@ export function PostDetailPage() {
   const deleteTimelinePost = useSetAtom(deleteTimelinePostAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
-  const [post, setPost] = createSignal<Post | null>(null);
   useDocumentTitle(() => {
     const p = post();
     if (!p) return t("postDetail.title");
     const author = p.author.name || p.author.preferred_username;
     return `${author} — ${t("postDetail.title")}`;
   });
-  const [replyTarget, setReplyTarget] = createSignal<{
-    requested: string;
-    canonical: string;
-  } | null>(null);
-  const [replies, setReplies] = createSignal<Post[]>([]);
-  const [repliesCursor, setRepliesCursor] = createSignal<string | null>(null);
-  const [repliesHasMore, setRepliesHasMore] = createSignal(false);
-  const [loadingMoreReplies, setLoadingMoreReplies] = createSignal(false);
-  const [loading, setLoading] = createSignal(true);
   const [replyContent, setReplyContent] = createSignal("");
   const [replyDraftNotRetained, setReplyDraftNotRetained] = createSignal(false);
   const replyDraftScope = useAtomValue(replyDraftScopeAtom);
@@ -200,83 +190,33 @@ export function PostDetailPage() {
     post: Post;
     isReply: boolean;
     parentId: string;
-    generation: number;
+    samePage: () => boolean;
     sameScope: () => boolean;
   } | null>(null);
   const lightbox = useMediaLightbox();
 
-  // Load failure states, split by cause: a non-404 post-load failure renders a
-  // retry view (NOT the misleading "post not found" text — the post may exist
-  // fine), and a replies-only failure keeps the successfully fetched post
-  // visible with an inline retry for the replies (Promise.all would have
-  // discarded the post along with the failed replies).
-  const [loadFailed, setLoadFailed] = createSignal(false);
-  const [repliesFailed, setRepliesFailed] = createSignal(false);
-  // Bumping this re-runs the load effect for the current post (retry).
-  const [reloadKey, setReloadKey] = createSignal(0);
-  const retryLoad = () => setReloadKey((k) => k + 1);
-
-  // Generation guard: a fast post→post navigation must not let a slow prior
-  // load land its post/replies under the new post.
-  let postLoadGen = 0;
-  let timelineBeforePostLoad: Post | undefined;
-  createEffect(() => {
-    const postId = params.postId;
-    reloadKey();
-    if (!postId) return;
-
-    const decodedPostId = decodeApIdParam(postId);
-    const gen = ++postLoadGen;
-    setPendingDelete(null);
-    setPost(null);
-    if (untrack(replyTarget)?.requested !== decodedPostId) setReplyTarget(null);
-    setReplies([]);
-    // Pagination belongs to this post/load, not the previous generation.
-    setRepliesCursor(null);
-    setRepliesHasMore(false);
-    setLoadingMoreReplies(false);
-    setError(null);
-    setLoadFailed(false);
-    setRepliesFailed(false);
-    setLoading(true);
-
-    timelineBeforePostLoad = getCachedTimelinePost(store.get, decodedPostId);
-    Promise.allSettled([fetchPost(decodedPostId), fetchReplies(decodedPostId)])
-      .then(([postResult, repliesResult]) => {
-        if (
-          !mounted ||
-          gen !== postLoadGen ||
-          decodeApIdParam(params.postId) !== decodedPostId
-        )
-          return;
-        if (postResult.status === "rejected") {
-          const e = postResult.reason;
-          console.error("Failed to load post:", e);
-          // A 404 is the expected "this post does not exist / was deleted"
-          // case; the inline not-found view below already says so. Any other
-          // failure gets the retry view instead.
-          if (!(e instanceof ApiError && e.status === 404)) {
-            setLoadFailed(true);
-          }
-          return;
-        }
-        setReplyTarget({
-          requested: decodedPostId,
-          canonical: postResult.value.ap_id,
-        });
-        setPost(postResult.value);
-        if (repliesResult.status === "rejected") {
-          console.error("Failed to load replies:", repliesResult.reason);
-          setRepliesFailed(true);
-          return;
-        }
-        setReplies(repliesResult.value.replies);
-        setRepliesCursor(repliesResult.value.nextCursor);
-        setRepliesHasMore(repliesResult.value.hasMore);
-      })
-      .finally(() => {
-        if (gen === postLoadGen) setLoading(false);
-      });
+  const {
+    post,
+    setPost,
+    replies,
+    setReplies,
+    replyTarget,
+    loading,
+    loadFailed,
+    repliesFailed,
+    repliesHasMore,
+    loadingMoreReplies,
+    retryLoad,
+    loadMoreReplies,
+    captureLoad,
+    captureVisiblePost,
+  } = usePostDetailThread({
+    routePostId: () => params.postId,
+    isMounted: () => mounted,
+    getFeedPost: (apId) => getCachedTimelinePost(store.get, apId),
+    beforeLoad: () => setPendingDelete(null),
+    clearError,
+    reportLoadMoreError: () => setError(t("common.error")),
   });
 
   // The Provider outlives this route. Keep each in-memory draft associated
@@ -309,31 +249,6 @@ export function PostDetailPage() {
     setReplyDraftNotRetained(false);
     setReplyContent(readReplyDraft(store, id)?.text ?? "");
   });
-
-  // Append the next page of replies. Guarded against a post→post navigation
-  // mid-flight (capture the load generation) and deduped by ap_id.
-  const loadMoreReplies = async () => {
-    const cursor = repliesCursor();
-    if (loadingMoreReplies() || !repliesHasMore() || !cursor) return;
-    const decodedPostId = decodeApIdParam(params.postId);
-    const gen = postLoadGen;
-    setLoadingMoreReplies(true);
-    try {
-      const next = await fetchReplies(decodedPostId, { before: cursor });
-      if (gen !== postLoadGen) return;
-      setReplies((prev) => {
-        const seen = new Set(prev.map((r) => r.ap_id));
-        return [...prev, ...next.replies.filter((r) => !seen.has(r.ap_id))];
-      });
-      setRepliesCursor(next.nextCursor);
-      setRepliesHasMore(next.hasMore);
-    } catch (e) {
-      console.error("Failed to load more replies:", e);
-      if (gen === postLoadGen) setError(t("common.error"));
-    } finally {
-      if (gen === postLoadGen) setLoadingMoreReplies(false);
-    }
-  };
 
   // A repost is an Announce to Public, so only a publicly-reachable post may be
   // boosted — mirrors the backend gate and TimelinePostItem's isRepostable.
@@ -425,9 +340,9 @@ export function PostDetailPage() {
       post()?.ap_id === settlement.parentId &&
       replies().some((reply) => reply.ap_id === settlement.targetId);
     if (!isMain && !isReply) return null;
-    const generation = postLoadGen;
+    const { isCurrent } = captureLoad();
     return {
-      isCurrent: () => postLoadGen === generation,
+      isCurrent,
       apply: (fresh: Post) => {
         const patch = (old: Post): Post =>
           replaceInteractionFields(old, fresh, kind);
@@ -497,11 +412,7 @@ export function PostDetailPage() {
       );
       return;
     }
-    const generation = postLoadGen;
-    const samePage = () =>
-      mounted &&
-      generation === postLoadGen &&
-      post()?.ap_id === currentPost.ap_id;
+    const samePage = captureVisiblePost(currentPost.ap_id);
     const reposted = !currentPost.reposted;
     const originalTimelinePost = getCachedTimelinePost(
       store.get,
@@ -558,10 +469,8 @@ export function PostDetailPage() {
       );
       return;
     }
-    const generation = postLoadGen;
     const parentId = post()?.ap_id;
-    const samePage = () =>
-      mounted && generation === postLoadGen && post()?.ap_id === parentId;
+    const samePage = captureVisiblePost(parentId);
     const liked = !targetPost.liked;
     const originalTimelinePost = getCachedTimelinePost(
       store.get,
@@ -641,11 +550,10 @@ export function PostDetailPage() {
       setError(replyBindingError);
       return;
     }
-    const generation = postLoadGen;
+    const { isCurrent, feedPostAtLoad } = captureLoad();
     const draftRevision = replyDraftRevision;
     const draftScope = store.get(replyDraftScopeAtom);
     const submittedDraft = readReplyDraft(store, target.ap_id);
-    const olderTimelinePost = timelineBeforePostLoad;
     const sessionEpoch = store.get(authSessionEpochAtom);
     const instanceId = store.get(selectedInstanceIdAtom);
     const hostedUserId = store.get(hostedUserAtom)?.id ?? null;
@@ -679,10 +587,7 @@ export function PostDetailPage() {
       }
     };
     const samePage = () =>
-      mounted &&
-      sameScope() &&
-      generation === postLoadGen &&
-      post()?.ap_id === target.ap_id;
+      mounted && sameScope() && isCurrent() && post()?.ap_id === target.ap_id;
     const attempt = Symbol();
     setPendingReplies((pending) => new Map(pending).set(target.ap_id, attempt));
     trackReplyDraftScope(store);
@@ -703,7 +608,7 @@ export function PostDetailPage() {
         target.ap_id,
         submittedDraft,
       );
-      acknowledgeFeedReply(target, olderTimelinePost);
+      acknowledgeFeedReply(target, feedPostAtLoad);
       if (!samePage()) {
         pushToast(setToasts, t("feedback.postCreated"), { kind: "success" });
         return;
@@ -778,7 +683,7 @@ export function PostDetailPage() {
       post: targetPost,
       isReply,
       parentId: parent.ap_id,
-      generation: postLoadGen,
+      samePage: captureVisiblePost(parent.ap_id),
       sameScope,
     });
   };
@@ -819,10 +724,7 @@ export function PostDetailPage() {
     const pending = pendingDelete();
     if (!pending) return;
     setPendingDelete(null);
-    const samePage = () =>
-      mounted &&
-      postLoadGen === pending.generation &&
-      post()?.ap_id === pending.parentId;
+    const { samePage } = pending;
     if (!samePage() || !pending.sameScope()) return;
     const attempt = interactions.begin("delete", pending.post.ap_id);
     if (!attempt) return;
@@ -898,11 +800,7 @@ export function PostDetailPage() {
       );
       return;
     }
-    const generation = postLoadGen;
-    const samePage = () =>
-      mounted &&
-      generation === postLoadGen &&
-      post()?.ap_id === currentPost.ap_id;
+    const samePage = captureVisiblePost(currentPost.ap_id);
     const attempt = interactions.begin("bookmark", currentPost.ap_id);
     if (!attempt) return;
     const mutation = beginBookmarkMutation({
