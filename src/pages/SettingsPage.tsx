@@ -18,6 +18,7 @@ import {
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
+import { BackHeaderPresence } from "../components/layout/routeChrome.ts";
 import { SettingsAccountsSection } from "../components/settings/SettingsAccountsSection.tsx";
 import { SettingsAccountSection } from "../components/settings/SettingsAccountSection.tsx";
 import { SettingsModerationSection } from "../components/settings/SettingsModerationSection.tsx";
@@ -337,6 +338,9 @@ export function SettingsPage() {
   return (
     <div class="flex flex-col h-full">
       {errorBanner()}
+      <Show when={activeSection() !== "main"}>
+        <BackHeaderPresence />
+      </Show>
       <Show when={activeSection() === "blocked"}>
         <SettingsUserList
           title={t("settings.blockedUsers")}

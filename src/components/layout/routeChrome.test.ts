@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import {
+  backHeaderOnScreenAtom,
+  changeMountedBackHeaderCountAtom,
   changeMountedConversationCountAtom,
   conversationOnScreenAtom,
 } from "../../atoms/shell.ts";
@@ -59,4 +61,22 @@ test("mounted conversations affect only their own app shell", () => {
 
   shell.set(changeMountedConversationCountAtom, -1);
   expect(shell.get(conversationOnScreenAtom)).toBe(false);
+});
+
+test("overlapping back headers suppress only their own app shell avatar", () => {
+  const shell = createStore();
+  const otherShell = createStore();
+
+  shell.set(changeMountedBackHeaderCountAtom, -1);
+  shell.set(changeMountedBackHeaderCountAtom, 1);
+  expect(shell.get(backHeaderOnScreenAtom)).toBe(true);
+  expect(otherShell.get(backHeaderOnScreenAtom)).toBe(false);
+  expect(shell.get(conversationOnScreenAtom)).toBe(false);
+
+  shell.set(changeMountedBackHeaderCountAtom, 1);
+  shell.set(changeMountedBackHeaderCountAtom, -1);
+  expect(shell.get(backHeaderOnScreenAtom)).toBe(true);
+
+  shell.set(changeMountedBackHeaderCountAtom, -1);
+  expect(shell.get(backHeaderOnScreenAtom)).toBe(false);
 });
