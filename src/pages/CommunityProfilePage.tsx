@@ -18,6 +18,7 @@ import { CommunityProfileSummary } from "../components/community/CommunityProfil
 import { CommunityAboutPanel } from "../components/community/CommunityAboutPanel.tsx";
 import { CommunityMembersPanel } from "../components/community/CommunityMembersPanel.tsx";
 import { CommunitySettingsPanel } from "../components/community/CommunitySettingsPanel.tsx";
+import { ComposeAsidePresence } from "../components/layout/routeChrome.ts";
 import { useCommunitySettingsEditor } from "../components/community/useCommunitySettingsEditor.ts";
 import { useCommunityMemberActions } from "../components/community/useCommunityMemberActions.ts";
 import { useCommunityInvites } from "../components/community/useCommunityInvites.ts";
@@ -476,6 +477,9 @@ export function CommunityProfilePage() {
             <CommunityAboutPanel community={community()!} />
           </Show>
           <Show when={activeTab() === "members"}>
+            <Show when={canManage()}>
+              <ComposeAsidePresence />
+            </Show>
             <CommunityMembersPanel
               members={members()}
               joinRequests={joinRequests()}
@@ -503,6 +507,7 @@ export function CommunityProfilePage() {
             />
           </Show>
           <Show when={activeTab() === "settings" && canManage()}>
+            <ComposeAsidePresence />
             <CommunitySettingsPanel
               community={community()!}
               settingsForm={settingsForm()}

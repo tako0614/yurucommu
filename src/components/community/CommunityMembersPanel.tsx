@@ -3,7 +3,6 @@ import { A } from "@solidjs/router";
 import type { CommunityJoinRequest } from "../../lib/api.ts";
 import type { CommunityInvite, CommunityMember } from "../../lib/api.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
-import { markComposeAside } from "../layout/routeChrome.ts";
 import type { Translate } from "../../lib/i18n.tsx";
 
 interface CommunityMembersPanelProps {
@@ -33,13 +32,6 @@ interface CommunityMembersPanelProps {
   onCreateInvite: () => void;
   onRevokeInvite: (invite: CommunityInvite) => void;
   t: Translate;
-}
-
-// Mounted only for a manager, whose rows carry a role selector and 削除 that the
-// compose button covered on a phone.
-function ComposeAside() {
-  markComposeAside();
-  return null;
 }
 
 export function CommunityMembersPanel(props: CommunityMembersPanelProps) {
@@ -101,7 +93,6 @@ export function CommunityMembersPanel(props: CommunityMembersPanelProps) {
   return (
     <div>
       <Show when={props.canManage}>
-        <ComposeAside />
         <div class="border-b border-neutral-800">
           <div class="px-4 py-3">
             <div class="text-sm font-semibold text-neutral-400">

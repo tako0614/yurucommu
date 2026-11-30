@@ -1,6 +1,9 @@
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { onCleanup, onMount } from "solid-js";
 import { useSetAtom } from "solid-jotai";
-import { changeMountedBackHeaderCountAtom } from "../../atoms/shell.ts";
+import {
+  changeMountedBackHeaderCountAtom,
+  changeMountedComposeAsideCountAtom,
+} from "../../atoms/shell.ts";
 
 /**
  * Which shell chrome a phone screen needs.
@@ -49,17 +52,10 @@ export function canGoBackInApp(): boolean {
   return startDepth !== null && depth !== null && depth > startDepth;
 }
 
-// How many forms that keep their page's URL are mounted where the compose
-// button would sit over their controls (a community's settings tab, its
-// members tab for a manager). BottomNav leaves the button out meanwhile, as it
-// does on /settings.
-const [composeAside, setComposeAside] = createSignal(0);
-
-/** True while such a form is on screen. */
-export const composeAsideOnScreen = () => composeAside() > 0;
-
-/** Call from such a form. */
-export function markComposeAside(): void {
-  onMount(() => setComposeAside((n) => n + 1));
-  onCleanup(() => setComposeAside((n) => Math.max(0, n - 1)));
+/** Mount in route branches whose controls sit beneath the phone composer. */
+export function ComposeAsidePresence() {
+  const changeCount = useSetAtom(changeMountedComposeAsideCountAtom);
+  onMount(() => changeCount(1));
+  onCleanup(() => changeCount(-1));
+  return null;
 }
