@@ -106,6 +106,76 @@ test("an explicit repeat stage can recover a denied write only when storage is s
   expect((await intent.submit(async () => ack())).kind).toBe("confirmed");
 });
 
+test("an explicit repeat stage adopts exact stored bytes after a failed readback", () => {
+  const values = new Map<string, string>();
+  const calls: string[] = [];
+  let denyReadback = false;
+  const intent = createStoryIntentCoordinator(scope, {
+    getItem(key) {
+      if (denyReadback) {
+        denyReadback = false;
+        calls.push("readback denied");
+        throw new Error("readback denied");
+      }
+      calls.push("get");
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      calls.push("set");
+      values.set(key, value);
+      denyReadback = true;
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+  });
+  const overlay = payload.overlays![0]!;
+  const input = {
+    ...payload,
+    get attachment() {
+      calls.push("attachment");
+      return payload.attachment;
+    },
+    overlays: [
+      {
+        ...overlay,
+        toJSON() {
+          calls.push("overlay toJSON");
+          return overlay;
+        },
+      },
+    ],
+  };
+  calls.length = 0;
+  const failed = intent.stage(input);
+  expect(failed.failed).toBe(true);
+  expect(failed.record?.status).toBe("ready");
+  expect(failed.record?.payload).toEqual(payload);
+  const written = values.get(intent.key)!;
+  expect(JSON.parse(written)).toEqual(failed.record);
+  expect(calls).toEqual([
+    "get",
+    "attachment",
+    "attachment",
+    "attachment",
+    "overlay toJSON",
+    "get",
+    "set",
+    "readback denied",
+  ]);
+
+  calls.length = 0;
+  expect(intent.stage(input)).toEqual({ record: failed.record, failed: false });
+  expect(calls).toEqual([
+    "attachment",
+    "attachment",
+    "attachment",
+    "overlay toJSON",
+    "get",
+  ]);
+  expect(values.get(intent.key)).toBe(written);
+});
+
 test("a pending save failure blocks the POST and retains unknown history in memory", async () => {
   for (const fault of ["denyWrite", "partialWrite"] as const) {
     const store = new Store();
