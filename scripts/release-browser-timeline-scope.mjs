@@ -609,11 +609,22 @@ export async function qualifyBrowserTimelineScope({
         () => page.goto(`${origin}/`, { waitUntil: "domcontentloaded" }),
         quotaRecovery,
       );
-      await page
+      const header = page.locator("header");
+      const homeLabel = /^(ホーム|Home)$/;
+      const heading = header.getByRole("heading", {
+        level: 1,
+        name: homeLabel,
+      });
+      const filter = header
         .locator(
-          'header h1, header button[title="表示を絞り込む"], header button[title="Filter the view"]',
+          'button[title="表示を絞り込む"], button[title="Filter the view"]',
         )
-        .filter({ hasText: /ホーム|Home/ })
+        .and(header.getByRole("button", { name: homeLabel }));
+      // The scope filter can be nested in the heading, so both can match.
+      await heading
+        .or(filter)
+        .filter({ visible: true })
+        .first()
         .waitFor({ state: "visible", timeout: 10_000 });
     } catch (error) {
       cleanupError = error;
