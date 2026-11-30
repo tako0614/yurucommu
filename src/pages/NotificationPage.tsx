@@ -11,14 +11,10 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
 import {
   acceptFollowRequest,
   archiveAllNotifications,
   archiveNotifications,
-  fetchNotifications,
-  getYurucommuApiTransport,
-  markNotificationsRead,
   rejectFollowRequest,
   unarchiveNotifications,
 } from "../lib/api.ts";
@@ -38,21 +34,10 @@ import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 import type { JSX } from "solid-js";
-
-// Preserve object identity for unchanged notifications across an in-place
-// refresh so the `<For>` (keyed by reference) re-renders only the rows that
-// actually changed, instead of rebuilding the whole list (visible flicker) on
-// every focus/visibility refresh.
-function mergeNotificationsById(
-  prev: Notification[],
-  next: Notification[],
-): Notification[] {
-  const prevById = new Map(prev.map((n) => [n.id, n]));
-  return next.map((n) => {
-    const old = prevById.get(n.id);
-    return old && JSON.stringify(old) === JSON.stringify(n) ? old : n;
-  });
-}
+import {
+  useNotificationList,
+  type NotificationFilter,
+} from "./useNotificationList.ts";
 
 const BellIcon = (props: { class?: string; strokeWidth?: number }) => (
   <svg
@@ -121,8 +106,6 @@ const FollowRequestIcon = () => (
   </svg>
 );
 
-type FilterType = "all" | "follow" | "like" | "announce" | "mention" | "reply";
-
 // Source-compatible with the currently published SDK while the richer target
 // fields roll out. Older servers omit them and use the type-based fallback.
 type NotificationTarget = Notification & {
@@ -161,167 +144,58 @@ export function NotificationPage() {
   const hostedUser = useAtomValue(hostedUserAtom);
   const logoutBusy = useAtomValue(logoutBusyAtom);
   const instance = useAtomValue(selectedInstanceIdAtom);
-  let mounted = true;
-  let scopeGeneration = 0;
-  let olderRequest = 0;
-  onCleanup(() => {
-    mounted = false;
-  });
-  // A pending list read must not issue a mark-read with a later session's
-  // credentials. This also retires pagination after route cleanup.
-  const captureCurrent = () => {
-    const generation = scopeGeneration;
-    const actorId = actor()?.ap_id;
-    const epoch = authEpoch();
-    const instanceId = instance();
-    const hostedUserId = hostedUser()?.id ?? null;
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    const url = transport.resolveUrl("/api/notifications");
-    const readUrl = transport.resolveUrl("/api/notifications/read");
-    return () =>
-      mounted &&
-      generation === scopeGeneration &&
-      !!actorId &&
-      !logoutBusy() &&
-      actor()?.ap_id === actorId &&
-      authEpoch() === epoch &&
-      instance() === instanceId &&
-      (hostedUser()?.id ?? null) === hostedUserId &&
-      getAuthStrategy() === strategy &&
-      getYurucommuApiTransport() === transport &&
-      transport.resolveUrl("/api/notifications") === url &&
-      transport.resolveUrl("/api/notifications/read") === readUrl;
-  };
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
-  const [loadError, setLoadError] = createSignal<string | null>(null);
-  const [notifications, setNotifications] = createSignal<Notification[]>([]);
-  const [loading, setLoading] = createSignal(true);
   const [pendingAction, setPendingAction] = createSignal<
     Record<string, boolean>
   >({});
-  const [filter, setFilter] = createSignal<FilterType>("all");
-  // Inbox vs the archived view. Archived notifications are read-only history:
-  // the load effect passes `archived=true` and skips the mark-as-read sweep.
+  const [filter, setFilter] = createSignal<NotificationFilter>("all");
+  // Inbox vs the archived view. Archived notifications are read-only history.
   const [viewArchived, setViewArchived] = createSignal(false);
   const [archivingAll, setArchivingAll] = createSignal(false);
-  // Per-row in-flight guard for archive/unarchive.
   const [archiving, setArchiving] = createSignal<Record<string, boolean>>({});
   const archiveMutationPending = () =>
     archivingAll() || Object.values(archiving()).some(Boolean);
   const notificationMutationPending = () =>
     archiveMutationPending() || Object.values(pendingAction()).some(Boolean);
-  // Bumping this re-runs the load effect for the current filter (retry).
-  const [reloadKey, setReloadKey] = createSignal(0);
-  // Whether an OLDER page exists past the last notification shown. Seeded from
-  // the initial load + each load-older fetch, NOT from the in-place refresh
-  // (which re-reads the newest page).
-  const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
-  const [nextCursor, setNextCursor] = createSignal<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = createSignal(false);
-  // A focus GET can finish after an archive commits. Never merge a snapshot
-  // that began before a list reset or archive mutation back into this view.
-  let listVersion = 0;
-  let listScope: (() => boolean) | null = null;
 
-  createEffect(() => {
-    const currentFilter = filter();
-    const archived = viewArchived();
-    reloadKey();
-    listVersion++;
-
-    // A retired session cannot finish clearing these flags. Reset them for
-    // the new scope, while keeping same-scope operations fenced across reloads.
-    if (listScope && !listScope()) {
-      scopeGeneration++;
+  const list = useNotificationList({
+    filter,
+    archived: viewArchived,
+    mutationPending: notificationMutationPending,
+    refreshUnread,
+    auth: { actor, authEpoch, hostedUser, logoutBusy, instance },
+    onScopeRetired: () => {
       setPendingAction({});
       setArchiving({});
       setArchivingAll(false);
-    }
-    olderRequest++;
-    setLoadingOlder(false);
-
-    setNotifications([]);
-    setHasMoreOlder(false);
-    setNextCursor(null);
-    setLoadError(null);
-    setLoading(true);
-
-    let cancelled = false;
-    const current = captureCurrent();
-    listScope = current;
-    if (!current()) {
-      setLoading(false);
-      return;
-    }
-
-    const loadNotifications = async () => {
-      if (!current()) return;
-      try {
-        const {
-          notifications: data,
-          hasMore,
-          nextCursor: pageCursor,
-        } = await fetchNotifications({
-          type: currentFilter === "all" ? undefined : currentFilter,
-          archived,
-        });
-        if (cancelled || !current()) return;
-        setNotifications(data);
-        setHasMoreOlder(hasMore);
-        setNextCursor(pageCursor);
-
-        // Archived notifications are read-only history — never mark-read here.
-        // Mark unread as read — in its OWN try/catch so a failed mark-read POST
-        // does NOT discard the notifications we just loaded successfully (it
-        // would otherwise hit the outer catch and replace the list with the
-        // error-retry UI).
-        const unread = archived ? [] : data.filter((n) => !n.read);
-        if (unread.length > 0) {
-          try {
-            if (cancelled || !current()) return;
-            await markNotificationsRead(unread.map((n) => n.id));
-            if (!cancelled && current()) {
-              setNotifications((prev) =>
-                prev.map((n) => (n.read ? n : { ...n, read: true })),
-              );
-              // Re-sync the shared badge from the backend (a filtered view may
-              // not have marked every unread item, so don't blindly zero it).
-              void refreshUnread();
-            }
-          } catch (markErr) {
-            console.error("Failed to mark notifications read:", markErr);
-          }
-        }
-      } catch (e) {
-        if (!cancelled && current()) {
-          console.error("Failed to load notifications:", e);
-          setLoadError(t("common.loadFailed"));
-        }
-      } finally {
-        if (!cancelled && current()) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadNotifications();
-
-    onCleanup(() => {
-      cancelled = true;
-      listVersion++;
-    });
+    },
+    onError: setError,
+    t,
   });
-
-  const retryLoad = () => setReloadKey((k) => k + 1);
+  const {
+    notifications,
+    setNotifications,
+    loading,
+    loadError,
+    hasMoreOlder,
+    setHasMoreOlder,
+    setNextCursor,
+    loadingOlder,
+    retryLoad,
+    loadOlder,
+    refreshInPlace,
+    captureCurrent,
+    hasCurrentList,
+    invalidateList,
+  } = list;
 
   // Archive (inbox view) or unarchive (archived view) a single notification.
   // Optimistically drop the row from the current view; on failure reload to
   // restore the true state and surface an inline error.
   const handleArchiveToggle = async (notification: Notification) => {
     const current = captureCurrent();
-    if (!listScope?.() || !current()) return;
+    if (!hasCurrentList() || !current()) return;
     if (
       archivingAll() ||
       archiving()[notification.id] ||
@@ -329,7 +203,7 @@ export function NotificationPage() {
     )
       return;
     const wasArchived = viewArchived();
-    listVersion++;
+    invalidateList();
     setArchiving((p) => ({ ...p, [notification.id]: true }));
     setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
     try {
@@ -369,7 +243,7 @@ export function NotificationPage() {
 
   const handleArchiveAll = async () => {
     const current = captureCurrent();
-    if (!listScope?.() || !current()) return;
+    if (!hasCurrentList() || !current()) return;
     if (
       notificationMutationPending() ||
       viewArchived() ||
@@ -378,7 +252,7 @@ export function NotificationPage() {
     ) {
       return;
     }
-    listVersion++;
+    invalidateList();
     setArchivingAll(true);
     try {
       await archiveAllNotifications();
@@ -396,177 +270,6 @@ export function NotificationPage() {
       retryLoad();
     } finally {
       if (current()) setArchivingAll(false);
-    }
-  };
-
-  // Append the next server page. Treat next_cursor as opaque: the backend owns
-  // its keyset encoding, so the UI never has to reconstruct it from row data.
-  const loadOlder = async () => {
-    const current = captureCurrent();
-    if (!listScope?.() || !current()) return;
-    if (loadingOlder() || notificationMutationPending()) return;
-    const before = nextCursor();
-    if (!before) return;
-    const currentFilter = filter();
-    const archived = viewArchived();
-    // Capture the reload generation: a retryLoad()/filter reset mid-flight
-    // rebuilds the list from page 1, so an older page resolving afterwards must
-    // NOT be appended (it would graft a stale, non-contiguous page onto the
-    // fresh one).
-    const key = reloadKey();
-    const version = listVersion;
-    const request = ++olderRequest;
-    setLoadingOlder(true);
-    try {
-      const {
-        notifications: older,
-        hasMore,
-        nextCursor: pageCursor,
-      } = await fetchNotifications({
-        type: currentFilter === "all" ? undefined : currentFilter,
-        before,
-        archived,
-      });
-      if (
-        !current() ||
-        listVersion !== version ||
-        filter() !== currentFilter ||
-        viewArchived() !== archived ||
-        reloadKey() !== key
-      )
-        return; // changed mid-flight
-      setNotifications((prev) => {
-        const ids = new Set(prev.map((n) => n.id));
-        const fresh = older.filter((n) => !ids.has(n.id));
-        return fresh.length > 0 ? [...prev, ...fresh] : prev;
-      });
-      setHasMoreOlder(hasMore);
-      setNextCursor(pageCursor);
-
-      // Loading an older page is still viewing it. Mark just those newly
-      // exposed rows read and then re-sync the global badge; otherwise an old
-      // unread row can remain counted forever while visibly open on this page.
-      const unread = archived ? [] : older.filter((n) => !n.read);
-      if (unread.length > 0) {
-        try {
-          if (!current() || listVersion !== version) return;
-          const ids = unread.map((n) => n.id);
-          await markNotificationsRead(ids);
-          if (
-            current() &&
-            listVersion === version &&
-            filter() === currentFilter &&
-            viewArchived() === archived &&
-            reloadKey() === key
-          ) {
-            const marked = new Set(ids);
-            setNotifications((prev) =>
-              prev.map((n) =>
-                !n.read && marked.has(n.id) ? { ...n, read: true } : n,
-              ),
-            );
-            void refreshUnread();
-          }
-        } catch (markErr) {
-          console.error("Failed to mark older notifications read:", markErr);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to load older notifications:", e);
-      // Surface via the dismissible banner (not the full-page retry) so the
-      // already-loaded list stays visible; guard against a mid-flight change.
-      if (
-        current() &&
-        listVersion === version &&
-        filter() === currentFilter &&
-        viewArchived() === archived &&
-        reloadKey() === key
-      ) {
-        setError(t("common.error"));
-      }
-    } finally {
-      if (current() && request === olderRequest) setLoadingOlder(false);
-    }
-  };
-
-  // Refresh the list in place (no skeleton flash) when the page becomes
-  // visible or regains focus, so an open notification view doesn't go stale
-  // while only the shared badge polls.
-  const refreshInPlace = async () => {
-    const current = captureCurrent();
-    if (!current()) return;
-    if (!listScope?.()) {
-      retryLoad();
-      return;
-    }
-    if (loading() || loadError() || notificationMutationPending()) return;
-    const currentFilter = filter();
-    const archived = viewArchived();
-    const version = listVersion;
-    try {
-      const { notifications: data } = await fetchNotifications({
-        type: currentFilter === "all" ? undefined : currentFilter,
-        archived,
-      });
-      // Ignore late responses if the filter / view changed mid-flight.
-      if (
-        !current() ||
-        filter() !== currentFilter ||
-        viewArchived() !== archived ||
-        listVersion !== version
-      )
-        return;
-      // The in-place refresh fetches only the NEWEST page, but the list may hold
-      // older pages loaded via "load older". Merge the newest page in place, then
-      // re-append the still-present older items so a focus/visibility refresh
-      // doesn't snap a 60-item list back to 20 (losing history + scroll context).
-      // Only re-append items STRICTLY older than the refreshed page's boundary
-      // (same (created_at, id) keyset order): an item from the newest-page region
-      // that the server dropped must not be resurrected or rendered out of order.
-      setNotifications((prev) => {
-        const merged = mergeNotificationsById(prev, data);
-        const newIds = new Set(merged.map((n) => n.id));
-        const boundary = data[data.length - 1];
-        const older = boundary
-          ? prev.filter(
-              (n) =>
-                !newIds.has(n.id) &&
-                (n.created_at < boundary.created_at ||
-                  (n.created_at === boundary.created_at && n.id < boundary.id)),
-            )
-          : [];
-        return older.length > 0 ? [...merged, ...older] : merged;
-      });
-
-      const unread = archived ? [] : data.filter((n) => !n.read);
-      if (unread.length > 0) {
-        try {
-          if (!current()) return;
-          await markNotificationsRead(unread.map((n) => n.id));
-          if (
-            current() &&
-            filter() === currentFilter &&
-            viewArchived() === archived &&
-            listVersion === version
-          ) {
-            // Flip ONLY the rows we actually marked on the server (the newest
-            // page's unread). The list may now include older pages whose unread
-            // rows were never POSTed — a blanket flip would mark them read
-            // locally while the server still holds them unread.
-            const marked = new Set(unread.map((n) => n.id));
-            setNotifications((prev) =>
-              prev.map((n) =>
-                n.read || !marked.has(n.id) ? n : { ...n, read: true },
-              ),
-            );
-            void refreshUnread();
-          }
-        } catch (markErr) {
-          console.error("Failed to mark notifications read:", markErr);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to refresh notifications:", e);
     }
   };
 
@@ -588,7 +291,7 @@ export function NotificationPage() {
     action: "accept" | "reject",
   ) => {
     const current = captureCurrent();
-    if (!listScope?.() || !current()) return;
+    if (!hasCurrentList() || !current()) return;
     if (
       viewArchived() ||
       pendingAction()[notification.id] ||
@@ -596,7 +299,7 @@ export function NotificationPage() {
       archiving()[notification.id]
     )
       return;
-    listVersion++;
+    invalidateList();
     setPendingAction((prev) => ({ ...prev, [notification.id]: true }));
     try {
       if (action === "accept") {
@@ -605,7 +308,7 @@ export function NotificationPage() {
         await rejectFollowRequest(notification.actor.ap_id);
       }
       if (!current()) return;
-      listVersion++;
+      invalidateList();
       setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
       void refreshUnread();
     } catch (e) {
@@ -757,7 +460,7 @@ export function NotificationPage() {
   // A function (not a const built once) so the labels re-render reactively on
   // a language switch — a frozen array would keep the old locale's strings.
   const filterTabs = (): {
-    key: FilterType;
+    key: NotificationFilter;
     label: string;
     icon: JSX.Element;
   }[] => [
