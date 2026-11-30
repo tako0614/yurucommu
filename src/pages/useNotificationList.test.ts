@@ -12,6 +12,6 @@ test("notification list hook preserves scoped read lifetimes", () => {
   );
   const output = child.stdout.toString() + child.stderr.toString();
   expect(child.exitCode, output).toBe(0);
-  expect(output).toContain("5 pass");
+  expect(output).toContain("6 pass");
   expect(output).toContain("0 fail");
 }, 15_000);

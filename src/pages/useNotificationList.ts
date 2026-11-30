@@ -1,12 +1,8 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Notification } from "../types/index.ts";
 import type { Translate } from "../lib/i18n.tsx";
-import { getAuthStrategy } from "../lib/plugin.ts";
-import {
-  fetchNotifications,
-  getYurucommuApiTransport,
-  markNotificationsRead,
-} from "../lib/api.ts";
+import { fetchNotifications, markNotificationsRead } from "../lib/api.ts";
+import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 
 export type NotificationFilter =
   "all" | "follow" | "like" | "announce" | "mention" | "reply";
@@ -61,10 +57,10 @@ export function useNotificationList(options: UseNotificationListOptions) {
     const epoch = authEpoch();
     const instanceId = instance();
     const hostedUserId = hostedUser()?.id ?? null;
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    const url = transport.resolveUrl("/api/notifications");
-    const readUrl = transport.resolveUrl("/api/notifications/read");
+    const sameConnection = captureConnectionEndpoints(() => [
+      "/api/notifications",
+      "/api/notifications/read",
+    ]);
     return () =>
       mounted &&
       generation === scopeGeneration &&
@@ -74,10 +70,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       authEpoch() === epoch &&
       instance() === instanceId &&
       (hostedUser()?.id ?? null) === hostedUserId &&
-      getAuthStrategy() === strategy &&
-      getYurucommuApiTransport() === transport &&
-      transport.resolveUrl("/api/notifications") === url &&
-      transport.resolveUrl("/api/notifications/read") === readUrl;
+      sameConnection();
   };
 
   const [loadError, setLoadError] = createSignal<string | null>(null);

@@ -39,10 +39,14 @@ const strategy = {
   },
 };
 let prefix = "http://one.local";
+let beforeResolve = () => {};
 const transport = {
   credentials: "include",
   getAuthHeaders: () => ({}),
-  resolveUrl: (path) => prefix + path,
+  resolveUrl(path) {
+    beforeResolve();
+    return prefix + path;
+  },
 };
 plugin.registerYurucommuFrontendPlugin({
   apiVersion: 1,
@@ -190,6 +194,40 @@ check(
   "held outcome subscriptions are released",
   !registry.searchLikeSubscriptions.has(loadingStore),
 );
+
+const throwingStore = make();
+const failResolution = () => {
+  throw new Error("synthetic URL resolver failure");
+};
+beforeResolve = failResolution;
+check(
+  "throwing URL capture leaves no lock or Provider subscription",
+  !registry.beginSearchLike(throwingStore, "throwing") &&
+    throwingStore.get(registry.pendingSearchLikesAtom).size === 0 &&
+    !registry.searchLikeSubscriptions.has(throwingStore),
+);
+beforeResolve = () => {};
+const throwing = registry.beginSearchLike(throwingStore, "throwing");
+beforeResolve = failResolution;
+check(
+  "throwing URL comparison declines settlement while the attempt owns its lock",
+  throwing &&
+    !throwing.sameScope() &&
+    throwingStore.get(registry.pendingSearchLikesAtom).get(throwing.key) ===
+      throwing.token,
+);
+if (throwing) registry.endSearchLike(throwingStore, throwing);
+beforeResolve = () => {};
+
+const reenteringStore = make();
+const reentering = registry.beginSearchLike(reenteringStore, "re-entering");
+beforeResolve = () => reenteringStore.set(auth.actorAtom, { ap_id: "actor-b" });
+check(
+  "an actor change during URL comparison retires the next settlement check",
+  reentering && reentering.sameScope() && !reentering.sameScope(),
+);
+if (reentering) registry.endSearchLike(reenteringStore, reentering);
+beforeResolve = () => {};
 
 console.log(
   JSON.stringify(

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { createRoot, createSignal } from "solid-js";
 import type { Notification } from "../types/index.ts";
+import { setYurucommuApiTransportResolver } from "../lib/api.ts";
+import { getApiTransport } from "../lib/plugin.ts";
 import { useNotificationList } from "./useNotificationList.ts";
 
 function notification(
@@ -259,5 +261,60 @@ test("an archive invalidation retires a pending in-place refresh", async () => {
     expect(h.owner.notifications()).toEqual([existing]);
   } finally {
     h.dispose();
+  }
+});
+
+test("notification scope compares both ordered URLs and propagates resolver failures", async () => {
+  const listPath = "/api/notifications";
+  const readPath = "/api/notifications/read";
+  const calls: string[] = [];
+  let listOrigin = "https://example.test";
+  let readOrigin = listOrigin;
+  let failReadResolution = false;
+  const transport = {
+    credentials: "include" as const,
+    getAuthHeaders: () => ({}),
+    resolveUrl(path: string) {
+      calls.push(path);
+      if (path === readPath && failReadResolution)
+        throw new Error("read destination is unavailable");
+      return (path === listPath ? listOrigin : readOrigin) + path;
+    },
+  };
+  let activeTransport = transport;
+  setYurucommuApiTransportResolver(() => {
+    calls.push("transport");
+    return activeTransport;
+  });
+  const h = harness(async () => page());
+  try {
+    await settle();
+    calls.length = 0;
+    const current = h.owner.captureCurrent();
+    expect(calls).toEqual(["transport", listPath, readPath]);
+
+    calls.length = 0;
+    activeTransport = { ...transport };
+    expect(current()).toBe(false);
+    expect(calls).toEqual(["transport"]);
+    activeTransport = transport;
+
+    calls.length = 0;
+    readOrigin = "https://changed-read.example.test";
+    expect(current()).toBe(false);
+    expect(calls).toEqual(["transport", listPath, readPath]);
+
+    calls.length = 0;
+    listOrigin = "https://changed-list.example.test";
+    failReadResolution = true;
+    expect(current()).toBe(false);
+    expect(calls).toEqual(["transport", listPath]);
+
+    listOrigin = "https://example.test";
+    expect(current).toThrow("read destination is unavailable");
+    expect(h.owner.captureCurrent).toThrow("read destination is unavailable");
+  } finally {
+    h.dispose();
+    setYurucommuApiTransportResolver(getApiTransport);
   }
 });
