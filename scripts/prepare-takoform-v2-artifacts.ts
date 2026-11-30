@@ -5,12 +5,13 @@ import {
   bundledMigrationsFromSchemaBundle,
   SCHEMA_BUNDLE_RELATIVE_PATH,
 } from "./bundled-d1-migrations.ts";
+import {
+  TAKOFORM_V2_WORKER_ENTRYPOINT as ENTRYPOINT,
+  TAKOFORM_V2_WORKER_PATH,
+} from "./yurucommu-worker-output.ts";
 
-const ENTRYPOINT = "yurucommu-worker.js";
-export const TAKOFORM_V2_WORKER_PATH = new URL(
-  "../deploy/takoform-v2/.generated/" + ENTRYPOINT,
-  import.meta.url,
-);
+export { TAKOFORM_V2_WORKER_PATH };
+
 const SCHEMA_PATH = new URL(
   "../" + SCHEMA_BUNDLE_RELATIVE_PATH,
   import.meta.url,

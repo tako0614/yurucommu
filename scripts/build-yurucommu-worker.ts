@@ -8,8 +8,8 @@ import {
   stageActorCandidateCore,
 } from "./actor-candidate-core.ts";
 import { readBundledD1Migrations } from "./bundled-d1-migrations.ts";
-import { TAKOFORM_V2_WORKER_PATH } from "./prepare-takoform-v2-artifacts.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
+import { TAKOFORM_V2_WORKER_PATH } from "./yurucommu-worker-output.ts";
 
 type StaticAsset = {
   contentType: string;
