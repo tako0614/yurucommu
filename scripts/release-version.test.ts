@@ -95,6 +95,9 @@ type ReleaseScenario = {
   createFails?: boolean;
   tagAppearsAfterCheck?: boolean;
   mainMovesAfterCheck?: boolean;
+  originFetch?: string;
+  originPush?: string;
+  originPushAfterCheck?: string;
   manifestMutator?: (source: string) => string;
 };
 
@@ -216,6 +219,14 @@ async function createReleaseHarness(scenario: ReleaseScenario) {
 set -eu
 printf '%s\\n' "$*" >> ${shellQuote(ghLogPath)}
 case "$*" in
+  "remote get-url --all origin") printf '%s\\n' ${shellQuote(scenario.originFetch ?? `${releaseRepository}.git`)} ;;
+  "remote get-url --push --all origin")
+    if [ -n ${shellQuote(scenario.originPushAfterCheck ?? "")} ] && grep -Fxq 'run check' ${shellQuote(ghLogPath)}; then
+      printf '%s\\n' ${shellQuote(scenario.originPushAfterCheck ?? "")}
+    else
+      printf '%s\\n' ${shellQuote(scenario.originPush ?? `${releaseRepository}.git`)}
+    fi
+    ;;
   "status --porcelain") exit 0 ;;
   "rev-parse --abbrev-ref HEAD") printf 'main\\n' ;;
   "rev-parse --abbrev-ref --symbolic-full-name @{upstream}") printf 'origin/main\\n' ;;
@@ -254,7 +265,7 @@ exit 0
     `#!/bin/sh
 set -eu
 printf '%s\\n' "$*" >> "$FAKE_GH_LOG"
-if [ "$1" = "api" ] && [ "$2" = "repos/takos-inc/yurucommu/immutable-releases" ]; then
+if [ "$*" = "api repos/takos-inc/yurucommu/immutable-releases --hostname github.com" ]; then
   printf '%s' "$FAKE_GH_IMMUTABLE_SETTINGS"
   exit 0
 fi
@@ -297,6 +308,7 @@ exit 1
 
   const environment = {
     ...process.env,
+    GH_HOST: "other.example.invalid",
     PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
     TMPDIR: temp,
     FAKE_GIT_LOG: ghLogPath,
@@ -805,6 +817,11 @@ describe("immutable GitHub release guard", () => {
   test.each([
     ["tag appears", { tagAppearsAfterCheck: true }, "remote tag"],
     ["main moves", { mainMovesAfterCheck: true }, "does not equal origin/main"],
+    [
+      "push origin changes",
+      { originPushAfterCheck: "https://github.com/fixture/yurucommu.git" },
+      "release origin must use exactly one fetch URL and one push URL",
+    ],
   ] as const)(
     "refuses before release create when %s during candidate verification",
     async (_label, transition, refusal) => {
@@ -818,6 +835,33 @@ describe("immutable GitHub release guard", () => {
       expect(result.ghLog).not.toContain("release create");
       expect(result.stdout).not.toContain('"status": "PUBLISHED"');
       expect(result.stderr).toContain(refusal);
+    },
+  );
+
+  test.each([
+    ["former owner", { originFetch: `${historicalRepository}.git` }],
+    ["fork", { originFetch: "https://github.com/fixture/yurucommu.git" }],
+    ["split push", { originPush: "https://github.com/fixture/yurucommu.git" }],
+    [
+      "multiple push URLs",
+      { originPush: `${releaseRepository}.git\n${releaseRepository}.git` },
+    ],
+  ] as const)(
+    "refuses %s before any remote release check",
+    async (_label, origin) => {
+      const result = await createReleaseHarness({
+        immutableSettings: JSON.stringify({ enabled: true }),
+        readback: readbackPayload(true),
+        ...origin,
+      });
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.ghLog).not.toContain("run check");
+      expect(result.ghLog).not.toContain("release view");
+      expect(result.ghLog).not.toContain("release create");
+      expect(result.stderr).toContain(
+        "release origin must use exactly one fetch URL and one push URL",
+      );
     },
   );
 
@@ -986,7 +1030,8 @@ describe("immutable GitHub release guard", () => {
     const commands = result.ghLog.trim().split("\n");
     const settingRead = commands.findIndex(
       (command) =>
-        command === "api repos/takos-inc/yurucommu/immutable-releases",
+        command ===
+        "api repos/takos-inc/yurucommu/immutable-releases --hostname github.com",
     );
     const create = commands.findIndex((command) =>
       command.startsWith("release create "),
@@ -997,7 +1042,7 @@ describe("immutable GitHub release guard", () => {
     for (const command of commands.filter((value) =>
       value.startsWith("release "),
     )) {
-      expect(command).toContain("--repo takos-inc/yurucommu");
+      expect(command).toContain("--repo github.com/takos-inc/yurucommu");
     }
     expect(result.stdout).toContain('"status": "PUBLISHED"');
     expect(result.stdout).toContain(
@@ -1014,7 +1059,7 @@ describe("immutable GitHub release guard", () => {
 
     expect(result.exitCode).not.toBe(0);
     expect(result.ghLog).toContain(
-      "api repos/takos-inc/yurucommu/immutable-releases",
+      "api repos/takos-inc/yurucommu/immutable-releases --hostname github.com",
     );
     expect(result.ghLog).toContain("release create");
     expect(result.stdout).not.toContain('"status": "PUBLISHED"');
