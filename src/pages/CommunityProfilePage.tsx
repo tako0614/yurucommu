@@ -17,6 +17,8 @@ import { CommunityProfileHeader } from "../components/community/CommunityProfile
 import { CommunityProfileSummary } from "../components/community/CommunityProfileSummary.tsx";
 import { CommunityAboutPanel } from "../components/community/CommunityAboutPanel.tsx";
 import { CommunityMembersPanel } from "../components/community/CommunityMembersPanel.tsx";
+import { CommunityJoinRequestsSection } from "../components/community/CommunityJoinRequestsSection.tsx";
+import { CommunityInvitesSection } from "../components/community/CommunityInvitesSection.tsx";
 import { CommunitySettingsPanel } from "../components/community/CommunitySettingsPanel.tsx";
 import { ComposeAsidePresence } from "../components/layout/routeChrome.ts";
 import { useCommunitySettingsEditor } from "../components/community/useCommunitySettingsEditor.ts";
@@ -480,31 +482,41 @@ export function CommunityProfilePage() {
             <Show when={canManage()}>
               <ComposeAsidePresence />
             </Show>
-            <CommunityMembersPanel
-              members={members()}
-              joinRequests={joinRequests()}
-              canManage={canManage()}
-              isOwner={isOwner()}
-              loadingRequests={loadingRequests()}
-              requestAction={requestAction()}
-              memberActionError={memberActionError()}
-              updatingMemberRole={updatingMemberRole()}
-              removingMember={removingMember()}
-              inviteCode={inviteCode()}
-              creatingInvite={creatingInvite()}
-              invites={invites()}
-              loadingInvites={loadingInvites()}
-              revokingInvite={revokingInvite()}
-              joinPolicy={community()!.join_policy}
-              actorApId={actor.ap_id}
-              onAcceptRequest={handleAcceptRequest}
-              onRejectRequest={handleRejectRequest}
-              onUpdateMemberRole={handleUpdateMemberRole}
-              onRemoveMember={handleRemoveMember}
-              onCreateInvite={handleCreateInvite}
-              onRevokeInvite={handleRevokeInvite}
-              t={t}
-            />
+            <div>
+              <CommunityJoinRequestsSection
+                canManage={canManage()}
+                loadingRequests={loadingRequests()}
+                joinRequests={joinRequests()}
+                requestAction={requestAction()}
+                onAcceptRequest={handleAcceptRequest}
+                onRejectRequest={handleRejectRequest}
+                t={t}
+              />
+              <CommunityMembersPanel
+                members={members()}
+                canManage={canManage()}
+                isOwner={isOwner()}
+                memberActionError={memberActionError()}
+                updatingMemberRole={updatingMemberRole()}
+                removingMember={removingMember()}
+                actorApId={actor.ap_id}
+                onUpdateMemberRole={handleUpdateMemberRole}
+                onRemoveMember={handleRemoveMember}
+                t={t}
+              />
+              <CommunityInvitesSection
+                canManage={canManage()}
+                joinPolicy={community()!.join_policy}
+                inviteCode={inviteCode()}
+                creatingInvite={creatingInvite()}
+                invites={invites()}
+                loadingInvites={loadingInvites()}
+                revokingInvite={revokingInvite()}
+                onCreateInvite={handleCreateInvite}
+                onRevokeInvite={handleRevokeInvite}
+                t={t}
+              />
+            </div>
           </Show>
           <Show when={activeTab() === "settings" && canManage()}>
             <ComposeAsidePresence />
