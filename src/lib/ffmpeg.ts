@@ -1,7 +1,7 @@
 // FFmpeg utility for Story composition
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas.ts";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas-model.ts";
 import { FFmpegError } from "./ffmpeg-error.ts";
 import {
   getVideoDuration,

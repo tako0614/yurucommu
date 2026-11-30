@@ -1,7 +1,11 @@
 import { createEffect, on } from "solid-js";
 import type { SnapGuide } from "./canvas/useCanvasInteraction.ts";
-import type { Layer, StoryCanvas } from "../../../lib/story-canvas.ts";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "../../../lib/story-canvas.ts";
+import type { StoryCanvas } from "../../../lib/story-canvas.ts";
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  type Layer,
+} from "../../../lib/story-canvas-model.ts";
 
 interface StoryCanvasRendererOptions {
   storyCanvas: StoryCanvas | null;
