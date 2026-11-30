@@ -380,6 +380,50 @@ try {
   console.error = savedError;
 }
 
+const api = await import("../src/lib/api.ts");
+const order = [];
+const reentrantTarget = {
+  id: "group-order",
+  name: "before",
+  label: "Order probe",
+};
+plugin.registerYurucommuFrontendPlugin({
+  apiVersion: 1,
+  name: "synthetic-join-connection-order",
+  createAuthStrategy: () => {
+    order.push("strategy");
+    reentrantTarget.name = "after strategy";
+    return strategy;
+  },
+});
+api.setYurucommuApiTransportResolver(() => {
+  order.push("transport");
+  reentrantTarget.name = "after transport";
+  return {
+    ...transport,
+    resolveUrl(path) {
+      order.push(path);
+      return transport.resolveUrl(path);
+    },
+  };
+});
+const orderStore = make();
+try {
+  const attempt = registry.beginSearchCommunityJoin(
+    orderStore,
+    reentrantTarget,
+  );
+  check(
+    "join builds its path after strategy and transport acquisition",
+    attempt &&
+      order.join(",") ===
+        "strategy,transport,/api/communities/after%20transport/join",
+  );
+  if (attempt) registry.endSearchCommunityJoin(orderStore, attempt);
+} finally {
+  api.setYurucommuApiTransportResolver(plugin.getApiTransport);
+}
+
 console.log(
   JSON.stringify(
     {

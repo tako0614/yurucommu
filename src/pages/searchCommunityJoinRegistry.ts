@@ -8,8 +8,7 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import { getYurucommuApiTransport } from "../lib/api.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
+import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 
 type SearchJoinStore = ReturnType<typeof useStore>;
 export type SearchJoinTarget = { id: string; name: string; label: string };
@@ -129,18 +128,15 @@ export function beginSearchCommunityJoin(
   trackJoinScope(store);
   try {
     const scope = store.get(searchJoinScopeAtom);
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    const path = `/api/communities/${encodeURIComponent(target.name)}/join`;
-    const url = transport.resolveUrl(path);
+    const sameConnection = captureConnectionEndpoints(() => [
+      `/api/communities/${encodeURIComponent(target.name)}/join`,
+    ]);
     const sameScope = () => {
       try {
         return (
           !store.get(logoutBusyAtom) &&
           store.get(searchJoinScopeAtom) === scope &&
-          getAuthStrategy() === strategy &&
-          getYurucommuApiTransport() === transport &&
-          transport.resolveUrl(path) === url
+          sameConnection()
         );
       } catch {
         return false;

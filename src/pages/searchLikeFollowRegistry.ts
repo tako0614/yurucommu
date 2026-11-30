@@ -8,8 +8,7 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import { getYurucommuApiTransport } from "../lib/api.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
+import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 
 // These locks only prevent a duplicate local send while the original request
 // is pending. They are scoped to the Provider and do not represent a receipt.
@@ -96,21 +95,17 @@ export function beginSearchLike(
   trackSearchLikeScope(store);
   try {
     const scope = store.get(searchLikeScopeAtom);
-    const strategy = getAuthStrategy();
-    const transport = getYurucommuApiTransport();
-    const path =
+    const sameConnection = captureConnectionEndpoints(() => [
       kind === "like"
         ? `/api/posts/${encodeURIComponent(id)}/like`
-        : "/api/follow";
-    const url = transport.resolveUrl(path);
+        : "/api/follow",
+    ]);
     const sameScope = () => {
       try {
         return (
           !store.get(logoutBusyAtom) &&
           store.get(searchLikeScopeAtom) === scope &&
-          getAuthStrategy() === strategy &&
-          getYurucommuApiTransport() === transport &&
-          transport.resolveUrl(path) === url
+          sameConnection()
         );
       } catch {
         return false;
