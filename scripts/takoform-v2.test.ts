@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   prepareTakoformV2Artifacts,
+  prepareTakoformV2Publication,
   takoformV2Migrations,
 } from "./prepare-takoform-v2-artifacts.ts";
 import {
@@ -93,34 +94,66 @@ test("v2 SQL preserves seeded rows in the foreign-key-safe rebuilds", async () =
   }
 });
 
-test("writes manifests whose public descriptors identify the exact local bytes", async () => {
+test("lists exactly the publication payloads before their manifests", async () => {
   const scratch = await mkdtemp(join(tmpdir(), "yuru-takoform-v2-test-"));
   const output = join(scratch, "release");
   const root = "https://artifacts.example.invalid/yuru/commit/";
   try {
-    const { artifacts } = await prepareTakoformV2Artifacts(
+    const { forms, artifacts, files } = await prepareTakoformV2Publication(
       output,
       root,
       new URL(import.meta.url),
       schema,
     );
+    expect(forms).toEqual({
+      worker: "https://edge.forms.takoform.com/forms/WorkerBundle/0.2.0/",
+      schema: "https://edge.forms.takoform.com/forms/SQLiteMigrationSet/0.2.0/",
+    });
+    expect(files.slice(-2).map((file) => file.path)).toEqual([
+      "worker-manifest.json",
+      "schema-manifest.json",
+    ]);
+    const emitted = (await readdir(output, { recursive: true })).filter(
+      (path) => path !== "migrations",
+    );
+    expect(files.map((file) => file.path).sort()).toEqual(emitted.sort());
+    for (const file of files) {
+      expect(file.url).toBe(root + file.path);
+      const bytes = await readFile(join(output, file.path));
+      expect(file.sizeBytes).toBe(bytes.byteLength);
+      expect(file.sha256).toBe(
+        createHash("sha256").update(bytes).digest("hex"),
+      );
+    }
+    const payloads = [];
     for (const [kind, artifact] of Object.entries(artifacts)) {
-      expect(artifact.url).toBe(root + kind + "-manifest.json");
-      const manifest = await readFile(join(output, kind + "-manifest.json"));
+      const path = kind + "-manifest.json";
+      const manifest = await readFile(join(output, path));
+      expect(artifact.url).toBe(root + path);
       expect(artifact.sha256).toBe(
         createHash("sha256").update(manifest).digest("hex"),
       );
       const parsed = JSON.parse(manifest.toString());
       if (kind === "worker")
         expect(parsed.entrypoint).toBe(parsed.files[0].path);
-      for (const file of parsed.files) {
-        expect(file.url).toBe(root + file.path);
-        const bytes = await readFile(join(output, file.path));
-        expect(file.sha256).toBe(
-          createHash("sha256").update(bytes).digest("hex"),
-        );
-      }
+      payloads.push(...parsed.files);
     }
+    expect(
+      files.slice(0, -2).map(({ path, url, sha256, mediaType }) => ({
+        path,
+        url,
+        sha256,
+        mediaType,
+      })),
+    ).toEqual(payloads);
+    expect(
+      await prepareTakoformV2Artifacts(
+        join(scratch, "variables"),
+        root,
+        new URL(import.meta.url),
+        schema,
+      ),
+    ).toEqual({ artifacts });
     await expect(
       prepareTakoformV2Artifacts(
         output,

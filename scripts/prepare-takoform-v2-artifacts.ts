@@ -21,6 +21,10 @@ const D1_DEFERRED_FOREIGN_KEY_MIGRATIONS = new Set([
 ]);
 const DEFER_FK_STATEMENT = "PRAGMA defer_foreign_keys = TRUE;\n\n";
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const FORM_URLS = {
+  worker: "https://edge.forms.takoform.com/forms/WorkerBundle/0.2.0/",
+  schema: "https://edge.forms.takoform.com/forms/SQLiteMigrationSet/0.2.0/",
+} as const;
 
 function sha256(bytes: string | Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -61,7 +65,7 @@ function artifactRoot(baseUrl: string): URL {
   return base;
 }
 
-export async function prepareTakoformV2Artifacts(
+export async function prepareTakoformV2Publication(
   output: string,
   baseUrl: string,
   worker = WORKER_PATH,
@@ -117,6 +121,26 @@ export async function prepareTakoformV2Artifacts(
     worker: artifact(workerManifest, workerJson),
     schema: artifact(schemaManifest, schemaJson),
   };
+  // Publish referenced payloads before the descriptor manifests.
+  const files = [
+    { ...workerFile, sizeBytes: workerBytes.byteLength },
+    ...schemaFiles.map((file, index) => ({
+      ...file,
+      sizeBytes: migrationSizes[index]!,
+    })),
+    {
+      path: workerManifest,
+      ...artifacts.worker,
+      mediaType: "application/json",
+      sizeBytes: Buffer.byteLength(workerJson),
+    },
+    {
+      path: schemaManifest,
+      ...artifacts.schema,
+      mediaType: "application/json",
+      sizeBytes: Buffer.byteLength(schemaJson),
+    },
+  ];
 
   await mkdir(output);
   await mkdir(join(output, "migrations"));
@@ -126,16 +150,39 @@ export async function prepareTakoformV2Artifacts(
   }
   await writeFile(join(output, workerManifest), workerJson);
   await writeFile(join(output, schemaManifest), schemaJson);
+  return { forms: FORM_URLS, artifacts, files };
+}
+
+export async function prepareTakoformV2Artifacts(
+  output: string,
+  baseUrl: string,
+  worker?: URL,
+  schema?: URL,
+) {
+  const { artifacts } = await prepareTakoformV2Publication(
+    output,
+    baseUrl,
+    worker,
+    schema,
+  );
   return { artifacts };
 }
 
 if (import.meta.main) {
-  const [output, baseUrl, ...extra] = process.argv.slice(2);
-  if (!output || !baseUrl || extra.length) {
+  const [output, baseUrl, option, ...extra] = process.argv.slice(2);
+  if (
+    !output ||
+    !baseUrl ||
+    extra.length ||
+    (option !== undefined && option !== "--publication-inventory")
+  ) {
     throw new Error(
-      "expected a new output directory and the final HTTPS artifact directory",
+      "expected a new output directory, the final HTTPS artifact directory, and optional --publication-inventory",
     );
   }
-  const variables = await prepareTakoformV2Artifacts(output, baseUrl);
-  process.stdout.write(JSON.stringify(variables) + "\n");
+  const result =
+    option === "--publication-inventory"
+      ? await prepareTakoformV2Publication(output, baseUrl)
+      : await prepareTakoformV2Artifacts(output, baseUrl);
+  process.stdout.write(JSON.stringify(result) + "\n");
 }
