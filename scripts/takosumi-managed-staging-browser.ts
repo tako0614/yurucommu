@@ -7,11 +7,11 @@ import {
   type BrowserContext,
   type Page,
 } from "playwright-core";
+import { readSecretFile } from "./managed-staging-private-file.ts";
 import {
   awaitManagedBrowserClose,
   readLiveAccountsSubject,
   readManagedStagingConfig,
-  readSecretFile,
   runManagedStagingE2E,
   type ManagedAppSessionOperator,
 } from "./takosumi-managed-staging-e2e.ts";
