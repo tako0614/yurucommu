@@ -214,7 +214,7 @@ test("legacy bytes never auto-hydrate, move or disappear and can only be explici
 
 test("unsaved memory and storage failure stay with their original actor", async () => {
   await withDrafts(async ({ auth, composer, mount, denyWrites }) => {
-    const { tAtom } = await import("./i18n.ts");
+    const { tAtom } = await import("../i18n/state.ts");
     const store = mount("alice");
     denyWrites(true);
     writeDraft(store, composer);

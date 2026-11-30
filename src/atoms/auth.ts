@@ -1,6 +1,6 @@
 import { atom, type Setter, type SetStateAction } from "jotai/vanilla";
 import type { Actor } from "../types/index.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import {
   getAuthStrategy,
   isDefaultSelfHostedAuthStrategy,

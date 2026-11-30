@@ -1,5 +1,5 @@
 import type { Component } from "solid-js";
-import type { TranslationKey } from "../../atoms/i18n.ts";
+import type { TranslationKey } from "../../i18n/state.ts";
 import {
   CreateNavIcon,
   HomeNavIcon,

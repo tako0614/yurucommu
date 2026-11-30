@@ -6,7 +6,7 @@ import {
   hostedUserAtom,
   selectedInstanceIdAtom,
 } from "../../atoms/auth.ts";
-import { tAtom } from "../../atoms/i18n.ts";
+import { tAtom } from "../../i18n/state.ts";
 import { showPostModalAtom } from "../../atoms/shell.ts";
 import {
   canEditPostDraftAtom,

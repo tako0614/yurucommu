@@ -2,7 +2,7 @@ import { atom } from "jotai/vanilla";
 import type { ActorStories } from "../types/index.ts";
 import { fetchStories } from "../lib/api.ts";
 import { authSessionEpochAtom, logoutBusyAtom } from "./auth.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import { scopeQueryAtom } from "./scope.ts";
 import { feedIdentityMarkerAtom, scopedFeedAtom } from "./feed-cache.ts";
 

@@ -7,7 +7,7 @@ import { expect, test } from "bun:test";
  * string to English users. These tests fail loudly on that drift instead.
  */
 
-// i18n.ts reads localStorage / navigator at module load (detectLanguage). Shim
+// state.ts reads localStorage / navigator at module load (detectLanguage). Shim
 // them before importing so the module evaluates outside a browser.
 // Returning a concrete language for "language" makes detectLanguage resolve
 // before it touches navigator (whose `.language` is absent in this runtime).
@@ -18,7 +18,7 @@ g.localStorage ??= {
   removeItem: () => {},
 };
 
-const { __i18nTranslations: translations } = await import("./i18n.ts");
+const { __i18nTranslations: translations } = await import("./state.ts");
 
 const jaKeys = Object.keys(translations.ja);
 const enKeys = Object.keys(translations.en);

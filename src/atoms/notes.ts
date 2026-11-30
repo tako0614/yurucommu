@@ -1,7 +1,7 @@
 import { atom } from "jotai/vanilla";
 import type { ActorNote } from "../types/index.ts";
 import { createNote, deleteMyNote, fetchNotes } from "../lib/api.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import { pushToast, toastWriter } from "./toast.ts";
 
 export const actorNotesAtom = atom<ActorNote[]>([]);

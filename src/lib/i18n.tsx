@@ -1,9 +1,8 @@
-// Re-export types from atoms (single source of truth)
-export type { Language, Translate, TranslationKey } from "../atoms/i18n.ts";
-export { languageAtom, tAtom } from "../atoms/i18n.ts";
+export type { Language, Translate, TranslationKey } from "../i18n/state.ts";
+export { languageAtom, tAtom } from "../i18n/state.ts";
 
 import { useAtomValue, useSetAtom } from "solid-jotai";
-import { languageAtom, tAtom, type Translate } from "../atoms/i18n.ts";
+import { languageAtom, tAtom, type Translate } from "../i18n/state.ts";
 
 export function useI18n() {
   // `language` is the reactive accessor (call as `language()`), and `t` reads

@@ -2,7 +2,7 @@ import { atom } from "jotai/vanilla";
 import type { Post } from "../types/index.ts";
 import { fetchBookmarks } from "../lib/api.ts";
 import { actorAtom } from "./auth.ts";
-import { tAtom } from "./i18n.ts";
+import { tAtom } from "../i18n/state.ts";
 import {
   type BookmarkRead,
   beginBookmarkRead,

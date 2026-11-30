@@ -29,7 +29,7 @@ function resolver() {
   });
 }
 
-/** The UI language (<html lang>, kept in sync by atoms/i18n.ts) for push text. */
+/** The UI language (<html lang>, kept in sync by the app) for push text. */
 function currentLanguage(): string | null {
   if (typeof document === "undefined") return null;
   const lang = document.documentElement.lang.trim();
