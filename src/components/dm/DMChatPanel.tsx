@@ -1,6 +1,6 @@
 import {
-  batch,
   createEffect,
+  createMemo,
   createSignal,
   For,
   on,
@@ -47,30 +47,28 @@ type ChatMessage = DMMessage | CommunityMessage;
 const MESSAGE_POLL_MS = 4000;
 
 export function DMChatPanel(props: DMChatPanelProps) {
-  const [messages, setMessages] = createSignal<ChatMessage[]>([]);
-  const [loading, setLoading] = createSignal(true);
+  // The history first publishes on activation, after the signal is initialized.
+  const history = createDMHistory<ChatMessage>((snapshot) => {
+    setHistorySnapshot(snapshot);
+  });
+  const [historySnapshot, setHistorySnapshot] = createSignal(
+    history.snapshot(),
+  );
+  // Preserve message reference equality so metadata updates do not rerun the
+  // scroll and focus effects.
+  const messages = createMemo(() => historySnapshot().messages);
+  const loading = createMemo(() => historySnapshot().loading);
+  const hasMoreOlder = createMemo(() => historySnapshot().hasMore);
+  const loadingOlder = createMemo(() => historySnapshot().loadingOlder);
+  const historyError = createMemo(() => historySnapshot().error);
   const [input, setInput] = createSignal("");
   const [sending, setSending] = createSignal(false);
   const [deletingMessage, setDeletingMessage] = createSignal<
     Record<string, boolean>
   >({});
   const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
-  const [historyError, setHistoryError] = createSignal<
-    "initial" | "older" | null
-  >(null);
-  const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
-  const [loadingOlder, setLoadingOlder] = createSignal(false);
   const [retryingHistory, setRetryingHistory] = createSignal(false);
   let activation: DMHistoryToken | null = null;
-  const history = createDMHistory<ChatMessage>((snapshot) => {
-    batch(() => {
-      setMessages(snapshot.messages);
-      setLoading(snapshot.loading);
-      setHasMoreOlder(snapshot.hasMore);
-      setLoadingOlder(snapshot.loadingOlder);
-      setHistoryError(snapshot.error);
-    });
-  });
   let messagesEndRef!: HTMLDivElement;
   let scrollContainerRef!: HTMLDivElement;
   // Scroll-tracking: remember the previous last-message id and count so the
