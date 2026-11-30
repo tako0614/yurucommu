@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import {
   CURRENT_RESOURCE_GRAPH,
   CURRENT_RESOURCE_TYPES,
-} from "./takoform-v1-e2e-full.ts";
+} from "./takoform-v1-resource-graph.ts";
 import { TAKOFORM_PROVIDER_VERSION } from "./takoform-provider-pin.ts";
 import {
   createPinnedHttpTransport,
