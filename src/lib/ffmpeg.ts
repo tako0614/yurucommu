@@ -2,13 +2,19 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile, toBlobURL } from "@ffmpeg/util";
 import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./story-canvas.ts";
+import { FFmpegError } from "./ffmpeg-error.ts";
+import {
+  getVideoDuration,
+  STORY_VIDEO_DURATION_LIMIT,
+} from "./story-video-duration.ts";
+
+export { FFmpegError, getVideoDuration };
 
 // Timeout constants
 const FFMPEG_EXPORT_TIMEOUT = 240000; // One deadline for the entire export
 const FFMPEG_INIT_TIMEOUT = 60000; // 1 min (initialization)
 const FFMPEG_DOWNLOAD_CORE_TIMEOUT = 30000; // 30s (core download)
 const FFMPEG_DOWNLOAD_WASM_TIMEOUT = 60000; // 1 min (WASM download)
-const VIDEO_METADATA_TIMEOUT = 15000;
 
 // Timeout utility
 function withTimeout<T>(
@@ -41,17 +47,6 @@ function retireFFmpeg(instance: FFmpeg): void {
     instance.terminate();
   } catch {
     // The failed worker must not replace the original export error.
-  }
-}
-
-// Custom error class for FFmpeg operations
-export class FFmpegError extends Error {
-  constructor(
-    message: string,
-    public override readonly cause?: unknown,
-  ) {
-    super(message);
-    this.name = "FFmpegError";
   }
 }
 
@@ -136,52 +131,6 @@ function getExtensionFromMimeType(mimeType: string): string {
     "video/ogg": "ogv",
   };
   return mimeToExt[mimeType] || "mp4";
-}
-
-// Get video duration
-export async function getVideoDuration(
-  file: File,
-  signal?: AbortSignal,
-): Promise<number> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new FFmpegError("Video inspection was cancelled"));
-      return;
-    }
-    const video = document.createElement("video");
-    const objectUrl = URL.createObjectURL(file);
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (duration: number, error?: FFmpegError) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      video.onloadedmetadata = null;
-      video.onerror = null;
-      video.removeAttribute("src");
-      video.load();
-      URL.revokeObjectURL(objectUrl);
-      if (error) reject(error);
-      else resolve(duration);
-    };
-    const abort = () =>
-      finish(5, new FFmpegError("Video inspection was cancelled"));
-    video.onloadedmetadata = () => {
-      const duration = video.duration;
-      finish(
-        Number.isFinite(duration) && duration > 0 ? Math.min(duration, 60) : 5,
-      );
-    };
-    video.onerror = () => finish(5);
-    signal?.addEventListener("abort", abort, { once: true });
-    timer = setTimeout(
-      () => finish(5, new FFmpegError("Video inspection timed out")),
-      VIDEO_METADATA_TIMEOUT,
-    );
-    video.preload = "metadata";
-    video.src = objectUrl;
-  });
 }
 
 // Check if file is video
@@ -348,7 +297,7 @@ export async function exportCanvasWithVideo(
         "-movflags",
         "+faststart",
         "-t",
-        "60",
+        String(STORY_VIDEO_DURATION_LIMIT),
         "-y",
         "output.mp4",
       ]),
@@ -369,7 +318,7 @@ export async function exportCanvasWithVideo(
     const blobData = new Uint8Array(data);
     return {
       blob: new Blob([blobData], { type: "video/mp4" }),
-      duration: Math.min(duration, 60),
+      duration: Math.min(duration, STORY_VIDEO_DURATION_LIMIT),
     };
   } catch (error) {
     active = false;

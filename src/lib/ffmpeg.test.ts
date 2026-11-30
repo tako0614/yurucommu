@@ -1,4 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { storyDurationFromMetadata } from "./story-video-duration.ts";
+
+test("Story duration policy keeps the measured cap and unavailable fallback separate", () => {
+  expect(
+    [null, Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 12, 60, 75].map(
+      storyDurationFromMetadata,
+    ),
+  ).toEqual([5, 5, 5, 5, 5, 12, 60, 60]);
+});
 
 type Observation = {
   status: "resolved" | "rejected" | "pending";
@@ -218,7 +227,10 @@ describe("Story FFmpeg timeouts", () => {
   test("rejects when metadata never arrives and releases the object URL once", async () => {
     const result = await runHarness("timeout");
 
-    expect((result.observation as Observation).status).toBe("rejected");
+    expect(result.observation).toEqual({
+      status: "rejected",
+      error: "Video inspection timed out",
+    });
     expect(result.revocations).toEqual(["blob:duration-test"]);
     expect(result.removals).toContain("src");
   });
@@ -226,7 +238,10 @@ describe("Story FFmpeg timeouts", () => {
   test("aborts duration inspection and ignores a late metadata event", async () => {
     const result = await runHarness("abort");
 
-    expect((result.observation as Observation).status).toBe("rejected");
+    expect(result.observation).toEqual({
+      status: "rejected",
+      error: "Video inspection was cancelled",
+    });
     expect(result.revocations).toEqual(["blob:duration-test"]);
     expect(result.removals).toContain("src");
   });
