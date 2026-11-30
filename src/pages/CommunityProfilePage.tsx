@@ -2,18 +2,11 @@ import { createEffect, createSignal, on, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { ApiError } from "../lib/api.ts";
 import { useDialog } from "../lib/useDialog.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { leaveCommunityScopeAtom, refreshScopesAtom } from "../atoms/scope.ts";
-import {
-  CommunityDetail,
-  fetchCommunity,
-  fetchCommunityMembers,
-  joinCommunity,
-  leaveCommunity,
-} from "../lib/api.ts";
+import { CommunityDetail, joinCommunity, leaveCommunity } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useSetAtom } from "solid-jotai";
 import { toastsAtom } from "../atoms/toast.ts";
@@ -29,6 +22,7 @@ import { useCommunitySettingsEditor } from "../components/community/useCommunity
 import { useCommunityMemberActions } from "../components/community/useCommunityMemberActions.ts";
 import { useCommunityInvites } from "../components/community/useCommunityInvites.ts";
 import { useCommunityJoinRequests } from "../components/community/useCommunityJoinRequests.ts";
+import { useCommunityProfileData } from "../components/community/useCommunityProfileData.ts";
 import type { CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
@@ -138,6 +132,19 @@ export function CommunityProfilePage() {
     t,
     writeToast: setToasts,
   });
+  const { loadCommunity } = useCommunityProfileData({
+    name: () => params.name,
+    community,
+    setCommunity,
+    setMembers,
+    setLoading,
+    setError,
+    loadJoinRequests,
+    clearJoinRequests,
+    loadInvites,
+    clearInvites,
+    t,
+  });
   // Tab switch or back navigation staged behind ConfirmSheet when the settings
   // tab holds unsaved changes.
   const [pendingSettingsLeave, setPendingSettingsLeave] = createSignal<
@@ -209,50 +216,6 @@ export function CommunityProfilePage() {
       },
     ),
   );
-
-  // Generation guard: a fast community→community navigation must not let a slow
-  // prior load (3 sequential fetches) land its data under the new community.
-  let communityLoadGen = 0;
-  const loadCommunity = async () => {
-    const name = params.name;
-    if (!name) return;
-    const gen = ++communityLoadGen;
-    // Only show loading if no cached data
-    if (!community()) setLoading(true);
-    try {
-      const data = await fetchCommunity(name);
-      if (gen !== communityLoadGen) return;
-      setCommunity(data);
-      const membersData = await fetchCommunityMembers(name);
-      if (gen !== communityLoadGen) return;
-      setMembers(membersData);
-      const canManageNow =
-        data.member_role === "owner" || data.member_role === "moderator";
-      if (canManageNow) {
-        if (!(await loadJoinRequests(name, () => gen === communityLoadGen)))
-          return;
-        if (data.join_policy === "invite") {
-          await loadInvites(name);
-        } else {
-          clearInvites();
-        }
-      } else {
-        clearJoinRequests();
-        clearInvites();
-      }
-    } catch (e) {
-      if (gen !== communityLoadGen) return;
-      console.error("Failed to load community:", e);
-      // A 404 is a genuine not-found; the dedicated empty state already covers
-      // that (community() stays null). Other failures are surfaced as an error
-      // banner so they aren't silently collapsed into "not found".
-      if (!(e instanceof ApiError && e.status === 404)) {
-        setError(t("common.error"));
-      }
-    } finally {
-      if (gen === communityLoadGen) setLoading(false);
-    }
-  };
 
   const handleJoin = async () => {
     const comm = community();
