@@ -397,95 +397,54 @@ export function PostDetailPage() {
     );
   };
 
-  const handleRepost = async () => {
-    const currentPost = post();
-    if (!currentPost) return;
-    if (interactions.isPending("repost", currentPost.ap_id)) return;
+  const toggleDetailInteraction = async (
+    kind: "like" | "repost",
+    targetPost: Post,
+    isReply = false,
+  ) => {
+    if (interactions.isPending(kind, targetPost.ap_id)) return;
     const sameScope = captureInteractionScope(
-      `/api/posts/${encodeURIComponent(currentPost.ap_id)}/repost`,
+      `/api/posts/${encodeURIComponent(targetPost.ap_id)}/${kind}`,
     );
-    if (!sameScope) {
-      reportInteractionError(
-        currentPost,
-        currentPost.reposted ? "posts.undoRepost" : "posts.repost",
-        "rejected",
-      );
-      return;
-    }
-    const samePage = captureVisiblePost(currentPost.ap_id);
-    const reposted = !currentPost.reposted;
-    const originalTimelinePost = getCachedTimelinePost(
-      store.get,
-      currentPost.ap_id,
-    );
-    const patch = (p: Post) =>
-      applyAcknowledgedDetailInteraction(p, "repost", reposted);
-    const attempt = interactions.begin("repost", currentPost.ap_id);
-    if (!attempt) return;
-    try {
-      if (reposted) await repostPost(currentPost.ap_id);
-      else await unrepostPost(currentPost.ap_id);
-      if (!sameScope()) return;
-      if (samePage()) setPost((prev) => (prev ? patch(prev) : prev));
-      if (
-        acknowledgeFeedInteraction(
-          currentPost.ap_id,
-          "repost",
-          originalTimelinePost,
-          reposted,
-        )
-      )
-        reportFeedInteractionConflict(currentPost.ap_id);
-      if (!samePage())
-        await interactions.notify({
-          kind: "repost",
-          targetId: currentPost.ap_id,
-          parentId: currentPost.ap_id,
-          sameScope,
-        });
-    } catch (e) {
-      if (!sameScope()) return;
-      console.error("Failed to toggle repost:", e);
-      reportInteractionError(
-        currentPost,
-        reposted ? "posts.repost" : "posts.undoRepost",
-        classifyWriteFailure(e),
-      );
-    } finally {
-      interactions.finish(attempt);
-    }
-  };
-
-  const handleLike = async (targetPost: Post, isReply: boolean = false) => {
-    if (interactions.isPending("like", targetPost.ap_id)) return;
-    const sameScope = captureInteractionScope(
-      `/api/posts/${encodeURIComponent(targetPost.ap_id)}/like`,
-    );
+    const isLike = kind === "like";
+    const desiredState = () =>
+      !(isLike ? targetPost.liked : targetPost.reposted);
+    const actionLabel = (enabled: boolean) => {
+      if (isLike) return enabled ? "posts.like" : "posts.unlike";
+      return enabled ? "posts.repost" : "posts.undoRepost";
+    };
     if (!sameScope) {
       reportInteractionError(
         targetPost,
-        targetPost.liked ? "posts.unlike" : "posts.like",
+        actionLabel(desiredState()),
         "rejected",
       );
       return;
     }
-    const parentId = post()?.ap_id;
+    const parentId = isLike ? post()?.ap_id : targetPost.ap_id;
     const samePage = captureVisiblePost(parentId);
-    const liked = !targetPost.liked;
+    const enabled = desiredState();
     const originalTimelinePost = getCachedTimelinePost(
       store.get,
       targetPost.ap_id,
     );
     const patch = (p: Post) =>
-      applyAcknowledgedDetailInteraction(p, "like", liked);
-    const attempt = interactions.begin("like", targetPost.ap_id);
+      applyAcknowledgedDetailInteraction(p, kind, enabled);
+    const attempt = interactions.begin(kind, targetPost.ap_id);
     if (!attempt) return;
     try {
-      if (liked) await likePost(targetPost.ap_id);
-      else await unlikePost(targetPost.ap_id);
+      if (isLike) {
+        if (enabled) await likePost(targetPost.ap_id);
+        else await unlikePost(targetPost.ap_id);
+      } else {
+        if (enabled) await repostPost(targetPost.ap_id);
+        else await unrepostPost(targetPost.ap_id);
+      }
       if (!sameScope()) return;
       if (samePage()) {
-        if (isReply) {
+        if (!isLike) {
+          setPost((prev) => (prev ? patch(prev) : prev));
+        } else if (isReply) {
           setReplies((prev) =>
             prev.map((r) => (r.ap_id === targetPost.ap_id ? patch(r) : r)),
           );
@@ -498,31 +457,47 @@ export function PostDetailPage() {
       if (
         acknowledgeFeedInteraction(
           targetPost.ap_id,
-          "like",
+          kind,
           originalTimelinePost,
-          liked,
+          enabled,
         )
       )
         reportFeedInteractionConflict(targetPost.ap_id);
-      if (!samePage() && parentId)
-        await interactions.notify({
-          kind: "like",
-          targetId: targetPost.ap_id,
-          parentId,
-          sameScope,
-        });
+      if (!samePage()) {
+        const refreshParentId = isLike
+          ? parentId || undefined
+          : targetPost.ap_id;
+        if (refreshParentId !== undefined)
+          await interactions.notify({
+            kind,
+            targetId: targetPost.ap_id,
+            parentId: refreshParentId,
+            sameScope,
+          });
+      }
     } catch (e) {
       if (!sameScope()) return;
-      console.error("Failed to toggle like:", e);
+      console.error(
+        isLike ? "Failed to toggle like:" : "Failed to toggle repost:",
+        e,
+      );
       reportInteractionError(
         targetPost,
-        liked ? "posts.like" : "posts.unlike",
+        actionLabel(enabled),
         classifyWriteFailure(e),
       );
     } finally {
       interactions.finish(attempt);
     }
   };
+
+  const handleRepost = () => {
+    const currentPost = post();
+    if (currentPost) return toggleDetailInteraction("repost", currentPost);
+  };
+
+  const handleLike = (targetPost: Post, isReply = false) =>
+    toggleDetailInteraction("like", targetPost, isReply);
 
   const replyOverLimit = () => replyContent().length > MAX_REPLY_LENGTH;
 
