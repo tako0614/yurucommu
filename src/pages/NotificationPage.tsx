@@ -106,31 +106,11 @@ const FollowRequestIcon = () => (
   </svg>
 );
 
-// Source-compatible with the currently published SDK while the richer target
-// fields roll out. Older servers omit them and use the type-based fallback.
-type NotificationTarget = Notification & {
-  target_url?: string | null;
-  target_kind?: "post" | "story" | "profile" | "community" | "notifications";
-};
-
 function targetsStory(notification: Notification): boolean {
   return (
-    (notification as NotificationTarget).target_kind === "story" ||
+    notification.target_kind === "story" ||
     !!notification.object_ap_id?.includes("/ap/stories/")
   );
-}
-
-function safeNotificationPath(value: string | null | undefined): string | null {
-  if (
-    !value ||
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.includes("\\") ||
-    /[\u0000-\u001f]/.test(value)
-  ) {
-    return null;
-  }
-  return value;
 }
 
 export function NotificationPage() {
@@ -264,39 +244,6 @@ export function NotificationPage() {
     } finally {
       if (current()) finish();
     }
-  };
-
-  // Resolve the in-app route a notification points at, using the data already
-  // attached to it: post-shaped events open the related post, while
-  // follow-shaped events open the actor's profile.
-  const notificationTarget = (notification: Notification): string | null => {
-    const declaredTarget = safeNotificationPath(
-      (notification as NotificationTarget).target_url,
-    );
-    if (declaredTarget) return declaredTarget;
-    if (targetsStory(notification) && notification.object_ap_id) {
-      return `/?story=${encodeURIComponent(notification.object_ap_id)}`;
-    }
-
-    switch (notification.type) {
-      case "like":
-      case "announce":
-      case "mention":
-      case "reply":
-        return notification.object_ap_id
-          ? `/post/${encodeURIComponent(notification.object_ap_id)}`
-          : null;
-      case "follow":
-      case "follow_request":
-        return `/profile/${encodeURIComponent(notification.actor.ap_id)}`;
-      default:
-        return null;
-    }
-  };
-
-  const handleRowActivate = (notification: Notification) => {
-    const target = notificationTarget(notification);
-    if (target) navigate(target);
   };
 
   const getNotificationText = (notification: Notification): JSX.Element => {
@@ -581,7 +528,7 @@ export function NotificationPage() {
             >
               <For each={filteredNotifications()}>
                 {(notification) => {
-                  const target = notificationTarget(notification);
+                  const target = notification.target_url;
                   return (
                     <div
                       class={`flex items-start gap-3 px-4 py-3 border-b border-neutral-800 transition-colors ${
@@ -604,7 +551,7 @@ export function NotificationPage() {
                                   return;
                                 }
                                 e.preventDefault();
-                                handleRowActivate(notification);
+                                navigate(target);
                               }
                             : undefined
                         }
