@@ -30,10 +30,9 @@ interface StoryComposerCanvasProps {
   videoPosition: { x: number; y: number };
   videoScale: number;
   videoRotation: number;
-  storyCanvas: StoryCanvas | null;
+  storyCanvas: Pick<StoryCanvas, "getLayers" | "hitTest"> | null;
   interactionMode: InteractionMode;
   selectedLayerId: string | null;
-  hasSelectedLayer: boolean;
   onCanvasPress: () => void;
   onCanvasPointerDown: (e: MouseEvent | TouchEvent) => void;
   onTextDoubleTap: (id: string) => void;
@@ -124,7 +123,7 @@ export function StoryComposerCanvas(props: StoryComposerCanvasProps) {
       if (
         !props.videoPreview ||
         props.interactionMode === "draw" ||
-        !props.hasSelectedLayer
+        props.selectedLayerId === null
       )
         return;
       e.stopPropagation();

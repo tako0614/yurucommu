@@ -813,8 +813,7 @@ export function StoryComposer(props: StoryComposerProps) {
             videoRotation={video.videoRotation()}
             storyCanvas={storyCanvas()}
             interactionMode={interactionState().mode}
-            selectedLayerId={interactionState().selectedLayerId}
-            hasSelectedLayer={!!selectedLayer()}
+            selectedLayerId={selectedLayer()?.id ?? null}
             onCanvasPress={() => overlayState.setSelectedId(null)}
             onCanvasPointerDown={handlePointerDown}
             onTextDoubleTap={textEditor.handleEditText}
