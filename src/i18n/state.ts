@@ -690,6 +690,9 @@ const translations = {
       "ログアウトできたか確認できません。もう一度お試しください。",
     "auth.networkError": "ネットワークエラーが発生しました",
     "auth.passwordRequired": "パスワードを入力してください",
+    "auth.invalidPassword": "パスワードが正しくありません",
+    "auth.loginRateLimited":
+      "ログイン試行が多すぎます。時間をおいてもう一度お試しください。",
     "auth.loginFailed": "ログインに失敗しました",
     "auth.instanceSelectFailed": "サーバーの選択に失敗しました",
     "auth.instanceRebuildFailed": "サーバーの再構築に失敗しました",
@@ -1535,6 +1538,8 @@ const translations = {
     "auth.logoutUnknown": "Sign-out could not be confirmed. Please try again.",
     "auth.networkError": "Network error",
     "auth.passwordRequired": "Password required",
+    "auth.invalidPassword": "Incorrect password",
+    "auth.loginRateLimited": "Too many sign-in attempts. Wait and try again.",
     "auth.loginFailed": "Login failed",
     "auth.instanceSelectFailed": "Failed to select instance",
     "auth.instanceRebuildFailed": "Failed to rebuild instance",
