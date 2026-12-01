@@ -120,13 +120,14 @@ export const acknowledgeFeedBookmarkAtom = atom(
 
 export const acknowledgeFeedEditAtom = atom(
   null,
-  (_get, set, apId: string, edit: Pick<Post, "content" | "summary">) => {
+  (
+    _get,
+    set,
+    apId: string,
+    edit: Pick<Post, "content" | "summary" | "edited_at">,
+  ) => {
     updateAllFeedPosts(set, (posts) =>
-      posts.map((post) =>
-        post.ap_id === apId
-          ? { ...post, content: edit.content, summary: edit.summary }
-          : post,
-      ),
+      posts.map((post) => (post.ap_id === apId ? { ...post, ...edit } : post)),
     );
   },
 );
@@ -332,9 +333,24 @@ export function reconcileHeadAcknowledgements(
     const key = feedItemKey(post);
     if (seen.has(key) || removed.has(key) || deleted.has(post.ap_id)) continue;
     seen.add(key);
-    // Keep server order, replacing only this window's ACK entries with their
-    // latest displayed fields. Unrelated server rows stay authoritative.
-    merged.push(displayed.has(key) ? acknowledged.get(key)! : post);
+    // Keep server order and the normal create acknowledgement projection.
+    const row = displayed.has(key) ? acknowledged.get(key)! : post;
+    const visible = currentRows.get(key);
+    // A head request may have read the post before a PATCH was acknowledged.
+    // Preserve the newer edit without replacing the server's other fields.
+    if (
+      visible?.edited_at &&
+      Date.parse(visible.edited_at) > Date.parse(row.edited_at ?? row.published)
+    ) {
+      merged.push({
+        ...row,
+        content: visible.content,
+        summary: visible.summary,
+        edited_at: visible.edited_at,
+      });
+    } else {
+      merged.push(row);
+    }
   }
   const missing = [...acknowledged].filter(([key]) => !seen.has(key));
   missing.sort(([, left], [, right]) =>

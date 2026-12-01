@@ -1356,7 +1356,11 @@ test("Home edit and author moderation project into visible and staged rows", asy
       atoms.pendingNewPostsAtom,
     ];
     for (const feed of feeds) store.set(feed, [boost, target, unrelated]);
-    const edit = { content: "edited", summary: "content warning" };
+    const edit = {
+      content: "edited",
+      summary: "content warning",
+      edited_at: "2026-12-01T10:20:30.000Z",
+    };
     store.set(acknowledgeFeedEditAtom, target.ap_id, edit);
     for (const feed of feeds) {
       const rows = store.get(feed);
@@ -1376,3 +1380,45 @@ test("Home edit and author moderation project into visible and staged rows", asy
     await h.cleanup();
   }
 });
+
+for (const kind of ["unified", "following"] as const) {
+  test(`${kind} held head preserves the acknowledged edit and newer server counts`, async () => {
+    const h = await fixture();
+    try {
+      const { acknowledgeFeedEditAtom } = await import("./feed-cache.ts");
+      const { store } = h;
+      const feed = lane(h, kind);
+      const target = post("edited-during-head", 8);
+      const removed = post("absent-from-replacement-head", 7);
+      store.set(h.auth.actorAtom, actor());
+      store.set(feed.posts, [target, removed]);
+
+      const loading = store.set(feed.load);
+      await h.waitForHeads(1);
+      const edit = {
+        content: "corrected post",
+        summary: "content warning",
+        edited_at: "2026-01-09T00:00:00.000Z",
+      };
+      store.set(acknowledgeFeedEditAtom, target.ap_id, edit);
+      h.heads[0].resolve(page([{ ...target, reply_count: 3 }], null, false));
+      await loading;
+      expect(store.get(feed.posts)).toEqual([
+        { ...target, ...edit, reply_count: 3 },
+      ]);
+
+      const refreshing = store.set(feed.load);
+      await h.waitForHeads(2);
+      const current = {
+        ...target,
+        content: "different device cleared the warning",
+        edited_at: "2026-01-10T00:00:00.000Z",
+      };
+      h.heads[1].resolve(page([current], null, false));
+      await refreshing;
+      expect(store.get(feed.posts)).toEqual([current]);
+    } finally {
+      await h.cleanup();
+    }
+  });
+}
