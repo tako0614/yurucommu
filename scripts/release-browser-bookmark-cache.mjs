@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { qualifyPostPreviewLinks } from "./release-browser-post-links.mjs";
 
 const TIMEOUT = 15_000;
 
@@ -340,7 +341,8 @@ export async function qualifyBookmarkCache({
       page,
       `bookmark-cache-unrelated-${nonce}`,
     );
-    const failedDelete = await createNote(page, `bookmark-cache-503-${nonce}`);
+    const marker = `previewlinks${nonce.replaceAll("-", "")}`;
+    const failedDelete = await createNote(page, `${marker} #${marker}`);
     const nativeTarget = await db
       .prepare(
         "SELECT ap_id, type, attributed_to, content, visibility, deleted_at FROM objects WHERE ap_id = ?",
@@ -743,12 +745,16 @@ export async function qualifyBookmarkCache({
       intercepted === 1 && failedDeleteRequestCount === 1,
       "503-roundtrip-has-no-automatic-retry",
     );
+    checks.push(
+      "bookmark-delete-503-preserves-row-and-home-state-without-retry",
+    );
+
+    if (mode === "candidate") {
+      await qualifyPostPreviewLinks(page, origin, failedDelete, marker, checks);
+    }
     need(
       outboundBlocked === 0 && pageErrors.length === 0,
       "no-external-browser-requests-or-page-errors",
-    );
-    checks.push(
-      "bookmark-delete-503-preserves-row-and-home-state-without-retry",
     );
 
     return {
