@@ -455,9 +455,7 @@ export function PostDetailPage() {
   const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
     usePostEditor(t, setToasts, (target, updated) => {
       const merge = (p: Post) =>
-        p.ap_id === target.ap_id
-          ? { ...p, content: updated.content, summary: updated.summary }
-          : p;
+        p.ap_id === target.ap_id ? { ...p, ...updated } : p;
       setPost((prev) => (prev ? merge(prev) : prev));
       setReplies((prev) => prev.map(merge));
     });

@@ -43,10 +43,7 @@ import {
   type HomeFeedTab,
 } from "../atoms/timeline.ts";
 import { deletePostAtom } from "../atoms/posts.ts";
-import {
-  acknowledgeFeedEditAtom,
-  hideFeedAuthorAtom,
-} from "../atoms/feed-cache.ts";
+import { hideFeedAuthorAtom } from "../atoms/feed-cache.ts";
 import { blockUser, muteUser, reportContent } from "../lib/api.ts";
 import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import type { ActorStories, Post } from "../types/index.ts";
@@ -56,7 +53,6 @@ export function useTimelineState() {
   const currentActor = useAtomValue(actorAtom);
   const toggleHomeFeedInteraction = useSetAtom(toggleHomeFeedInteractionAtom);
   const toggleTimelineBookmark = useSetAtom(toggleTimelineBookmarkAtom);
-  const acknowledgeFeedEdit = useSetAtom(acknowledgeFeedEditAtom);
   const hideFeedAuthor = useSetAtom(hideFeedAuthorAtom);
   const setToasts = useSetAtom(toastsAtom);
   const toastError = (key: Parameters<ReturnType<typeof t>>[0]) =>
@@ -391,13 +387,7 @@ export function useTimelineState() {
   };
 
   const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
-    usePostEditor(
-      (key) => t()(key),
-      setToasts,
-      (target, updated) => {
-        acknowledgeFeedEdit(target.ap_id, updated);
-      },
-    );
+    usePostEditor((key) => t()(key), setToasts);
   const handleEdit = (post: Post) => setEditingPost(post);
 
   const handleMute = async (post: Post) => {
