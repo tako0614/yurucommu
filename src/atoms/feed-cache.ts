@@ -7,61 +7,13 @@ import {
 } from "jotai/vanilla";
 import { feedItemKey, type Post, type PostWithRepost } from "../types/index.ts";
 import type { PostVisibility } from "./post-draft.ts";
-import {
-  actorAtom,
-  observedActorIdentityVersionAtom,
-  observedHostedIdentityVersionAtom,
-  hostedUserAtom,
-  selectedInstanceIdAtom,
-} from "./auth.ts";
+import { identityScopedAtom } from "./identity-scoped-state.ts";
 import { scopeQueryAtom } from "./scope.ts";
 
 // Ceiling on the in-memory infinite-scroll feed (auto-loaded on scroll). Keeps
 // the live <For> DOM + memory bounded; older posts drop out of the window and
 // re-load on a fresh scroll/reload.
 export const MAX_TIMELINE_POSTS = 300;
-
-// Keep cached feed display state with its observed actor, hosted user, and
-// selected instance. Attempt epochs separately fence in-flight requests.
-const feedIdentityAtom = atom((get) =>
-  JSON.stringify([
-    get(actorAtom)?.ap_id ?? null,
-    get(observedActorIdentityVersionAtom),
-    get(selectedInstanceIdAtom),
-    get(hostedUserAtom)?.id ?? null,
-    get(observedHostedIdentityVersionAtom),
-  ]),
-);
-const feedInstanceMarkerAtom = atom((get) => {
-  get(selectedInstanceIdAtom);
-  return {};
-});
-export const feedIdentityMarkerAtom = atom((get) => {
-  get(feedIdentityAtom);
-  get(feedInstanceMarkerAtom);
-  return {};
-});
-export function scopedFeedAtom<T>(initial: T) {
-  const value = atom<{ marker: object; value: T } | null>(null);
-  return atom(
-    (get) => {
-      const prior = get(value);
-      return prior?.marker === get(feedIdentityMarkerAtom)
-        ? prior.value
-        : initial;
-    },
-    (get, set, update: SetStateAction<T>) => {
-      const marker = get(feedIdentityMarkerAtom);
-      const prior = get(value);
-      const current = prior?.marker === marker ? prior.value : initial;
-      const next =
-        typeof update === "function"
-          ? (update as (prev: T) => T)(current)
-          : update;
-      set(value, { marker, value: next });
-    },
-  );
-}
 
 // --- Post state ---
 // A successful DELETE establishes a fact about a globally unique canonical AP
@@ -73,7 +25,7 @@ export const deletedTimelinePostIdsAtom = atom<ReadonlySet<string>>(
   new Set<string>(),
 );
 function createFeedPostsAtom() {
-  const rows = scopedFeedAtom<Post[]>([]);
+  const rows = identityScopedAtom<Post[]>([]);
   return atom(
     (get) => get(rows),
     (get, set, update: SetStateAction<Post[]>) => {
@@ -92,24 +44,24 @@ function createFeedPostsAtom() {
 // composer ACKs and page-level updater functions. Filter at commit time, while
 // keeping the server's original cursor/hasMore and unrelated rows.
 export const timelinePostsAtom = createFeedPostsAtom();
-export const timelineLoadingAtom = scopedFeedAtom(true);
-export const timelineLoadingMoreAtom = scopedFeedAtom(false);
-export const timelineHasMoreAtom = scopedFeedAtom(true);
+export const timelineLoadingAtom = identityScopedAtom(true);
+export const timelineLoadingMoreAtom = identityScopedAtom(false);
+export const timelineHasMoreAtom = identityScopedAtom(true);
 // Server-issued composite cursor (`published apId`) for the next older page.
 // loadMore echoes this back as `before`; a post's ap_id must NOT be used (it
 // decodes as a legacy published-only cursor that matches every row → the feed
 // re-serves page 1 forever). Reset on every full reload.
-export const timelineCursorAtom = scopedFeedAtom<string | null>(null);
+export const timelineCursorAtom = identityScopedAtom<string | null>(null);
 // Timestamp of the last successful full timeline load. A home re-mount (e.g.
 // back from a post detail) skips the head refetch while the in-memory feed is
 // still fresh, so loaded pages and the reading position survive the round trip
 // instead of resetting to page 1.
-export const timelineLoadedAtAtom = scopedFeedAtom<number | null>(null);
+export const timelineLoadedAtAtom = identityScopedAtom<number | null>(null);
 // Scroll offset of the home feed's scroll container, captured on unmount and
 // restored on the next mount when the fresh in-memory feed is reused.
-export const timelineScrollTopAtom = scopedFeedAtom(0);
+export const timelineScrollTopAtom = identityScopedAtom(0);
 // Primary-load failure (shown inline with a Retry button).
-export const timelineLoadErrorAtom = scopedFeedAtom<string | null>(null);
+export const timelineLoadErrorAtom = identityScopedAtom<string | null>(null);
 
 // --- Following feed state ---
 //
@@ -118,16 +70,16 @@ export const timelineLoadErrorAtom = scopedFeedAtom<string | null>(null);
 // pages or reading position, and the unified feed's 60s freshness-reuse
 // semantics stay untouched.
 export const followingPostsAtom = createFeedPostsAtom();
-export const followingLoadingAtom = scopedFeedAtom(true);
-export const followingLoadingMoreAtom = scopedFeedAtom(false);
-export const followingHasMoreAtom = scopedFeedAtom(true);
+export const followingLoadingAtom = identityScopedAtom(true);
+export const followingLoadingMoreAtom = identityScopedAtom(false);
+export const followingHasMoreAtom = identityScopedAtom(true);
 // Server-issued composite cursor — same semantics as timelineCursorAtom.
-export const followingCursorAtom = scopedFeedAtom<string | null>(null);
+export const followingCursorAtom = identityScopedAtom<string | null>(null);
 // Freshness timestamp — same reuse semantics as timelineLoadedAtAtom.
-export const followingLoadedAtAtom = scopedFeedAtom<number | null>(null);
+export const followingLoadedAtAtom = identityScopedAtom<number | null>(null);
 // Reading position of the following tab, captured on tab switch / unmount.
-export const followingScrollTopAtom = scopedFeedAtom(0);
-export const followingLoadErrorAtom = scopedFeedAtom<string | null>(null);
+export const followingScrollTopAtom = identityScopedAtom(0);
+export const followingLoadErrorAtom = identityScopedAtom<string | null>(null);
 
 // --- New-posts indicator ---
 // Posts fetched from the timeline head that are newer than what is currently
@@ -289,7 +241,7 @@ export const acknowledgeFeedReplyAtom = atom(
 // — identical to `published` for every entry the current server emits.
 export const postKey = (p: Post): string =>
   `${(p as PostWithRepost).repost_published ?? p.published} ${p.ap_id}`;
-export const newestSeenKeyAtom = scopedFeedAtom<string | null>(null);
+export const newestSeenKeyAtom = identityScopedAtom<string | null>(null);
 // Advance the watermark to the newest of its current value and the given post.
 export const bumpNewestSeen = (
   get: (a: typeof newestSeenKeyAtom) => string | null,

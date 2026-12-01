@@ -32,10 +32,8 @@ import {
 } from "./auth.ts";
 import { pushToast, toastWriter } from "./toast.ts";
 import { showPostModalAtom } from "./shell.ts";
-import {
-  feedIdentityMarkerAtom,
-  acknowledgeCreatedPostAtom,
-} from "./feed-cache.ts";
+import { acknowledgeCreatedPostAtom } from "./feed-cache.ts";
+import { observedIdentityMarkerAtom } from "./identity-scoped-state.ts";
 
 // Mirrors the backend MAX_POST_CONTENT_LENGTH (posts/transformers.ts), used to
 // surface a specific message when the server rejects an over-length post.
@@ -85,7 +83,7 @@ export const postDraftWriteFailedAtom = postDraft.writeFailedAtom;
 export const legacyPostDraftAvailableAtom = postDraft.legacyAvailableAtom;
 export const exportLegacyPostDraftAtom = postDraft.exportLegacyAtom;
 const compositionMarkerAtom = atom((get) => {
-  get(feedIdentityMarkerAtom);
+  get(observedIdentityMarkerAtom);
   get(authSessionEpochAtom);
   get(postDraft.namespaceAtom);
   return {};

@@ -18,6 +18,7 @@ import {
   toggleRepost,
 } from "./posts.ts";
 import { scopeQueryAtom } from "./scope.ts";
+import { observedIdentityMarkerAtom } from "./identity-scoped-state.ts";
 import {
   timelinePostsAtom,
   timelineLoadingAtom,
@@ -38,8 +39,6 @@ import {
   pendingNewPostsAtom,
   newestSeenKeyAtom,
   MAX_TIMELINE_POSTS,
-  feedIdentityMarkerAtom,
-  scopedFeedAtom,
   deletedTimelinePostIdsAtom,
   postKey,
   bumpNewestSeen,
@@ -321,7 +320,7 @@ async function loadHeadFeed(
   const bookmarkReadsAtom = unified
     ? unifiedBookmarkReadsAtom
     : followingBookmarkReadsAtom;
-  const requestIdentityMarker = get(feedIdentityMarkerAtom);
+  const requestIdentityMarker = get(observedIdentityMarkerAtom);
   const requestAuthEpoch = get(authSessionEpochAtom);
   retireFeedBookmarkReads(get, set, bookmarkReadsAtom);
   const gen = get(requestsAtom).generation + 1;
@@ -408,7 +407,7 @@ async function loadHeadFeed(
     if (get(headWindowAtom)?.ticket === ticket) set(headWindowAtom, null);
     if (
       gen === get(requestsAtom).generation &&
-      requestIdentityMarker === get(feedIdentityMarkerAtom)
+      requestIdentityMarker === get(observedIdentityMarkerAtom)
     ) {
       if (requestAuthEpoch !== get(authSessionEpochAtom) || get(logoutBusyAtom))
         set(loadErrorAtom, get(tAtom)("common.loadFailed"));
@@ -439,7 +438,7 @@ async function loadOlderFeedPage(
   const cursorAtom = kind === "all" ? timelineCursorAtom : followingCursorAtom;
   const bookmarkReadsAtom =
     kind === "all" ? unifiedBookmarkReadsAtom : followingBookmarkReadsAtom;
-  const requestIdentityMarker = get(feedIdentityMarkerAtom);
+  const requestIdentityMarker = get(observedIdentityMarkerAtom);
   const loadingMore = get(loadingMoreAtom);
   const hasMore = get(hasMoreAtom);
   const cursor = get(cursorAtom);
@@ -508,7 +507,7 @@ async function loadOlderFeedPage(
     finishFeedBookmarkRead(get, set, bookmarkReadsAtom, bookmarkRead);
     if (ownsPager()) {
       set(requestsAtom, { generation: gen, pager: null });
-      if (requestIdentityMarker === get(feedIdentityMarkerAtom))
+      if (requestIdentityMarker === get(observedIdentityMarkerAtom))
         set(loadingMoreAtom, false);
     }
   }

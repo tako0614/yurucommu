@@ -4,21 +4,24 @@ import { fetchStories } from "../lib/api.ts";
 import { authSessionEpochAtom, logoutBusyAtom } from "./auth.ts";
 import { tAtom } from "../i18n/state.ts";
 import { scopeQueryAtom } from "./scope.ts";
-import { feedIdentityMarkerAtom, scopedFeedAtom } from "./feed-cache.ts";
+import {
+  observedIdentityMarkerAtom,
+  identityScopedAtom,
+} from "./identity-scoped-state.ts";
 
-export const actorStoriesAtom = scopedFeedAtom<ActorStories[]>([]);
-export const storiesLoadingAtom = scopedFeedAtom(true);
-export const storiesErrorAtom = scopedFeedAtom<string | null>(null);
+export const actorStoriesAtom = identityScopedAtom<ActorStories[]>([]);
+export const storiesLoadingAtom = identityScopedAtom(true);
+export const storiesErrorAtom = identityScopedAtom<string | null>(null);
 const storiesLoadGenerationAtom = atom(0);
-export const showStoryViewerAtom = scopedFeedAtom(false);
-export const storyViewerActorIndexAtom = scopedFeedAtom(0);
+export const showStoryViewerAtom = identityScopedAtom(false);
+export const storyViewerActorIndexAtom = identityScopedAtom(0);
 export const showStoryComposerAtom = atom(false);
 
 export const loadStoriesAtom = atom(null, async (get, set) => {
-  const marker = get(feedIdentityMarkerAtom);
+  const marker = get(observedIdentityMarkerAtom);
   const epoch = get(authSessionEpochAtom);
   const current = () =>
-    marker === get(feedIdentityMarkerAtom) &&
+    marker === get(observedIdentityMarkerAtom) &&
     epoch === get(authSessionEpochAtom) &&
     !get(logoutBusyAtom);
   const gen = get(storiesLoadGenerationAtom) + 1;
@@ -39,7 +42,7 @@ export const loadStoriesAtom = atom(null, async (get, set) => {
   } finally {
     if (
       gen === get(storiesLoadGenerationAtom) &&
-      marker === get(feedIdentityMarkerAtom)
+      marker === get(observedIdentityMarkerAtom)
     ) {
       if (!current()) set(storiesErrorAtom, get(tAtom)("story.loadFailed"));
       set(storiesLoadingAtom, false);
