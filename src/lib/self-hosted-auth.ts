@@ -53,11 +53,13 @@ export class DefaultSelfHostedStrategy implements AuthStrategy {
         credentials: "include",
         body: JSON.stringify({ password }),
       });
-      const data = (await res.json()) as { success?: boolean; error?: string };
-      if (data.success) return { success: true };
-      // A server-provided message passes through; otherwise a localized fallback.
-      return data.error
-        ? { error: data.error }
+      if (res.status === 401) return { errorKey: "auth.invalidPassword" };
+      if (res.status === 429) return { errorKey: "auth.loginRateLimited" };
+      if (!res.ok) return { errorKey: "auth.loginFailed" };
+
+      const data = (await res.json()) as { success?: boolean } | null;
+      return data?.success === true
+        ? { success: true }
         : { errorKey: "auth.loginFailed" };
     } catch {
       return { errorKey: "auth.networkError" };

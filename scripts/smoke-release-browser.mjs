@@ -625,14 +625,16 @@ async function runBrowserSmoke(artifactPath, artifactDigest, browser) {
     const wrongBody = await wrongResponse.json();
     requireEffect(
       typeof wrongBody.error === "string" && wrongBody.error.length > 0,
-      "wrong password did not provide the expected displayable refusal",
+      "wrong password did not provide the expected refusal response",
     );
     const emptyAfterAttempt = await dbCounts(db);
     requireEffect(
       emptyAfterAttempt.actors === 0 && emptyAfterAttempt.sessions === 0,
       "wrong password persisted an actor or session",
     );
-    const error = page.getByText(wrongBody.error, { exact: true });
+    const error = page.getByText("パスワードが正しくありません", {
+      exact: true,
+    });
     await error.waitFor({ state: "visible", timeout: 10000 });
     const alertCount = await page.getByRole("alert").count();
     const errorIsInLoginForm = await error.evaluate((node) => {
@@ -648,6 +650,10 @@ async function runBrowserSmoke(artifactPath, artifactDigest, browser) {
     requireEffect(
       alertCount === 1 && errorIsInLoginForm,
       "wrong password did not display its refusal alert beside the actual login form",
+    );
+    requireEffect(
+      !(await page.getByText(wrongBody.error, { exact: true }).isVisible()),
+      "raw password refusal appeared in the login form",
     );
     checks.push("browser-invalid-password-refused-without-owner-or-session");
     checks.push("browser-invalid-password-visible-error-alert");
