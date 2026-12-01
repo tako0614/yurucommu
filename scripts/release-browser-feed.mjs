@@ -502,6 +502,13 @@ export async function qualifyBrowserFeed({
   await storyDialog
     .getByPlaceholder("キャプションを追加...")
     .fill(storyCaption);
+  // The browser can report offline even while the local Worker is reachable.
+  // Its status banner must not capture the pointer over the Story button.
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page
+    .getByRole("status")
+    .filter({ hasText: "オフラインです" })
+    .waitFor({ state: "visible" });
   const [storyMediaResponse, storyResponse] = await Promise.all([
     expectResponse(
       page,
@@ -510,8 +517,15 @@ export async function qualifyBrowserFeed({
       "rendered Story image upload",
     ),
     expectResponse(page, "/api/stories", "POST", "create Story"),
-    storyDialog.getByRole("button", { name: "ストーリーズに投稿" }).click(),
-  ]);
+    storyDialog
+      .getByRole("button", { name: "ストーリーズに投稿" })
+      .click({ timeout: 5_000 }),
+  ]).finally(() =>
+    page.evaluate(() =>
+      window.dispatchEvent(new Event(navigator.onLine ? "online" : "offline")),
+    ),
+  );
+  mark("browser-story-offline-notice-does-not-block-publish");
   const storyUpload = await readJson(
     storyMediaResponse,
     "rendered Story upload",
