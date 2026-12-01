@@ -6,11 +6,13 @@ import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
 import { createBookmarksState } from "../atoms/bookmarks.ts";
 import { togglePostListLikeAtom, unbookmarkPostAtom } from "../atoms/posts.ts";
-import { formatRelativeTime } from "../lib/datetime.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
-import { PostContent } from "../components/PostContent.tsx";
+import {
+  PostPreviewBody,
+  PostTimestampLink,
+} from "../components/PostPreview.tsx";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { BookmarkIcon, HeartIcon } from "../components/icons/SocialIcons.tsx";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
@@ -27,7 +29,7 @@ import {
 export function BookmarksPage() {
   const actor = useRequiredActor();
   const currentActor = useAtomValue(actorAtom);
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   useDocumentTitle(() => t("bookmarks.title"));
   const lightbox = useMediaLightbox();
   const bookmarks = createBookmarksState();
@@ -153,25 +155,12 @@ export function BookmarksPage() {
                             @{post.author.username}
                           </span>
                           <span class="text-neutral-500 shrink-0">·</span>
-                          <span class="text-neutral-500 text-sm shrink-0 whitespace-nowrap">
-                            {formatRelativeTime(post.published, {
-                              locale: language(),
-                            })}
-                          </span>
+                          <PostTimestampLink post={post} />
                           <PostVisibilityIndicator
                             visibility={post.visibility}
                           />
                         </div>
-                        <A
-                          href={`/post/${encodeURIComponent(post.ap_id)}`}
-                          class="block"
-                        >
-                          <PostContent
-                            content={post.content}
-                            summary={post.summary}
-                            class="text-[15px] text-neutral-200 mt-1"
-                          />
-                        </A>
+                        <PostPreviewBody post={post} class="mt-1" />
                         <Show
                           when={post.attachments && post.attachments.length > 0}
                         >

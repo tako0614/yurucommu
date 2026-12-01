@@ -36,9 +36,11 @@ import {
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
-import { formatRelativeTime } from "../lib/datetime.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
-import { PostContent } from "../components/PostContent.tsx";
+import {
+  PostPreviewBody,
+  PostTimestampLink,
+} from "../components/PostPreview.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
@@ -1027,25 +1029,12 @@ export function SearchPage() {
                                 @{post.author.username}
                               </span>
                               <span class="text-neutral-500 shrink-0">·</span>
-                              <span class="text-neutral-500 text-sm shrink-0 whitespace-nowrap">
-                                {formatRelativeTime(post.published, {
-                                  locale: language(),
-                                })}
-                              </span>
+                              <PostTimestampLink post={post} />
                               <PostVisibilityIndicator
                                 visibility={post.visibility}
                               />
                             </div>
-                            <A
-                              href={`/post/${encodeURIComponent(post.ap_id)}`}
-                              class="block"
-                            >
-                              <PostContent
-                                content={post.content}
-                                summary={post.summary}
-                                class="text-[15px] text-neutral-200 mt-1"
-                              />
-                            </A>
+                            <PostPreviewBody post={post} class="mt-1" />
                             <Show
                               when={
                                 post.attachments && post.attachments.length > 0

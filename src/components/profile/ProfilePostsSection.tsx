@@ -3,7 +3,7 @@ import { A } from "@solidjs/router";
 import type { MediaAttachment, Post } from "../../types/index.ts";
 import { formatRelativeTime } from "../../lib/datetime.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
-import { PostContent } from "../PostContent.tsx";
+import { PostPreviewBody, PostTimestampLink } from "../PostPreview.tsx";
 import { HeartIcon, ReplyIcon } from "../icons/SocialIcons.tsx";
 import { type Translate, useI18n } from "../../lib/i18n.tsx";
 import { ScopeChip } from "../scope/ScopeChip.tsx";
@@ -305,9 +305,7 @@ function ProfilePostItem(props: ProfilePostItemProps) {
               </span>
             </span>
             <span class="text-neutral-500 shrink-0">・</span>
-            <span class="text-neutral-500 text-sm shrink-0 whitespace-nowrap">
-              {formatRelativeTime(props.post.published, { locale: language() })}
-            </span>
+            <PostTimestampLink post={props.post} />
             <Show when={props.post.edited_at}>
               <span class="text-neutral-500 shrink-0">・</span>
               <span
@@ -324,16 +322,7 @@ function ProfilePostItem(props: ProfilePostItemProps) {
               class="ml-auto self-center min-w-7"
             />
           </div>
-          <A
-            href={`/post/${encodeURIComponent(props.post.ap_id)}`}
-            class="block"
-          >
-            <PostContent
-              content={props.post.content}
-              summary={props.post.summary}
-              class="text-[15px] text-neutral-200 mt-1"
-            />
-          </A>
+          <PostPreviewBody post={props.post} class="mt-1" />
           <Show
             when={props.post.attachments && props.post.attachments.length > 0}
           >
