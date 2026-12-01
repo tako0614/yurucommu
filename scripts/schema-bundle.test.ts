@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -10,7 +20,9 @@ import {
   CORE_PACKAGE_NAME,
   buildSchemaBundle,
   generateSchemaBundle,
+  readCheckedSchemaBundle,
   readSchemaBundleProvenance,
+  serializeSchemaBundle,
   TAKOFORM_MIGRATION_OVERRIDES,
 } from "./generate-schema-bundle";
 
@@ -204,5 +216,46 @@ describe("Takosumi relational schema bundle", () => {
       await generateSchemaBundle(repositoryRoot),
     );
     expect(await buildSchemaBundle(repositoryRoot)).toEqual(bundle);
+    expect(await readCheckedSchemaBundle(repositoryRoot)).toEqual(bundle);
+  });
+
+  test("refuses a valid bundle missing a migration in the locked core package", async () => {
+    const root = await mkdtemp(join(tmpdir(), "yurucommu-schema-provenance-"));
+    try {
+      const installed = join("node_modules", ...CORE_PACKAGE_NAME.split("/"));
+      const inputs = [
+        "package.json",
+        "bun.lock",
+        join(installed, "package.json"),
+        ...Object.values(TAKOFORM_MIGRATION_OVERRIDES).map(
+          ({ relativePath }) => relativePath,
+        ),
+      ];
+      await Promise.all(
+        inputs.map(async (input) => {
+          const target = join(root, input);
+          await mkdir(dirname(target), { recursive: true });
+          await copyFile(join(repositoryRoot, input), target);
+        }),
+      );
+      await cp(
+        join(repositoryRoot, installed, "migrations"),
+        join(root, installed, "migrations"),
+        { recursive: true },
+      );
+      const stale = serializeSchemaBundle({
+        ...bundle,
+        entries: bundle.entries.slice(0, -1),
+      });
+      const target = join(root, BUNDLE_RELATIVE_PATH);
+      await writeFile(target, stale);
+
+      await expect(readCheckedSchemaBundle(root)).rejects.toThrow(
+        "schema-bundle.json is stale; run bun run generate:schema-bundle",
+      );
+      expect(await readFile(target, "utf8")).toBe(stale);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

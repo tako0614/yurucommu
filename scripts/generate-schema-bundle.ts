@@ -265,27 +265,38 @@ export async function generateSchemaBundle(
   return serializeSchemaBundle(await buildSchemaBundle(repositoryRoot));
 }
 
+export async function readCheckedSchemaBundle(
+  repositoryRoot = REPOSITORY_ROOT,
+): Promise<SchemaBundle> {
+  const expected = await buildSchemaBundle(repositoryRoot);
+  const actual = await readFile(
+    join(repositoryRoot, BUNDLE_RELATIVE_PATH),
+    "utf8",
+  );
+  if (actual !== serializeSchemaBundle(expected)) {
+    throw new Error(
+      BUNDLE_RELATIVE_PATH + " is stale; run bun run generate:schema-bundle",
+    );
+  }
+  return expected;
+}
+
 async function writeOrCheckBundle(checkOnly: boolean): Promise<void> {
+  if (checkOnly) {
+    await readCheckedSchemaBundle();
+    console.log(BUNDLE_RELATIVE_PATH + " is up to date");
+    return;
+  }
+
   const expected = await generateSchemaBundle(REPOSITORY_ROOT);
   const bundlePath = join(REPOSITORY_ROOT, BUNDLE_RELATIVE_PATH);
   let actual: string | undefined;
   try {
     actual = await readFile(bundlePath, "utf8");
   } catch (error) {
-    if (!checkOnly && (error as NodeJS.ErrnoException).code === "ENOENT") {
-      actual = undefined;
-    } else {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw error;
     }
-  }
-  if (checkOnly) {
-    if (actual !== expected) {
-      throw new Error(
-        BUNDLE_RELATIVE_PATH + " is stale; run bun run generate:schema-bundle",
-      );
-    }
-    console.log(BUNDLE_RELATIVE_PATH + " is up to date");
-    return;
   }
   if (actual !== expected) {
     await writeFile(bundlePath, expected, "utf8");

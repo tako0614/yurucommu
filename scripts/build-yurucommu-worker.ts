@@ -7,7 +7,8 @@ import {
   readActorCandidateCoreInput,
   stageActorCandidateCore,
 } from "./actor-candidate-core.ts";
-import { readBundledD1Migrations } from "./bundled-d1-migrations.ts";
+import { bundledMigrationsFromSchemaBundle } from "./bundled-d1-migrations.ts";
+import { readCheckedSchemaBundle } from "./generate-schema-bundle.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
 import { TAKOFORM_V2_WORKER_PATH } from "./yurucommu-worker-output.ts";
 
@@ -186,11 +187,13 @@ ${actorExports}`;
 
 export async function main(takoformV2 = false): Promise<void> {
   resolveWorkerEntryProfile();
+  const migrations = bundledMigrationsFromSchemaBundle(
+    await readCheckedSchemaBundle(),
+  );
   const clientDir = takoformV2 ? takoformV2ClientDir : distDir;
   const entryFile = takoformV2 ? takoformV2EntryFile : tempEntryFile;
   const workerFile = takoformV2 ? TAKOFORM_V2_WORKER_PATH : outputFile;
   if (takoformV2) await rm(workerFile, { force: true });
-  const migrations = await readBundledD1Migrations();
   await run([
     "bun",
     "run",
