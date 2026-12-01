@@ -9,6 +9,7 @@ import {
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
+import { settleSearchWhenReady } from "./searchSettlement.ts";
 
 // These locks only prevent a duplicate local send while the original request
 // is pending. They are scoped to the Provider and do not represent a receipt.
@@ -120,52 +121,12 @@ export function beginSearchLike(
   }
 }
 
-// A response can arrive during a connection check. Keep its original lock and
-// outcome until the check finishes, or discard it if its identity scope changes.
 export function settleSearchLikeWhenReady(
   store: SearchLikeStore,
   sameScope: () => boolean,
   deliver: () => void,
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stops: (() => void)[] = [];
-    let finished = false;
-    const finish = () => {
-      if (finished) return false;
-      finished = true;
-      for (const stop of stops) stop();
-      return true;
-    };
-    const inspect = () => {
-      if (finished) return;
-      if (!sameScope()) {
-        if (finish()) resolve();
-        return;
-      }
-      if (store.get(instancesLoadingAtom)) return;
-      if (!finish()) return;
-      try {
-        deliver();
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    };
-    try {
-      if (store.get(instancesLoadingAtom)) {
-        const subscribe = (stop: () => void) => {
-          if (finished) stop();
-          else stops.push(stop);
-        };
-        subscribe(store.sub(instancesLoadingAtom, inspect));
-        subscribe(store.sub(searchLikeScopeAtom, inspect));
-        subscribe(store.sub(logoutBusyAtom, inspect));
-      }
-      inspect();
-    } catch (error) {
-      if (finish()) reject(error);
-    }
-  });
+  return settleSearchWhenReady(store, searchLikeScopeAtom, sameScope, deliver);
 }
 
 export function endSearchLike(
