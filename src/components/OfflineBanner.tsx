@@ -11,8 +11,8 @@ import { useI18n } from "../lib/i18n.tsx";
  *
  * Sits just above the BottomNav on mobile (above the composer in an open
  * conversation, where the nav steps aside), clear of the home-indicator inset,
- * and pins to the bottom edge on desktop. Polite live region so screen readers
- * announce the state change without interrupting.
+ * and pins to the bottom edge on desktop. The notice leaves controls behind
+ * it clickable and announces connection changes through a polite live region.
  */
 export function OfflineBanner() {
   const online = useAtomValue(isOnlineAtom);
@@ -31,7 +31,7 @@ export function OfflineBanner() {
               : "bottom-[calc(4rem+env(safe-area-inset-bottom))]"
           } z-[60] flex justify-center px-4 md:bottom-0 md:px-6 md:pb-4`}
         >
-          <div class="pointer-events-auto flex w-full max-w-md flex-col items-center gap-0.5 rounded-xl border border-red-500/40 bg-red-950/90 px-4 py-2 text-center shadow-xl backdrop-blur md:max-w-sm">
+          <div class="flex w-full max-w-md flex-col items-center gap-0.5 rounded-xl border border-red-500/40 bg-red-950/90 px-4 py-2 text-center shadow-xl backdrop-blur md:max-w-sm">
             <span class="text-sm font-medium text-red-100">
               {t("app.offline")}
             </span>
