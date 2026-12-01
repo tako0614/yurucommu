@@ -25,7 +25,7 @@ Bun.plugin({
   },
 });
 
-const settlement = await import("../src/pages/searchLikeFollowRegistry.ts");
+const settlement = await import("../src/pages/searchSettlement.ts");
 const registry = await import("../src/pages/searchCommunityJoinRegistry.ts");
 const actions = await import("../src/pages/searchCommunityJoinActions.ts");
 const begin = (store, id, _kind, name, label) =>
@@ -220,8 +220,9 @@ const held = begin(loading, "group-a", "join", "alpha");
 loading.set(auth.instancesLoadingAtom, true);
 check("loading refuses a new join", !begin(loading, "group-b", "join", "beta"));
 let delivered = 0;
-const pending = settlement.settleSearchLikeWhenReady(
+const pending = settlement.settleSearchWhenReady(
   loading,
+  registry.searchJoinScopeAtom,
   held.sameScope,
   () => delivered++,
 );
@@ -237,8 +238,9 @@ registry.endSearchCommunityJoin(loading, held);
 const stale = begin(loading, "group-c", "join", "gamma");
 loading.set(auth.instancesLoadingAtom, true);
 let staleDelivered = 0;
-const stalePending = settlement.settleSearchLikeWhenReady(
+const stalePending = settlement.settleSearchWhenReady(
   loading,
+  registry.searchJoinScopeAtom,
   stale.sameScope,
   () => staleDelivered++,
 );
@@ -291,6 +293,14 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
   store.set(registry.searchJoinScopeReadAtom, token);
   const oldRows = [{ ap_id: "original-scope-sentinel" }];
   store.set(scope.scopeCommunitiesAtom, oldRows);
+  const watchedAtoms = [];
+  if (waitForSelection) {
+    const subscribe = store.sub;
+    store.sub = (atom, listener) => {
+      watchedAtoms.push(atom);
+      return subscribe(atom, listener);
+    };
+  }
   let toastList = [];
   let resolveRead;
   let rejectRead;
@@ -315,7 +325,6 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
       toastList = typeof update === "function" ? update(toastList) : update;
     },
     isMounted: () => true,
-    settleWhenReady: settlement.settleSearchLikeWhenReady,
   }).refreshCurrentJoinScopes;
   const pendingRead = callback(token, attempt.sameScope, {
     label: "Original",
@@ -334,7 +343,8 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
       }),
     );
   if (waitForSelection) {
-    for (let i = 0; i < 8; i++) await Promise.resolve();
+    for (let i = 0; i < 30 && watchedAtoms.length < 3; i++)
+      await Promise.resolve();
     readOrigin = "http://read-two.local";
     store.set(auth.instancesLoadingAtom, false);
   }
@@ -344,6 +354,7 @@ async function readScenario({ change, reject, loading: waitForSelection }) {
     postScopeCurrent: attempt.sameScope(),
     oldRowsPreserved: store.get(scope.scopeCommunitiesAtom) === oldRows,
     toasts: toastList.length,
+    watchedAtoms,
   };
   registry.endSearchCommunityJoin(store, attempt);
   return result;
@@ -369,6 +380,13 @@ try {
     staleFailed.oldRowsPreserved && staleFailed.toasts === 0,
   );
   const delayed = await readScenario({ change: true, loading: true });
+  check(
+    "waiting join reads watch loading, their own scope, and logout in order",
+    delayed.watchedAtoms.length === 3 &&
+      delayed.watchedAtoms[0] === auth.instancesLoadingAtom &&
+      delayed.watchedAtoms[1] === registry.searchJoinScopeAtom &&
+      delayed.watchedAtoms[2] === auth.logoutBusyAtom,
+  );
   check(
     "GET change during connection selection cannot publish the old list",
     delayed.oldRowsPreserved,

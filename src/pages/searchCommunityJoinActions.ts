@@ -19,17 +19,14 @@ import {
   endSearchCommunityJoin,
   rememberSearchJoinReceipt,
   searchJoinKey,
+  searchJoinScopeAtom,
   searchJoinScopeReadAtom,
   type SearchJoinReceipt,
 } from "./searchCommunityJoinRegistry.ts";
+import { settleSearchWhenReady } from "./searchSettlement.ts";
 import type { useSearchCommunityDiscovery } from "./useSearchCommunityDiscovery.ts";
 
 type SearchJoinStore = ReturnType<typeof useStore>;
-type SettleWhenReady = (
-  store: SearchJoinStore,
-  sameScope: () => boolean,
-  deliver: () => void,
-) => Promise<void>;
 
 type SearchCommunityJoinActionsOptions = {
   store: SearchJoinStore;
@@ -40,7 +37,6 @@ type SearchCommunityJoinActionsOptions = {
   t: ReturnType<typeof useI18n>["t"];
   setToasts: ToastWriter;
   isMounted: () => boolean;
-  settleWhenReady: SettleWhenReady;
 };
 
 // Use the existing API transport and endpoint, but do not turn an unknown 2xx
@@ -82,13 +78,14 @@ export function createSearchCommunityJoinActions({
   t,
   setToasts,
   isMounted,
-  settleWhenReady,
 }: SearchCommunityJoinActionsOptions) {
   const [checkingJoinStatus, setCheckingJoinStatus] = createSignal<
     ReadonlySet<string>
   >(new Set());
   const label = (community: CommunityDetail) =>
     community.display_name || community.name;
+  const settleWhenReady = (sameScope: () => boolean, deliver: () => void) =>
+    settleSearchWhenReady(store, searchJoinScopeAtom, sameScope, deliver);
 
   const refreshCurrentJoinScopes = async (
     token: symbol,
@@ -114,12 +111,12 @@ export function createSearchCommunityJoinActions({
       };
       if (!sameReadScope()) return;
       const list = await fetchCommunities();
-      await settleWhenReady(store, sameReadScope, () => {
+      await settleWhenReady(sameReadScope, () => {
         if (token === store.get(searchJoinScopeReadAtom))
           store.set(scopeCommunitiesAtom, list);
       });
     } catch (error) {
-      await settleWhenReady(store, sameReadScope, () => {
+      await settleWhenReady(sameReadScope, () => {
         if (token !== store.get(searchJoinScopeReadAtom)) return;
         console.error("Failed to refresh scope communities:", error);
         pushToast(
@@ -160,7 +157,7 @@ export function createSearchCommunityJoinActions({
       };
       if (!sameReadScope() || store.get(instancesLoadingAtom)) return;
       const original = await fetchCommunity(receipt.id);
-      await settleWhenReady(store, sameReadScope, () => {
+      await settleWhenReady(sameReadScope, () => {
         if (!isMounted() || !currentSearchJoinReceipt(store, receipt)) return;
         if (original.ap_id !== receipt.id)
           throw new Error("Unexpected original community");
@@ -175,7 +172,7 @@ export function createSearchCommunityJoinActions({
         );
       });
     } catch {
-      await settleWhenReady(store, sameReadScope, () => {
+      await settleWhenReady(sameReadScope, () => {
         if (!isMounted() || !currentSearchJoinReceipt(store, receipt)) return;
         pushToast(
           setToasts,
@@ -229,7 +226,7 @@ export function createSearchCommunityJoinActions({
         (error: unknown) => ({ error }) as const,
       );
       let refreshJoinedScopes: symbol | null = null;
-      await settleWhenReady(store, attempt.sameScope, () => {
+      await settleWhenReady(attempt.sameScope, () => {
         if ("error" in outcome) {
           const rejected = classifyWriteFailure(outcome.error) === "rejected";
           if (!rejected)

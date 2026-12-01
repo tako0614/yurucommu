@@ -11,10 +11,7 @@ import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { CommunityDetail, fetchTrendingHashtags } from "../lib/api.ts";
-import {
-  searchLikeScopeAtom,
-  settleSearchLikeWhenReady,
-} from "./searchLikeFollowRegistry.ts";
+import { searchLikeScopeAtom } from "./searchLikeFollowRegistry.ts";
 import {
   hasOtherSearchJoinWithName,
   missingSearchJoinOriginals,
@@ -209,7 +206,6 @@ export function SearchPage() {
     t,
     setToasts,
     isMounted: () => mounted,
-    settleWhenReady: settleSearchLikeWhenReady,
   });
   const [trendingHashtags, setTrendingHashtags] = createSignal<
     { tag: string; count: number }[]
