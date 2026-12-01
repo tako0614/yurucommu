@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import type { Actor } from "../types/index.ts";
+import { claimTakosumiOidcAutoStart } from "../lib/auth-config.ts";
 import {
   clearYurucommuFrontendPlugin,
   setYurucommuFrontendPlugins,
@@ -36,6 +37,7 @@ const {
   checkAuthAtom,
   completeSetupAtom,
   hostedUserAtom,
+  loginErrorAtom,
   logoutAtom,
   logoutBusyAtom,
   logoutErrorAtom,
@@ -113,6 +115,43 @@ afterAll(() => {
   for (const [key, descriptor] of originals) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
+  }
+});
+
+test("a callback failure keeps the next sign-in manual even in a fresh tab", async () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const replacements: string[] = [];
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      location: {
+        pathname: "/",
+        search: "?error=temporarily_unavailable&keep=1",
+        hash: "#section",
+      },
+      history: {
+        replaceState: (_state: unknown, _unused: string, path: string) =>
+          replacements.push(path),
+      },
+    },
+  });
+  try {
+    const counts = installFetch(
+      async () => {
+        throw new Error("unexpected logout");
+      },
+      async () => new Response(null, { status: 401 }),
+    );
+    const store = createStore();
+    await store.set(checkAuthAtom);
+    expect(store.get(loginErrorAtom)).toBeTruthy();
+    expect(replacements).toEqual(["/?keep=1#section"]);
+    expect(claimTakosumiOidcAutoStart()).toBe(false);
+    expect(counts).toEqual({ auth: 1, logout: 0 });
+  } finally {
+    if (previousWindow)
+      Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
   }
 });
 

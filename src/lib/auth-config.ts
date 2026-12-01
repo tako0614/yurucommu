@@ -51,7 +51,7 @@ export function claimTakosumiOidcAutoStart(
   }
 }
 
-/** Arms the breaker so an explicit sign-out lands on the login screen. */
+/** Keeps sign-in manual after an explicit sign-out or a failed callback. */
 export function suppressTakosumiOidcAutoStart(
   storage: Storage | undefined = sessionStorageOrUndefined(),
 ): void {
