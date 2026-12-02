@@ -74,19 +74,6 @@ export function useTimelineState() {
   const [feedTab, setFeedTab] = useAtom(homeFeedTabAtom);
   const activeTab = (): HomeFeedTab => (scopeQuery() ? "all" : feedTab());
 
-  // Tab-dispatched views over the two feeds. Every consumer below (list,
-  // skeleton, sentinel, retry) reads these so the markup stays tab-agnostic.
-  const posts = () =>
-    activeTab() === "following" ? followingPosts() : allPosts();
-  const loading = () =>
-    activeTab() === "following" ? followingLoading() : allLoading();
-  const loadingMore = () =>
-    activeTab() === "following" ? followingLoadingMore() : allLoadingMore();
-  const hasMore = () =>
-    activeTab() === "following" ? followingHasMore() : allHasMore();
-  const loadError = () =>
-    activeTab() === "following" ? followingLoadError() : allLoadError();
-
   // Story state
   const actorStories = useAtomValue(actorStoriesAtom);
   const setActorStories = useSetAtom(actorStoriesAtom);
@@ -109,12 +96,30 @@ export function useTimelineState() {
   const loadStories = useSetAtom(loadStoriesAtom);
   const hydrateScope = useSetAtom(hydrateScopeAtom);
 
-  // Tab-dispatched actions: the sentinel/load-more button and the inline
-  // retry drive whichever feed the active tab shows.
-  const reload = () =>
-    activeTab() === "following" ? loadFollowing() : loadTimeline();
-  const loadMore = () =>
-    activeTab() === "following" ? loadMoreFollowing() : loadMoreAll();
+  const feeds = {
+    all: {
+      posts: allPosts,
+      loading: allLoading,
+      loadingMore: allLoadingMore,
+      hasMore: allHasMore,
+      loadError: allLoadError,
+      reload: loadTimeline,
+      loadMore: loadMoreAll,
+    },
+    following: {
+      posts: followingPosts,
+      loading: followingLoading,
+      loadingMore: followingLoadingMore,
+      hasMore: followingHasMore,
+      loadError: followingLoadError,
+      reload: loadFollowing,
+      loadMore: loadMoreFollowing,
+    },
+  };
+  const feedFor = (tab: HomeFeedTab) =>
+    tab === "following" ? feeds.following : feeds.all;
+  const activeFeed = () => feedFor(activeTab());
+  const loadMore = () => activeFeed().loadMore();
 
   // New-posts indicator
   const pendingNewPosts = useAtomValue(pendingNewPostsAtom);
@@ -143,8 +148,7 @@ export function useTimelineState() {
       // The saved position belonged to pages this reload discards.
       saveScrollFor(tab, 0);
       if (scrollContainerRef) scrollContainerRef.scrollTop = 0;
-      if (tab === "following") void loadFollowing();
-      else void loadTimeline();
+      void feedFor(tab).reload();
     }
   };
 
@@ -176,10 +180,8 @@ export function useTimelineState() {
           if (scrollContainerRef) scrollContainerRef.scrollTop = offset;
         });
       }
-    } else if (tab === "following") {
-      loadFollowing();
     } else {
-      loadTimeline();
+      feedFor(tab).reload();
     }
     loadStories();
   });
@@ -211,7 +213,7 @@ export function useTimelineState() {
         // The saved reading position belongs to the PREVIOUS scope's feed; a
         // later re-mount must not restore it into this one.
         saveScrollFor("all", 0);
-        loadTimeline();
+        feeds.all.reload();
         // The StoryBar is scope-filtered too (loadStoriesAtom reads the same
         // scope): clear the stale group list and show the skeleton while the
         // new scope's stories load so the bar never flashes the prior scope.
@@ -407,12 +409,12 @@ export function useTimelineState() {
     set loadMoreSentinelRef(el: HTMLDivElement) {
       setLoadMoreSentinel(el ?? null);
     },
-    posts,
-    loading,
-    loadingMore,
-    hasMore,
-    loadError,
-    reload,
+    posts: () => activeFeed().posts(),
+    loading: () => activeFeed().loading(),
+    loadingMore: () => activeFeed().loadingMore(),
+    hasMore: () => activeFeed().hasMore(),
+    loadError: () => activeFeed().loadError(),
+    reload: () => activeFeed().reload(),
     loadMore,
     feedTab: activeTab,
     setFeedTab: handleTabChange,
