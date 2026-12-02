@@ -147,6 +147,21 @@ export function beginBookmarkMutation(
   return mutation;
 }
 
+function matchesBookmarkReadScope(
+  read: BookmarkRead,
+  mutation: BookmarkMutation,
+): boolean {
+  return (
+    read.actorApId === mutation.actorApId &&
+    read.actorIdentityVersion === mutation.actorIdentityVersion &&
+    read.hostedIdentityVersion === mutation.hostedIdentityVersion &&
+    read.epoch === mutation.epoch &&
+    read.instanceId === mutation.instanceId &&
+    read.instanceMarker === mutation.instanceMarker &&
+    read.hostedUserId === mutation.hostedUserId
+  );
+}
+
 export function bindBookmarkReadMutation(
   get: Getter,
   set: Setter,
@@ -155,17 +170,7 @@ export function bindBookmarkReadMutation(
 ): void {
   const windows = get(windowsAtom);
   const window = windows.get(read.ticket);
-  if (
-    !window ||
-    window.actorApId !== mutation.actorApId ||
-    window.actorIdentityVersion !== mutation.actorIdentityVersion ||
-    window.hostedIdentityVersion !== mutation.hostedIdentityVersion ||
-    window.epoch !== mutation.epoch ||
-    window.instanceId !== mutation.instanceId ||
-    window.instanceMarker !== mutation.instanceMarker ||
-    window.hostedUserId !== mutation.hostedUserId
-  )
-    return;
+  if (!window || !matchesBookmarkReadScope(window, mutation)) return;
   set(windowsAtom, new Map(windows).set(read.ticket, { ...window, mutation }));
 }
 
@@ -319,74 +324,36 @@ export function reconcileBookmarkRead(
 
 export const acknowledgeBookmarkReadAtom = atom(
   null,
-  (
-    get,
-    set,
-    change: {
-      actorApId: string;
-      apId: string;
-      bookmarked: boolean;
-      sequence?: number;
-      actorIdentityVersion?: number;
-      hostedIdentityVersion?: number;
-      epoch?: number;
-      instanceId?: string | null;
-      hostedUserId?: string | null;
-      instanceMarker?: object;
-    },
-  ): boolean => {
-    if (get(logoutBusyAtom) || get(actorAtom)?.ap_id !== change.actorApId)
+  (get, set, mutation: BookmarkMutation): boolean => {
+    if (get(logoutBusyAtom) || get(actorAtom)?.ap_id !== mutation.actorApId)
       return false;
+    // Sample the instance marker before checking the remaining identity fields.
     const currentMarker = get(selectedInstanceMarkerAtom);
     if (
-      (change.actorIdentityVersion !== undefined &&
-        change.actorIdentityVersion !==
-          get(observedActorIdentityVersionAtom)) ||
-      (change.hostedIdentityVersion !== undefined &&
-        change.hostedIdentityVersion !==
-          get(observedHostedIdentityVersionAtom)) ||
-      (change.epoch !== undefined &&
-        change.epoch !== get(authSessionEpochAtom)) ||
-      (change.instanceId !== undefined &&
-        change.instanceId !== get(selectedInstanceIdAtom)) ||
-      (change.hostedUserId !== undefined &&
-        change.hostedUserId !== (get(hostedUserAtom)?.id ?? null)) ||
-      (change.instanceMarker !== undefined &&
-        change.instanceMarker !== currentMarker)
+      mutation.actorIdentityVersion !== get(observedActorIdentityVersionAtom) ||
+      mutation.hostedIdentityVersion !==
+        get(observedHostedIdentityVersionAtom) ||
+      mutation.epoch !== get(authSessionEpochAtom) ||
+      mutation.instanceId !== get(selectedInstanceIdAtom) ||
+      mutation.hostedUserId !== (get(hostedUserAtom)?.id ?? null) ||
+      mutation.instanceMarker !== currentMarker
     )
       return false;
     const next = new Map(get(windowsAtom));
-    const instanceMarker = change.instanceMarker ?? currentMarker;
     for (const [ticket, window] of next) {
-      if (
-        window.actorApId !== change.actorApId ||
-        window.actorIdentityVersion !==
-          (change.actorIdentityVersion ??
-            get(observedActorIdentityVersionAtom)) ||
-        window.hostedIdentityVersion !==
-          (change.hostedIdentityVersion ??
-            get(observedHostedIdentityVersionAtom)) ||
-        window.epoch !== (change.epoch ?? get(authSessionEpochAtom)) ||
-        window.instanceId !==
-          (change.instanceId ?? get(selectedInstanceIdAtom)) ||
-        window.instanceMarker !== instanceMarker ||
-        window.hostedUserId !==
-          (change.hostedUserId ?? get(hostedUserAtom)?.id ?? null)
-      )
-        continue;
+      if (!matchesBookmarkReadScope(window, mutation)) continue;
       // An older success is a rollback baseline, not a later success that can
       // suppress a newer optimistic operation's failure rollback.
       if (
-        window.mutation?.apId === change.apId &&
-        change.sequence !== undefined &&
-        change.sequence < window.mutation.sequence
+        window.mutation?.apId === mutation.apId &&
+        mutation.sequence < window.mutation.sequence
       )
         continue;
       next.set(ticket, {
         ...window,
         confirmed: new Map(window.confirmed).set(
-          change.apId,
-          change.bookmarked,
+          mutation.apId,
+          mutation.bookmarked,
         ),
       });
     }
