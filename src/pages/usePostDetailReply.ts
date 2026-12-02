@@ -33,8 +33,7 @@ type PostDetailStore = ReturnType<typeof useStore>;
 
 type ReplyProjection = {
   isVisible: (sameScope: () => boolean) => boolean;
-  acknowledgeFeed: () => void;
-  appendReply: (reply: Post) => void;
+  applyAcknowledgement: (reply: Post, sameScope: () => boolean) => boolean;
 };
 
 type PostDetailReplyOptions = {
@@ -242,12 +241,10 @@ export function usePostDetailReply({
         target.ap_id,
         submittedDraft,
       );
-      projection.acknowledgeFeed();
-      if (!samePage()) {
+      if (!projection.applyAcknowledgement(newReply, sameScope)) {
         pushToast(setToasts, t("feedback.postCreated"), { kind: "success" });
         return;
       }
-      projection.appendReply(newReply);
       if (
         clearedDraft ||
         (!submittedDraft && replyDraftRevision === draftRevision)

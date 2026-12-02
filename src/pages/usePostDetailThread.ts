@@ -199,15 +199,19 @@ export function usePostDetailThread({
 
   const captureReplyProjection = (target: Post) => {
     const { isCurrent, feedPostAtLoad } = captureLoad();
+    const isVisible = (sameScope: () => boolean) =>
+      isMounted() &&
+      sameScope() &&
+      isCurrent() &&
+      post()?.ap_id === target.ap_id;
     return {
       feedPostAtLoad,
-      isVisible: (sameScope: () => boolean) =>
-        isMounted() &&
-        sameScope() &&
-        isCurrent() &&
-        post()?.ap_id === target.ap_id,
-      appendReply: (newReply: Post) => {
-        if (replies().some((reply) => reply.ap_id === newReply.ap_id)) return;
+      isVisible,
+      appendIfVisible: (newReply: Post, sameScope: () => boolean) => {
+        if (!isVisible(sameScope)) return false;
+        // An existing row still counts as a visible acknowledgement.
+        if (replies().some((reply) => reply.ap_id === newReply.ap_id))
+          return true;
         setReplies((prev) => [...prev, newReply]);
         setPost((prev) =>
           prev
@@ -220,6 +224,7 @@ export function usePostDetailThread({
               }
             : null,
         );
+        return true;
       },
     };
   };
