@@ -8,13 +8,17 @@ import {
 import { acknowledgeFeedEditAtom } from "../../atoms/feed-cache.ts";
 import { observedIdentityMarkerAtom } from "../../atoms/identity-scoped-state.ts";
 import { pushToast, type ToastWriter } from "../../atoms/toast.ts";
-import { apiPatch, assertOk } from "../../lib/api.ts";
+import {
+  apiPatch,
+  assertOk,
+  projectPostEditAcknowledgement,
+  type PostEdit,
+  type PostEditResponse,
+  type PostEditResult,
+} from "../../lib/api.ts";
 import { captureConnectionEndpoints } from "../../lib/connection-endpoints.ts";
 import type { Translate } from "../../lib/i18n.tsx";
 import type { Post } from "../../types/index.ts";
-
-type PostEdit = Pick<Post, "content" | "summary">;
-type PostEditResult = Pick<Post, "content" | "summary" | "edited_at">;
 
 export function usePostEditor(
   t: Translate,
@@ -46,18 +50,11 @@ export function usePostEditor(
       sameEndpoint();
     setSavingEdit(true);
     try {
-      // The SDK's editPost projection drops updated_at from the PATCH reply.
       const response = await apiPatch(path, data);
       await assertOk(response, "Failed to edit post");
-      const { post } = (await response.json()) as {
-        post: PostEdit & { updated_at: string };
-      };
+      const { post } = (await response.json()) as PostEditResponse;
       if (!sameSession()) return;
-      const updated = {
-        content: post.content,
-        summary: post.summary,
-        edited_at: post.updated_at,
-      };
+      const updated = projectPostEditAcknowledgement(post);
       acknowledgeFeedEdit(target.ap_id, updated);
       applyEdit?.(target, updated);
       setEditingPost(null);
