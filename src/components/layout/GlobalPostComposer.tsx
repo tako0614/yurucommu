@@ -160,15 +160,20 @@ export function GlobalPostComposer() {
     }
   };
 
-  const handlePost = (): Promise<boolean> => {
+  const handlePost = (): Promise<void> => {
     // The post is yours, addressed to your reach with the chosen visibility —
     // never bound to a community by default.
+    // Keep the settlement turn before closing so queued draft updates land first.
     return doCreatePost({
       content: postContent(),
       summary: postSummary(),
       visibility: postVisibility(),
       community_ap_id: undefined,
-    }).then((ok) => ok || false);
+    })
+      .then(Boolean)
+      .then((canClose) => {
+        if (canClose) doCloseSubmittedPostModal();
+      });
   };
 
   const handleClose = () => {
@@ -197,7 +202,6 @@ export function GlobalPostComposer() {
           submitLabel={t()("posts.post")}
           submittingLabel={t()("posts.posting")}
           onClose={handleClose}
-          onSubmitSuccess={doCloseSubmittedPostModal}
           canEditDraft={canEditDraft()}
           draftRecovery={draftRecovery()}
           onSubmit={handlePost}

@@ -58,12 +58,9 @@ interface TimelinePostModalProps {
   submitLabel: string;
   submittingLabel: string;
   onClose: () => void;
-  onSubmitSuccess: () => void;
   canEditDraft: boolean;
   draftRecovery: DraftRecoveryControls;
-  // True means the acknowledged composition can safely close. A successful
-  // earlier post may leave a newer observed draft open instead.
-  onSubmit: () => Promise<boolean>;
+  onSubmit: () => Promise<void>;
   posting: boolean;
   onFileSelect: (
     event: InputEvent & { currentTarget: HTMLInputElement },
@@ -164,6 +161,10 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
       !props.uploadedMedia.some(requiresReupload) &&
       !overLimit(),
   );
+
+  const requestSubmit = () => {
+    if (canSubmit()) return props.onSubmit();
+  };
 
   // Close request: confirm first when there is unsent content, otherwise close
   // straight away. Used by Escape, the backdrop, and the header close button.
@@ -319,13 +320,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
               </span>
               <button
                 type="button"
-                onClick={async () => {
-                  if (!canSubmit()) return;
-                  const canClose = await props.onSubmit();
-                  if (canClose) {
-                    props.onSubmitSuccess();
-                  }
-                }}
+                onClick={requestSubmit}
                 disabled={!canSubmit()}
                 class="min-h-11 md:min-h-0 px-4 py-1.5 bg-accent disabled:bg-neutral-700 disabled:text-neutral-500 rounded-full font-bold text-sm transition-colors"
               >
@@ -506,10 +501,7 @@ export function TimelinePostModal(props: TimelinePostModalProps) {
                           !isComposingKey(e)
                         ) {
                           e.preventDefault();
-                          if (!canSubmit()) return;
-                          void props.onSubmit().then((canClose) => {
-                            if (canClose) props.onSubmitSuccess();
-                          });
+                          void requestSubmit();
                         }
                       }}
                       placeholder={props.placeholder}
