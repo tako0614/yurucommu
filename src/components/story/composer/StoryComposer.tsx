@@ -23,7 +23,6 @@ import {
 } from "solid-js";
 import { useI18n } from "../../../lib/i18n.tsx";
 import { useDialog } from "../../../lib/useDialog.ts";
-import { isComposingKey } from "../../../lib/ime.ts";
 import { ConfirmSheet } from "../../ConfirmSheet.tsx";
 import {
   CANVAS_HEIGHT,
@@ -640,76 +639,10 @@ export function StoryComposer(props: StoryComposerProps) {
       });
     }
   };
-  const handleCanvasLayerKeyDown = (e: KeyboardEvent, layer: Layer) => {
-    if (
-      postActions.editingLocked() ||
-      isComposingKey(e) ||
-      e.altKey ||
-      e.ctrlKey ||
-      e.metaKey
-    ) {
-      return;
-    }
-    const moveStep = e.shiftKey ? 72 : 24;
-    const scaleUp = e.shiftKey ? 1.15 : 1.08;
-    const rotateStep = e.shiftKey ? 5 : 15;
-    switch (e.key) {
-      case "ArrowLeft":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleMoveLayer(-moveStep, 0, layer.id);
-        return;
-      case "ArrowRight":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleMoveLayer(moveStep, 0, layer.id);
-        return;
-      case "ArrowUp":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleMoveLayer(0, -moveStep, layer.id);
-        return;
-      case "ArrowDown":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleMoveLayer(0, moveStep, layer.id);
-        return;
-      case "+":
-      case "=":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleResizeLayer(scaleUp, layer.id);
-        return;
-      case "-":
-      case "_":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleResizeLayer(1 / scaleUp, layer.id);
-        return;
-      case "]":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleRotateLayer(rotateStep, layer.id);
-        return;
-      case "[":
-        e.preventDefault();
-        e.stopPropagation();
-        layerActions.handleRotateLayer(-rotateStep, layer.id);
-        return;
-      case "Enter":
-        if (layer.type === "text") {
-          e.preventDefault();
-          e.stopPropagation();
-          textEditor.handleEditText(layer.id);
-        }
-        return;
-      case "Delete":
-      case "Backspace":
-        e.preventDefault();
-        e.stopPropagation();
-        deleteCanvasLayerAndFocus(layer.id);
-        return;
-    }
+  const layerKeyboard = {
+    editingLocked: () => postActions.editingLocked(),
+    editText: (id: string) => textEditor.handleEditText(id),
+    deleteLayer: deleteCanvasLayerAndFocus,
   };
   // canPost / isCanvasEmpty read the (non-reactive) layer array, so they take a
   // dependency on renderKey() — which bumps on every canvas mutation — to stay
@@ -859,7 +792,11 @@ export function StoryComposer(props: StoryComposerProps) {
                               selectLayer(id);
                             }}
                             onKeyDown={(e) =>
-                              handleCanvasLayerKeyDown(e, current())
+                              layerActions.handleLayerKeyDown(
+                                e,
+                                current(),
+                                layerKeyboard,
+                              )
                             }
                           />
                           <Show when={isSelected()}>
