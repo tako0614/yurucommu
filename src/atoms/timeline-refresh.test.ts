@@ -70,6 +70,7 @@ function deferred<T>() {
 async function fixture(kind: "unified" | "following") {
   ensureBrowserGlobals();
   const a = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { toastsAtom } = await import("./toast.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
   const lane =
@@ -77,23 +78,23 @@ async function fixture(kind: "unified" | "following") {
       ? {
           full: a.loadTimelineAtom,
           more: a.loadMoreTimelineAtom,
-          posts: a.timelinePostsAtom,
-          cursor: a.timelineCursorAtom,
-          hasMore: a.timelineHasMoreAtom,
-          loadingMore: a.timelineLoadingMoreAtom,
-          loadedAt: a.timelineLoadedAtAtom,
-          error: a.timelineLoadErrorAtom,
+          posts: cache.timelinePostsAtom,
+          cursor: cache.timelineCursorAtom,
+          hasMore: cache.timelineHasMoreAtom,
+          loadingMore: cache.timelineLoadingMoreAtom,
+          loadedAt: cache.timelineLoadedAtAtom,
+          error: cache.timelineLoadErrorAtom,
           path: "/api/timeline",
         }
       : {
           full: a.loadFollowingTimelineAtom,
           more: a.loadMoreFollowingTimelineAtom,
-          posts: a.followingPostsAtom,
-          cursor: a.followingCursorAtom,
-          hasMore: a.followingHasMoreAtom,
-          loadingMore: a.followingLoadingMoreAtom,
-          loadedAt: a.followingLoadedAtAtom,
-          error: a.followingLoadErrorAtom,
+          posts: cache.followingPostsAtom,
+          cursor: cache.followingCursorAtom,
+          hasMore: cache.followingHasMoreAtom,
+          loadingMore: cache.followingLoadingMoreAtom,
+          loadedAt: cache.followingLoadedAtAtom,
+          error: cache.followingLoadErrorAtom,
           path: "/api/timeline/following",
         };
   const requests: Array<ReturnType<typeof deferred<Response>> & { url: URL }> =

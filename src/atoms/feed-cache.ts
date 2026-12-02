@@ -267,6 +267,51 @@ type HeadWindow = {
 export const timelineHeadWindowAtom = atom<HeadWindow | null>(null);
 export const followingHeadWindowAtom = atom<HeadWindow | null>(null);
 
+export const homeFeedCache = {
+  all: {
+    postsAtom: timelinePostsAtom,
+    loadingAtom: timelineLoadingAtom,
+    loadingMoreAtom: timelineLoadingMoreAtom,
+    hasMoreAtom: timelineHasMoreAtom,
+    cursorAtom: timelineCursorAtom,
+    loadedAtAtom: timelineLoadedAtAtom,
+    scrollTopAtom: timelineScrollTopAtom,
+    loadErrorAtom: timelineLoadErrorAtom,
+    headWindowAtom: timelineHeadWindowAtom,
+  },
+  following: {
+    postsAtom: followingPostsAtom,
+    loadingAtom: followingLoadingAtom,
+    loadingMoreAtom: followingLoadingMoreAtom,
+    hasMoreAtom: followingHasMoreAtom,
+    cursorAtom: followingCursorAtom,
+    loadedAtAtom: followingLoadedAtAtom,
+    scrollTopAtom: followingScrollTopAtom,
+    loadErrorAtom: followingLoadErrorAtom,
+    headWindowAtom: followingHeadWindowAtom,
+  },
+} as const;
+
+export type HomeFeedTab = keyof typeof homeFeedCache;
+
+// Read the clock when Home opens or switches tabs. An empty, pageable feed
+// still has a cache window to resume, and a saved offset of zero is valid.
+export function readFeedResumeScroll(
+  get: Getter,
+  tab: HomeFeedTab,
+): number | null {
+  const { postsAtom, loadedAtAtom, hasMoreAtom, cursorAtom, scrollTopAtom } =
+    homeFeedCache[tab];
+  const posts = get(postsAtom);
+  const loadedAt = get(loadedAtAtom);
+  const olderPage = get(hasMoreAtom) && get(cursorAtom) !== null;
+  return (posts.length > 0 || olderPage) &&
+    loadedAt !== null &&
+    Date.now() - loadedAt < 60_000
+    ? get(scrollTopAtom)
+    : null;
+}
+
 function acknowledgeFeedPost(
   get: Getter,
   set: Setter,

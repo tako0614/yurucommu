@@ -111,6 +111,7 @@ async function fixture() {
   });
   let plugin: typeof import("../lib/plugin.ts");
   let timeline: typeof import("./timeline.ts");
+  let cache: typeof import("./feed-cache.ts");
   let postActions: typeof import("./posts.ts");
   let stories: typeof import("./stories.ts");
   let bookmarks: typeof import("./bookmarks.ts");
@@ -120,9 +121,10 @@ async function fixture() {
   try {
     plugin = await import("../lib/plugin.ts");
     plugin.clearYurucommuFrontendPlugin();
-    [timeline, postActions, stories, bookmarks, reads, auth, scope] =
+    [timeline, cache, postActions, stories, bookmarks, reads, auth, scope] =
       await Promise.all([
         import("./timeline.ts"),
+        import("./feed-cache.ts"),
         import("./posts.ts"),
         import("./stories.ts"),
         import("./bookmarks.ts"),
@@ -139,6 +141,7 @@ async function fixture() {
   return {
     store,
     timeline,
+    cache,
     postActions,
     stories,
     bookmarks,
@@ -185,11 +188,11 @@ for (const changed of [true, false]) {
       const first = post("old-owner-feed"),
         following = post("old-owner-following"),
         pending = post("old-owner-pending");
-      h.store.set(h.timeline.timelinePostsAtom, [first]);
-      h.store.set(h.timeline.followingPostsAtom, [following]);
-      h.store.set(h.timeline.pendingNewPostsAtom, [pending]);
-      h.store.set(h.timeline.timelineLoadedAtAtom, 123);
-      h.store.set(h.timeline.followingLoadedAtAtom, 456);
+      h.store.set(h.cache.timelinePostsAtom, [first]);
+      h.store.set(h.cache.followingPostsAtom, [following]);
+      h.store.set(h.cache.pendingNewPostsAtom, [pending]);
+      h.store.set(h.cache.timelineLoadedAtAtom, 123);
+      h.store.set(h.cache.followingLoadedAtAtom, 456);
       const epoch = h.store.get(h.auth.authSessionEpochAtom);
       const check = h.store.set(h.auth.checkAuthAtom);
       work.push(check);
@@ -206,19 +209,19 @@ for (const changed of [true, false]) {
       await check;
       expect(h.store.get(h.auth.actorAtom)?.ap_id).toBe(next.ap_id);
       expect(h.store.get(h.auth.authSessionEpochAtom)).toBe(epoch);
-      expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual(
+      expect(h.store.get(h.cache.timelinePostsAtom)).toEqual(
         changed ? [] : [first],
       );
-      expect(h.store.get(h.timeline.followingPostsAtom)).toEqual(
+      expect(h.store.get(h.cache.followingPostsAtom)).toEqual(
         changed ? [] : [following],
       );
-      expect(h.store.get(h.timeline.pendingNewPostsAtom)).toEqual(
+      expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual(
         changed ? [] : [pending],
       );
-      expect(h.store.get(h.timeline.timelineLoadedAtAtom)).toBe(
+      expect(h.store.get(h.cache.timelineLoadedAtAtom)).toBe(
         changed ? null : 123,
       );
-      expect(h.store.get(h.timeline.followingLoadedAtAtom)).toBe(
+      expect(h.store.get(h.cache.followingLoadedAtAtom)).toBe(
         changed ? null : 456,
       );
     } finally {
@@ -233,8 +236,8 @@ for (const observeB of [true, false]) {
     const work: Promise<unknown>[] = [];
     try {
       const old = post("old-a");
-      h.store.set(h.timeline.timelinePostsAtom, [old]);
-      h.store.set(h.timeline.timelineLoadedAtAtom, 123);
+      h.store.set(h.cache.timelinePostsAtom, [old]);
+      h.store.set(h.cache.timelineLoadedAtAtom, 123);
       const checkB = h.store.set(h.auth.checkAuthAtom);
       work.push(checkB);
       (await h.waitFor(1)).pending.resolve(
@@ -243,14 +246,13 @@ for (const observeB of [true, false]) {
         }),
       );
       await checkB;
-      if (observeB)
-        expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([]);
+      if (observeB) expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
       const checkA = h.store.set(h.auth.checkAuthAtom);
       work.push(checkA);
       (await h.waitFor(2)).pending.resolve(Response.json({ actor: actor() }));
       await checkA;
-      expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([]);
-      expect(h.store.get(h.timeline.timelineLoadedAtAtom)).toBeNull();
+      expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
+      expect(h.store.get(h.cache.timelineLoadedAtAtom)).toBeNull();
     } finally {
       await h.cleanup(work);
     }
@@ -324,12 +326,12 @@ test("hosted identity ABA retires cached rows but same-id refresh does not", asy
   try {
     h.store.set(h.auth.hostedUserAtom, { id: "owner-a" });
     const old = post("old-hosted");
-    h.store.set(h.timeline.timelinePostsAtom, [old]);
+    h.store.set(h.cache.timelinePostsAtom, [old]);
     h.store.set(h.auth.hostedUserAtom, { id: "owner-a" });
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([old]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([old]);
     h.store.set(h.auth.hostedUserAtom, { id: "owner-b" });
     h.store.set(h.auth.hostedUserAtom, { id: "owner-a" });
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
   } finally {
     await h.cleanup(work);
   }
@@ -342,13 +344,13 @@ test("identity transition versions are isolated between Jotai stores", async () 
     const other = createStore();
     other.set(h.auth.actorAtom, actor());
     const otherPost = post("other-store");
-    other.set(h.timeline.timelinePostsAtom, [otherPost]);
+    other.set(h.cache.timelinePostsAtom, [otherPost]);
     h.store.set(h.auth.actorAtom, {
       ...actor(),
       ap_id: `${origin}/ap/users/other`,
     });
     h.store.set(h.auth.actorAtom, actor());
-    expect(other.get(h.timeline.timelinePostsAtom)).toEqual([otherPost]);
+    expect(other.get(h.cache.timelinePostsAtom)).toEqual([otherPost]);
     expect(other.get(h.auth.observedActorIdentityVersionAtom)).toBe(1);
   } finally {
     await h.cleanup(work);
@@ -366,12 +368,12 @@ for (const lane of ["unified", "following"] as const) {
           : h.timeline.loadFollowingTimelineAtom;
       const rows =
         lane === "unified"
-          ? h.timeline.timelinePostsAtom
-          : h.timeline.followingPostsAtom;
+          ? h.cache.timelinePostsAtom
+          : h.cache.followingPostsAtom;
       const loadedAt =
         lane === "unified"
-          ? h.timeline.timelineLoadedAtAtom
-          : h.timeline.followingLoadedAtAtom;
+          ? h.cache.timelineLoadedAtAtom
+          : h.cache.followingLoadedAtAtom;
       const pending = h.store.set(load);
       work.push(pending);
       const old = await h.waitFor(1);
@@ -393,8 +395,8 @@ for (const lane of ["unified", "following"] as const) {
       expect(h.store.get(loadedAt)).toBeNull();
       const loading =
         lane === "unified"
-          ? h.timeline.timelineLoadingAtom
-          : h.timeline.followingLoadingAtom;
+          ? h.cache.timelineLoadingAtom
+          : h.cache.followingLoadingAtom;
       expect(h.store.get(loading)).toBe(true);
     } finally {
       await h.cleanup(work);
@@ -407,7 +409,7 @@ test("a held A bookmark ACK cannot affect a new A feed after unobserved A-B-A", 
   const work: Promise<unknown>[] = [];
   try {
     const target = post("bookmark-aba", 10, true);
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const pending = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(pending);
     const old = await h.waitFor(1);
@@ -423,10 +425,10 @@ test("a held A bookmark ACK cannot affect a new A feed after unobserved A-B-A", 
     work.push(checkA);
     (await h.waitFor(3)).pending.resolve(Response.json({ actor: actor() }));
     await checkA;
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     old.pending.resolve(Response.json({ success: true }));
     expect(await pending).toBe(false);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
   } finally {
     await h.cleanup(work);
   }
@@ -444,16 +446,16 @@ for (const lane of ["unified", "following"] as const) {
             : h.timeline.loadFollowingTimelineAtom;
         const rows =
           lane === "unified"
-            ? h.timeline.timelinePostsAtom
-            : h.timeline.followingPostsAtom;
+            ? h.cache.timelinePostsAtom
+            : h.cache.followingPostsAtom;
         const loading =
           lane === "unified"
-            ? h.timeline.timelineLoadingAtom
-            : h.timeline.followingLoadingAtom;
+            ? h.cache.timelineLoadingAtom
+            : h.cache.followingLoadingAtom;
         const error =
           lane === "unified"
-            ? h.timeline.timelineLoadErrorAtom
-            : h.timeline.followingLoadErrorAtom;
+            ? h.cache.timelineLoadErrorAtom
+            : h.cache.followingLoadErrorAtom;
         const old = h.store.set(load);
         work.push(old);
         const oldRequest = await h.waitFor(1);
@@ -497,24 +499,24 @@ for (const lane of ["unified", "following"] as const) {
             : h.timeline.loadMoreFollowingTimelineAtom;
         const rows =
           lane === "unified"
-            ? h.timeline.timelinePostsAtom
-            : h.timeline.followingPostsAtom;
+            ? h.cache.timelinePostsAtom
+            : h.cache.followingPostsAtom;
         const cursor =
           lane === "unified"
-            ? h.timeline.timelineCursorAtom
-            : h.timeline.followingCursorAtom;
+            ? h.cache.timelineCursorAtom
+            : h.cache.followingCursorAtom;
         const hasMore =
           lane === "unified"
-            ? h.timeline.timelineHasMoreAtom
-            : h.timeline.followingHasMoreAtom;
+            ? h.cache.timelineHasMoreAtom
+            : h.cache.followingHasMoreAtom;
         const loading =
           lane === "unified"
-            ? h.timeline.timelineLoadingAtom
-            : h.timeline.followingLoadingAtom;
+            ? h.cache.timelineLoadingAtom
+            : h.cache.followingLoadingAtom;
         const error =
           lane === "unified"
-            ? h.timeline.timelineLoadErrorAtom
-            : h.timeline.followingLoadErrorAtom;
+            ? h.cache.timelineLoadErrorAtom
+            : h.cache.followingLoadErrorAtom;
         h.store.set(rows, [post("old-actor")]);
         h.store.set(cursor, "old-cursor");
         h.store.set(hasMore, true);
@@ -599,14 +601,14 @@ for (const lane of ["unified", "following", "story"] as const) {
         lane === "story"
           ? h.stories.storiesLoadingAtom
           : lane === "unified"
-            ? h.timeline.timelineLoadingAtom
-            : h.timeline.followingLoadingAtom;
+            ? h.cache.timelineLoadingAtom
+            : h.cache.followingLoadingAtom;
       const error =
         lane === "story"
           ? h.stories.storiesErrorAtom
           : lane === "unified"
-            ? h.timeline.timelineLoadErrorAtom
-            : h.timeline.followingLoadErrorAtom;
+            ? h.cache.timelineLoadErrorAtom
+            : h.cache.followingLoadErrorAtom;
       expect(h.store.get(loading)).toBe(false);
       expect(h.store.get(error)).toBeString();
     } finally {

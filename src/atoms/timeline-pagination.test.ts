@@ -64,12 +64,9 @@ function makePost(apId: string, published = "2026-01-01T00:00:00.000Z"): Post {
 // every row, so the feed re-serves page 1 forever and never advances.
 test("loadMoreTimeline paginates with the server cursor, not a post ap_id", async () => {
   ensureLocalStorage();
-  const {
-    loadMoreTimelineAtom,
-    timelineCursorAtom,
-    timelineHasMoreAtom,
-    timelinePostsAtom,
-  } = await import("./timeline.ts");
+  const { loadMoreTimelineAtom } = await import("./timeline.ts");
+  const { timelineCursorAtom, timelineHasMoreAtom, timelinePostsAtom } =
+    await import("./feed-cache.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
 
   const lastApId = "https://example.com/ap/objects/post-1";
@@ -116,12 +113,9 @@ test("loadMoreTimeline paginates with the server cursor, not a post ap_id", asyn
 // so with a bogus/absent cursor previously re-served the head.
 test("loadMoreTimeline is a no-op when there is no server cursor", async () => {
   ensureLocalStorage();
-  const {
-    loadMoreTimelineAtom,
-    timelineCursorAtom,
-    timelineHasMoreAtom,
-    timelinePostsAtom,
-  } = await import("./timeline.ts");
+  const { loadMoreTimelineAtom } = await import("./timeline.ts");
+  const { timelineCursorAtom, timelineHasMoreAtom, timelinePostsAtom } =
+    await import("./feed-cache.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
 
   let calls = 0;
@@ -159,12 +153,9 @@ test("loadMoreTimeline is a no-op when there is no server cursor", async () => {
 // endpoint.
 test("loadMoreFollowingTimeline paginates /api/timeline/following with the server cursor", async () => {
   ensureLocalStorage();
-  const {
-    followingCursorAtom,
-    followingHasMoreAtom,
-    followingPostsAtom,
-    loadMoreFollowingTimelineAtom,
-  } = await import("./timeline.ts");
+  const { loadMoreFollowingTimelineAtom } = await import("./timeline.ts");
+  const { followingCursorAtom, followingHasMoreAtom, followingPostsAtom } =
+    await import("./feed-cache.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
 
   const lastApId = "https://example.com/ap/objects/post-1";
@@ -207,8 +198,9 @@ test("loadMoreFollowingTimeline paginates /api/timeline/following with the serve
 // as a duplicate ap_id.
 test("checkNewPosts stages a boost entry of an already-visible post", async () => {
   ensureLocalStorage();
-  const { checkNewPostsAtom, pendingNewPostsAtom, timelinePostsAtom } =
-    await import("./timeline.ts");
+  const { checkNewPostsAtom } = await import("./timeline.ts");
+  const { pendingNewPostsAtom, timelinePostsAtom } =
+    await import("./feed-cache.ts");
   const { feedItemKey } = await import("../types/index.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
 
@@ -266,12 +258,9 @@ test("checkNewPosts stages a boost entry of an already-visible post", async () =
 // newest-seen watermark gate prevents the misleading "N new" pill.
 test("checkNewPosts ignores an evicted-but-seen head post, stages a genuinely newer one", async () => {
   ensureLocalStorage();
-  const {
-    checkNewPostsAtom,
-    pendingNewPostsAtom,
-    newestSeenKeyAtom,
-    timelinePostsAtom,
-  } = await import("./timeline.ts");
+  const { checkNewPostsAtom } = await import("./timeline.ts");
+  const { pendingNewPostsAtom, newestSeenKeyAtom, timelinePostsAtom } =
+    await import("./feed-cache.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
 
   const seenNew = makePost(
@@ -336,16 +325,15 @@ for (const transition of [
 ] as const) {
   test(`checkNewPosts ignores a superseded head: ${transition}`, async () => {
     ensureLocalStorage();
+    const { applyNewPostsAtom, checkNewPostsAtom, loadTimelineAtom } =
+      await import("./timeline.ts");
     const {
-      applyNewPostsAtom,
-      checkNewPostsAtom,
-      loadTimelineAtom,
       pendingNewPostsAtom,
       timelinePostsAtom,
       timelineCursorAtom,
       timelineHasMoreAtom,
       newestSeenKeyAtom,
-    } = await import("./timeline.ts");
+    } = await import("./feed-cache.ts");
     const { inhabitedScopeAtom } = await import("./scope.ts");
     const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
     const scope = (id: string) => ({
@@ -432,12 +420,9 @@ for (const transition of [
 
 test("reload clears staged head before a changed scope finishes or fails", async () => {
   ensureLocalStorage();
-  const {
-    applyNewPostsAtom,
-    loadTimelineAtom,
-    pendingNewPostsAtom,
-    timelinePostsAtom,
-  } = await import("./timeline.ts");
+  const { applyNewPostsAtom, loadTimelineAtom } = await import("./timeline.ts");
+  const { pendingNewPostsAtom, timelinePostsAtom } =
+    await import("./feed-cache.ts");
   const { inhabitedScopeAtom } = await import("./scope.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
   let reject!: (error: Error) => void;
@@ -480,14 +465,14 @@ test("reload clears staged head before a changed scope finishes or fails", async
 
 test("same-scope concurrent head polls stage each new entry once", async () => {
   ensureLocalStorage();
+  const { applyNewPostsAtom, checkNewPostsAtom } =
+    await import("./timeline.ts");
   const {
-    applyNewPostsAtom,
-    checkNewPostsAtom,
     pendingNewPostsAtom,
     timelinePostsAtom,
     timelineCursorAtom,
     newestSeenKeyAtom,
-  } = await import("./timeline.ts");
+  } = await import("./feed-cache.ts");
   const { inhabitedScopeAtom } = await import("./scope.ts");
   const { clearYurucommuFrontendPlugin } = await import("../lib/plugin.ts");
   const old = makePost("https://example.com/ap/objects/old");

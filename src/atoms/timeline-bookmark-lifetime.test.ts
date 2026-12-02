@@ -104,9 +104,10 @@ async function fixture() {
   });
   const plugin = await import("../lib/plugin.ts");
   plugin.clearYurucommuFrontendPlugin();
-  const [timeline, postActions, bookmarks, reads, auth, scope] =
+  const [timeline, cache, postActions, bookmarks, reads, auth, scope] =
     await Promise.all([
       import("./timeline.ts"),
+      import("./feed-cache.ts"),
       import("./posts.ts"),
       import("./bookmarks.ts"),
       import("./bookmark-reads.ts"),
@@ -118,6 +119,7 @@ async function fixture() {
   return {
     store,
     timeline,
+    cache,
     postActions,
     bookmarks,
     reads,
@@ -187,8 +189,8 @@ for (const oldOutcome of ["success", "failure"] as const) {
       }
       await oldLoad;
       expect(h.activeCount()).toBe(1);
-      expect(h.store.get(h.timeline.timelineLoadErrorAtom)).toBeNull();
-      expect(h.store.get(h.timeline.timelineCursorAtom)).toBeNull();
+      expect(h.store.get(h.cache.timelineLoadErrorAtom)).toBeNull();
+      expect(h.store.get(h.cache.timelineCursorAtom)).toBeNull();
 
       const unsaving = h.store.set(
         h.postActions.unbookmarkPostAtom,
@@ -201,10 +203,8 @@ for (const oldOutcome of ["success", "failure"] as const) {
       expect(await unsaving).toBe(true);
       newRequest.pending.resolve(page([fresh], "fresh-cursor", true));
       await newLoad;
-      expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-        false,
-      );
-      expect(h.store.get(h.timeline.timelineCursorAtom)).toBe("fresh-cursor");
+      expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
+      expect(h.store.get(h.cache.timelineCursorAtom)).toBe("fresh-cursor");
       expect(h.activeCount()).toBe(0);
     } finally {
       await h.cleanup(work);
@@ -221,16 +221,16 @@ for (const feed of ["unified", "following"] as const) {
         ? {
             load: h.timeline.loadTimelineAtom,
             pager: h.timeline.loadMoreTimelineAtom,
-            posts: h.timeline.timelinePostsAtom,
-            cursor: h.timeline.timelineCursorAtom,
-            loadingMore: h.timeline.timelineLoadingMoreAtom,
+            posts: h.cache.timelinePostsAtom,
+            cursor: h.cache.timelineCursorAtom,
+            loadingMore: h.cache.timelineLoadingMoreAtom,
           }
         : {
             load: h.timeline.loadFollowingTimelineAtom,
             pager: h.timeline.loadMoreFollowingTimelineAtom,
-            posts: h.timeline.followingPostsAtom,
-            cursor: h.timeline.followingCursorAtom,
-            loadingMore: h.timeline.followingLoadingMoreAtom,
+            posts: h.cache.followingPostsAtom,
+            cursor: h.cache.followingCursorAtom,
+            loadingMore: h.cache.followingLoadingMoreAtom,
           };
     const fresh = post(`${feed}-fresh`);
     try {
@@ -273,7 +273,7 @@ test("unified reload retires every concurrent same-generation poll", async () =>
   const h = await fixture();
   const work: Promise<unknown>[] = [];
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [post("anchor", 10)]);
+    h.store.set(h.cache.timelinePostsAtom, [post("anchor", 10)]);
     const polls = [
       h.store.set(h.timeline.checkNewPostsAtom),
       h.store.set(h.timeline.checkNewPostsAtom),
@@ -292,10 +292,10 @@ test("unified reload retires every concurrent same-generation poll", async () =>
     h.requests[2]!.pending.resolve(page([post("stale-poll-2", 13)]));
     await Promise.all(polls);
     expect(h.activeCount()).toBe(1);
-    expect(h.store.get(h.timeline.pendingNewPostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual([]);
     fresh.pending.resolve(page([post("fresh-head", 14)]));
     await reload;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.content).toBe(
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.content).toBe(
       "fresh-head",
     );
     expect(h.activeCount()).toBe(0);
@@ -329,17 +329,17 @@ test("unified and following reloads retire only their own windows", async () => 
     oldFollowingRequest.pending.reject(new Error("old following offline"));
     await Promise.all([oldUnified, oldFollowing]);
     expect(h.activeCount()).toBe(2);
-    expect(h.store.get(h.timeline.followingLoadErrorAtom)).toBeNull();
+    expect(h.store.get(h.cache.followingLoadErrorAtom)).toBeNull();
 
     newUnifiedRequest.pending.resolve(page([post("new-unified")]));
     await newUnified;
     expect(h.activeCount()).toBe(1);
     newFollowingRequest.pending.resolve(page([post("new-following")]));
     await newFollowing;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.content).toBe(
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.content).toBe(
       "new-unified",
     );
-    expect(h.store.get(h.timeline.followingPostsAtom)[0]?.content).toBe(
+    expect(h.store.get(h.cache.followingPostsAtom)[0]?.content).toBe(
       "new-following",
     );
     expect(h.activeCount()).toBe(0);
@@ -383,9 +383,7 @@ test("unified reload preserves a saved-list window and its later bookmark ACK", 
     freshRequest.pending.resolve(page([target]));
     await Promise.all([savedLoad, freshUnified]);
     expect(h.store.get(saved.posts)).toEqual([]);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(0);
   } finally {
     await h.cleanup(work);
@@ -397,7 +395,7 @@ test("unified reload preserves an optimistic mutation window and its rollback gu
   const work: Promise<unknown>[] = [];
   const target = post("optimistic-target");
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const oldUnified = h.store.set(h.timeline.loadTimelineAtom);
     work.push(oldUnified);
     const oldRequest = await h.waitFor(1);
@@ -425,16 +423,12 @@ test("unified reload preserves an optimistic mutation window and its rollback gu
     expect(await unsaving).toBe(true);
     oldDelete.pending.reject(new Error("earlier toggle failed"));
     await expect(toggling).rejects.toThrow();
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(1);
 
     freshRequest.pending.resolve(page([target]));
     await freshUnified;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(0);
   } finally {
     await h.cleanup(work);

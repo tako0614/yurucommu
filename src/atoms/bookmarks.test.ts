@@ -106,6 +106,7 @@ async function fixture() {
   const bookmarksModule = await import("./bookmarks.ts");
   const bookmarkReads = await import("./bookmark-reads.ts");
   const timeline = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const postActions = await import("./posts.ts");
   const auth = await import("./auth.ts");
   const store = createStore();
@@ -117,6 +118,7 @@ async function fixture() {
     bookmarksModule,
     bookmarkReads,
     timeline,
+    cache,
     postActions,
     auth,
     requests,
@@ -487,9 +489,7 @@ test("disposing one saved-list state preserves another state and an unrelated ti
     timelineRequest.pending.resolve(response([saved], null, false));
     await Promise.all([secondLoad, timelineLoad]);
     expect(h.store.get(second.posts)).toEqual([]);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(activeReadCount(h)).toBe(0);
   } finally {
     await finishFixtureRequests(h, work);

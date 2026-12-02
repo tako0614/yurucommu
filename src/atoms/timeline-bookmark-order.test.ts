@@ -104,9 +104,10 @@ async function fixture() {
   });
   const plugin = await import("../lib/plugin.ts");
   plugin.clearYurucommuFrontendPlugin();
-  const [timeline, postActions, bookmarks, reads, auth, scope] =
+  const [timeline, cache, postActions, bookmarks, reads, auth, scope] =
     await Promise.all([
       import("./timeline.ts"),
+      import("./feed-cache.ts"),
       import("./posts.ts"),
       import("./bookmarks.ts"),
       import("./bookmark-reads.ts"),
@@ -118,6 +119,7 @@ async function fixture() {
   return {
     store,
     timeline,
+    cache,
     postActions,
     bookmarks,
     reads,
@@ -203,10 +205,10 @@ test("old read stays retired after hosted instance A to B to A", async () => {
     await h.store.set(h.auth.selectInstanceAtom, "instance-a");
     expect(h.store.get(h.auth.selectedInstanceIdAtom)).toBe("instance-a");
     const fresh = post("new-after-return");
-    h.store.set(h.timeline.timelinePostsAtom, [fresh]);
+    h.store.set(h.cache.timelinePostsAtom, [fresh]);
     request.pending.resolve(page([post("stale-before-switch")]));
     await old;
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([fresh]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([fresh]);
     expect(h.activeCount()).toBe(0);
   } finally {
     await h.cleanup(work);
@@ -219,13 +221,13 @@ test("old mutation stays retired after an instance A to B to A cycle", async () 
   const target = post("old-instance-mutation", 10, false);
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const older = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(older);
     const olderRequest = await h.waitFor(1);
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-b");
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
     const reloaded = h.store.set(h.timeline.loadTimelineAtom);
     work.push(reloaded);
     const newRead = await h.waitFor(2);
@@ -243,7 +245,7 @@ test("old mutation stays retired after an instance A to B to A cycle", async () 
       new Response(JSON.stringify({ success: true })),
     );
     expect(await older).toBe(false);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeMutations()).toBe(0);
     expect(h.activeCount()).toBe(0);
   } finally {
@@ -267,7 +269,7 @@ test("same instance selection and a different store do not retire a read", async
     const latest = post("same-instance-read");
     request.pending.resolve(page([latest]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([latest]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([latest]);
     expect(h.activeCount()).toBe(0);
   } finally {
     await h.cleanup(work);
@@ -294,7 +296,7 @@ test("an old instance ACK cannot mark a new read after A to B to A", async () =>
     expect(await older).toBe(false);
     readRequest.pending.resolve(page([target]));
     await newerRead;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeMutations()).toBe(0);
     expect(h.activeCount()).toBe(0);
   } finally {
@@ -324,8 +326,8 @@ test("a direct ACK with a retired marker is rejected", async () => {
     );
     request.pending.resolve(page([target]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
-    h.store.set(h.timeline.timelinePostsAtom, []);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    h.store.set(h.cache.timelinePostsAtom, []);
     const currentRead = h.store.set(h.timeline.loadTimelineAtom);
     work.push(currentRead);
     const currentRequest = await h.waitFor(2);
@@ -343,9 +345,7 @@ test("a direct ACK with a retired marker is rejected", async () => {
     ).toBe(true);
     currentRequest.pending.resolve(page([target]));
     await currentRead;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     h.store.set(h.postActions.settlePostBookmarkMutationAtom, {
       mutation: mutation!,
       success: false,
@@ -403,7 +403,7 @@ test("same-identity auth refresh does not retire a read", async () => {
     const latest = post("same-identity-refresh");
     request.pending.resolve(page([latest]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([latest]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([latest]);
     expect(h.activeCount()).toBe(0);
   } finally {
     await h.cleanup(work);
@@ -454,7 +454,7 @@ test("bookmark actions do not dispatch while instance loading is reported", asyn
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
     const target = post("selection-pending", 10, false);
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const selection = h.store.set(h.auth.selectInstanceAtom, "instance-b");
     work.push(selection);
     await entered.promise;
@@ -476,7 +476,7 @@ test("bookmark actions do not dispatch while instance loading is reported", asyn
     release.resolve();
     await selection;
     expect(h.store.get(h.auth.selectedInstanceIdAtom)).toBe("instance-b");
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
     const newFeed = h.store.set(h.timeline.loadTimelineAtom);
     work.push(newFeed);
     const read = await h.waitFor(1);
@@ -488,7 +488,7 @@ test("bookmark actions do not dispatch while instance loading is reported", asyn
     const request = await h.waitFor(2);
     request.pending.resolve(new Response(JSON.stringify({ success: true })));
     await after;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeMutations()).toBe(0);
     expect(h.activeCount()).toBe(0);
   } finally {
@@ -537,7 +537,7 @@ test("bookmark actions resume after a same-identity auth refresh", async () => {
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
     const target = post("auth-refresh-pending", 10, false);
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const refresh = h.store.set(h.auth.checkAuthAtom);
     work.push(refresh);
     await entered.promise;
@@ -551,7 +551,7 @@ test("bookmark actions resume after a same-identity auth refresh", async () => {
     const request = await h.waitFor(1);
     request.pending.resolve(new Response(JSON.stringify({ success: true })));
     await after;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeMutations()).toBe(0);
     expect(h.activeCount()).toBe(0);
   } finally {
@@ -565,13 +565,13 @@ test("logout in progress blocks timeline bookmark sends", async () => {
   const work: Promise<unknown>[] = [];
   const target = post("signout-pending", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     h.store.set(h.auth.logoutBusyAtom, true);
     work.push(h.store.set(h.timeline.toggleTimelineBookmarkAtom, target));
     work.push(h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id));
     for (let index = 0; index < 5; index++) await Promise.resolve();
     expect(h.requests).toHaveLength(0);
-    expect(h.store.get(h.timeline.timelinePostsAtom)).toEqual([target]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([target]);
     expect(h.activeMutations()).toBe(0);
     await Promise.all(work);
   } finally {
@@ -584,7 +584,7 @@ test("older timeline bookmark ACK cannot reverse a newer confirmed unbookmark", 
   const work: Promise<unknown>[] = [];
   const target = post("accepted-order", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const earlier = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(earlier);
     const postRequest = await h.waitFor(1);
@@ -597,16 +597,12 @@ test("older timeline bookmark ACK cannot reverse a newer confirmed unbookmark", 
       new Response(JSON.stringify({ success: true })),
     );
     expect(await later).toBe(true);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     postRequest.pending.resolve(
       new Response(JSON.stringify({ success: true })),
     );
     await earlier;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -619,24 +615,22 @@ test("older unbookmark ACK cannot reverse a newer optimistic bookmark and its fa
   const work: Promise<unknown>[] = [];
   const target = post("pending-order", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const earlier = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(earlier);
     const deleteRequest = await h.waitFor(1);
     const later = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(later);
     const postRequest = await h.waitFor(2);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     deleteRequest.pending.resolve(
       new Response(JSON.stringify({ success: true })),
     );
     expect(await earlier).toBe(true);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     postRequest.pending.reject(new Error("later bookmark unavailable"));
     await expect(later).rejects.toThrow();
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -649,7 +643,7 @@ test("an older feed read retains the newer confirmed unbookmark", async () => {
   const work: Promise<unknown>[] = [];
   const target = post("read-order", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const read = h.store.set(h.timeline.loadTimelineAtom);
     work.push(read);
     const oldRead = await h.waitFor(1);
@@ -669,9 +663,7 @@ test("an older feed read retains the newer confirmed unbookmark", async () => {
     await earlier;
     oldRead.pending.resolve(page([{ ...target, bookmarked: true }]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -684,7 +676,7 @@ test("older ACK protects an active read without hiding a pending newer bookmark"
   const work: Promise<unknown>[] = [];
   const target = post("pending-read", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const read = h.store.set(h.timeline.loadTimelineAtom);
     work.push(read);
     const oldRead = await h.waitFor(1);
@@ -700,12 +692,12 @@ test("older ACK protects an active read without hiding a pending newer bookmark"
     expect(await earlier).toBe(true);
     oldRead.pending.resolve(page([{ ...target, bookmarked: false }]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     postRequest.pending.resolve(
       new Response(JSON.stringify({ success: true })),
     );
     await later;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -718,7 +710,7 @@ test("duplicate optimistic toggle leaves no extra shared mutation ticket", async
   const work: Promise<unknown>[] = [];
   const target = post("duplicate", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const first = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(first);
     const request = await h.waitFor(1);
@@ -739,7 +731,7 @@ test("an old ACK cannot update the same actor after authentication generation ch
   const work: Promise<unknown>[] = [];
   const target = post("old-epoch", 10, true);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const earlier = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(earlier);
     const request = await h.waitFor(1);
@@ -748,7 +740,7 @@ test("an old ACK cannot update the same actor after authentication generation ch
     const loginRequest = await h.waitFor(2);
     request.pending.resolve(new Response(JSON.stringify({ success: true })));
     expect(await earlier).toBe(false);
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     loginRequest.pending.resolve(new Response("unavailable", { status: 503 }));
     await login;
     expect(h.activeMutations()).toBe(0);
@@ -768,12 +760,12 @@ for (const lane of ["unified", "following"] as const) {
           : h.timeline.loadFollowingTimelineAtom;
       const posts =
         lane === "unified"
-          ? h.timeline.timelinePostsAtom
-          : h.timeline.followingPostsAtom;
+          ? h.cache.timelinePostsAtom
+          : h.cache.followingPostsAtom;
       const error =
         lane === "unified"
-          ? h.timeline.timelineLoadErrorAtom
-          : h.timeline.followingLoadErrorAtom;
+          ? h.cache.timelineLoadErrorAtom
+          : h.cache.followingLoadErrorAtom;
       const fresh = post("new-instance");
       try {
         h.store.set(h.auth.selectedInstanceIdAtom, "old-instance");
@@ -814,11 +806,11 @@ for (const lane of ["unified", "following"] as const) {
             : h.timeline.loadFollowingTimelineAtom;
         const posts =
           lane === "unified"
-            ? h.timeline.timelinePostsAtom
-            : h.timeline.followingPostsAtom;
+            ? h.cache.timelinePostsAtom
+            : h.cache.followingPostsAtom;
         try {
-          h.store.set(h.timeline.timelinePostsAtom, [target, other]);
-          h.store.set(h.timeline.followingPostsAtom, [target, other]);
+          h.store.set(h.cache.timelinePostsAtom, [target, other]);
+          h.store.set(h.cache.followingPostsAtom, [target, other]);
           const read = h.store.set(load);
           work.push(read);
           const oldRead = await h.waitFor(1);
@@ -877,7 +869,7 @@ test("pending optimism survives a read started after the toggle", async () => {
   const work: Promise<unknown>[] = [];
   const target = post("pending-before-read", 10, false);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const toggle = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(toggle);
     const sent = await h.waitFor(1);
@@ -886,10 +878,10 @@ test("pending optimism survives a read started after the toggle", async () => {
     const get = await h.waitFor(2);
     get.pending.resolve(page([target]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     sent.pending.resolve(new Response(JSON.stringify({ success: true })));
     await toggle;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -904,7 +896,7 @@ for (const changed of ["instance", "actor"] as const) {
     const target = post(`pending-other-${changed}`, 10, false);
     try {
       h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-      h.store.set(h.timeline.timelinePostsAtom, [target]);
+      h.store.set(h.cache.timelinePostsAtom, [target]);
       const toggle = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
       work.push(toggle);
       const sent = await h.waitFor(1);
@@ -915,20 +907,16 @@ for (const changed of ["instance", "actor"] as const) {
           ...actor(),
           ap_id: `${origin}/ap/users/another`,
         });
-      h.store.set(h.timeline.timelinePostsAtom, [target]);
+      h.store.set(h.cache.timelinePostsAtom, [target]);
       const read = h.store.set(h.timeline.loadTimelineAtom);
       work.push(read);
       const get = await h.waitFor(2);
       get.pending.resolve(page([{ ...target, bookmarked: true }]));
       await read;
-      expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-        true,
-      );
+      expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
       sent.pending.resolve(new Response(JSON.stringify({ success: true })));
       await toggle;
-      expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-        true,
-      );
+      expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
       expect(h.activeCount()).toBe(0);
       expect(h.activeMutations()).toBe(0);
     } finally {
@@ -943,12 +931,12 @@ test("pending optimism does not return after an instance A-B-A switch", async ()
   const target = post("pending-aba", 10, false);
   try {
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-a");
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const toggle = h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
     work.push(toggle);
     const sent = await h.waitFor(1);
     h.store.set(h.auth.selectedInstanceIdAtom, "instance-b");
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const middle = h.store.set(h.timeline.loadTimelineAtom);
     work.push(middle);
     const middleGet = await h.waitFor(2);
@@ -960,10 +948,10 @@ test("pending optimism does not return after an instance A-B-A switch", async ()
     const get = await h.waitFor(3);
     get.pending.resolve(page([{ ...target, bookmarked: true }]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     sent.pending.resolve(new Response(JSON.stringify({ success: true })));
     await toggle;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
     expect(h.activeCount()).toBe(0);
     expect(h.activeMutations()).toBe(0);
   } finally {
@@ -976,7 +964,7 @@ test("a pending non-optimistic unbookmark does not mask a feed read", async () =
   const work: Promise<unknown>[] = [];
   const target = post("pending-non-optimistic", 10, true);
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const unsave = h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     work.push(unsave);
     const sent = await h.waitFor(1);
@@ -985,9 +973,7 @@ test("a pending non-optimistic unbookmark does not mask a feed read", async () =
     const get = await h.waitFor(2);
     get.pending.resolve(page([{ ...target, bookmarked: false }]));
     await read;
-    expect(h.store.get(h.timeline.timelinePostsAtom)[0]?.bookmarked).toBe(
-      false,
-    );
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
     sent.pending.resolve(new Response(JSON.stringify({ success: true })));
     expect(await unsave).toBe(true);
     expect(h.activeCount()).toBe(0);
@@ -1003,7 +989,7 @@ test("pending optimism does not invent a saved-list change", async () => {
   const target = post("saved-list-pending", 10, true);
   const saved = h.bookmarks.createBookmarksState();
   try {
-    h.store.set(h.timeline.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const read = h.store.set(saved.load);
     work.push(read);
     const get = await h.waitFor(1);

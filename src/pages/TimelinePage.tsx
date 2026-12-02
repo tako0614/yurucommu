@@ -15,7 +15,7 @@ import { ScopeHeader } from "../components/scope/ScopeHeader.tsx";
 import { actorAtom } from "../atoms/auth.ts";
 import { createScopeOpenAtom, showScopeSwitcherAtom } from "../atoms/shell.ts";
 import { inhabitedScopeAtom } from "../atoms/scope.ts";
-import type { HomeFeedTab } from "../atoms/timeline.ts";
+import type { HomeFeedTab } from "../atoms/feed-cache.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { LoadingSpinner } from "../components/LoadingSpinner.tsx";
