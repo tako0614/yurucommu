@@ -155,9 +155,7 @@ export function PostDetailPage() {
 
   const {
     post,
-    setPost,
     replies,
-    setReplies,
     replyTarget,
     loading,
     loadFailed,
@@ -166,9 +164,11 @@ export function PostDetailPage() {
     loadingMoreReplies,
     retryLoad,
     loadMoreReplies,
-    captureLoad,
-    captureVisiblePost,
+    patchVisiblePost,
+    capturePostProjection,
+    captureRefreshTarget,
     captureReplyProjection,
+    removeReply,
   } = usePostDetailThread({
     routePostId: () => params.postId,
     isMounted: () => mounted,
@@ -254,8 +254,8 @@ export function PostDetailPage() {
       { kind: "info", timeout: 0 },
     );
 
-  // The view decides which thread owns the target. The interaction controller
-  // guards the asynchronous read and its application to this view.
+  // The route decides when a settled interaction needs a fresh thread load.
+  // The thread captures the row for any refresh within the current load.
   const findInteractionTarget = (settlement: InteractionSettlement) => {
     const routeId = decodeApIdParam(params.postId);
     if (routeId !== settlement.targetId && routeId !== settlement.parentId)
@@ -269,29 +269,15 @@ export function PostDetailPage() {
       retryLoad();
       return null;
     }
-    const isMain = post()?.ap_id === settlement.targetId;
-    const isReply =
-      post()?.ap_id === settlement.parentId &&
-      replies().some((reply) => reply.ap_id === settlement.targetId);
-    if (!isMain && !isReply) return null;
-    const { isCurrent } = captureLoad();
+    const target = captureRefreshTarget(
+      settlement.targetId,
+      settlement.parentId,
+    );
+    if (!target) return null;
     return {
-      isCurrent,
-      apply: (fresh: Post) => {
-        const patch = (old: Post): Post =>
-          replaceInteractionFields(old, fresh, kind);
-        if (isMain) {
-          setPost((old) =>
-            old?.ap_id === settlement.targetId ? patch(old) : old,
-          );
-        } else {
-          setReplies((old) =>
-            old.map((reply) =>
-              reply.ap_id === settlement.targetId ? patch(reply) : reply,
-            ),
-          );
-        }
-      },
+      isCurrent: target.isCurrent,
+      apply: (fresh: Post) =>
+        target.patch((old) => replaceInteractionFields(old, fresh, kind)),
     };
   };
   onCleanup(
@@ -356,7 +342,11 @@ export function PostDetailPage() {
       return;
     }
     const parentId = isLike ? post()?.ap_id : targetPost.ap_id;
-    const samePage = captureVisiblePost(parentId);
+    const projection = capturePostProjection(
+      targetPost.ap_id,
+      parentId,
+      isReply ? "reply" : "main",
+    );
     const enabled = desiredState();
     const originalTimelinePost = getCachedTimelinePost(
       store.get,
@@ -375,19 +365,7 @@ export function PostDetailPage() {
         else await unrepostPost(targetPost.ap_id);
       }
       if (!sameScope()) return;
-      if (samePage()) {
-        if (!isLike) {
-          setPost((prev) => (prev ? patch(prev) : prev));
-        } else if (isReply) {
-          setReplies((prev) =>
-            prev.map((r) => (r.ap_id === targetPost.ap_id ? patch(r) : r)),
-          );
-        } else {
-          setPost((prev) =>
-            prev?.ap_id === targetPost.ap_id ? patch(prev) : prev,
-          );
-        }
-      }
+      projection.patch(patch);
       if (
         acknowledgeFeedInteraction(
           targetPost.ap_id,
@@ -397,7 +375,7 @@ export function PostDetailPage() {
         )
       )
         reportFeedInteractionConflict(targetPost.ap_id);
-      if (!samePage()) {
+      if (!projection.isVisible()) {
         const refreshParentId = isLike
           ? parentId || undefined
           : targetPost.ap_id;
@@ -447,17 +425,15 @@ export function PostDetailPage() {
       post: targetPost,
       isReply,
       parentId: parent.ap_id,
-      samePage: captureVisiblePost(parent.ap_id),
+      samePage: capturePostProjection(parent.ap_id, parent.ap_id).isVisible,
       sameScope,
     });
   };
 
   const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
     usePostEditor(t, setToasts, (target, updated) => {
-      const merge = (p: Post) =>
-        p.ap_id === target.ap_id ? { ...p, ...updated } : p;
-      setPost((prev) => (prev ? merge(prev) : prev));
-      setReplies((prev) => prev.map(merge));
+      // A confirmed edit also patches a matching row in a newly loaded thread.
+      patchVisiblePost(target.ap_id, (current) => ({ ...current, ...updated }));
     });
 
   const confirmDelete = async () => {
@@ -487,19 +463,9 @@ export function PostDetailPage() {
         return;
       }
       if (pending.isReply) {
-        if (!replies().some((reply) => reply.ap_id === pending.post.ap_id)) {
+        if (!removeReply(pending.post.ap_id)) {
           retryLoad();
           return;
-        }
-        setReplies((prev) =>
-          prev.filter((r) => r.ap_id !== pending.post.ap_id),
-        );
-        const currentPost = post();
-        if (currentPost) {
-          setPost({
-            ...currentPost,
-            reply_count: Math.max(0, currentPost.reply_count - 1),
-          });
         }
         pushToast(setToasts, t("feedback.postDeleted"), { kind: "success" });
       } else {
@@ -540,7 +506,10 @@ export function PostDetailPage() {
       );
       return;
     }
-    const samePage = captureVisiblePost(currentPost.ap_id);
+    const projection = capturePostProjection(
+      currentPost.ap_id,
+      currentPost.ap_id,
+    );
     const attempt = interactions.begin("bookmark", currentPost.ap_id);
     if (!attempt) return;
     const mutation = beginBookmarkMutation({
@@ -560,13 +529,7 @@ export function PostDetailPage() {
       const result = settleBookmarkMutation({ mutation, success: true });
       settled = true;
       if (!result.current || !result.applied) return;
-      if (samePage()) {
-        setPost((latest) =>
-          latest?.ap_id === currentPost.ap_id
-            ? { ...latest, bookmarked }
-            : latest,
-        );
-      } else {
+      if (!projection.patch((latest) => ({ ...latest, bookmarked }))) {
         await interactions.notify({
           kind: "bookmark",
           targetId: currentPost.ap_id,
