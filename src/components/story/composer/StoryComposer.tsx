@@ -71,7 +71,7 @@ interface StoryComposerProps {
 // upload then rejects with a 413, a slow late failure. Reject early instead.
 const MAX_VIDEO_SIZE = 40 * 1024 * 1024; // 40MB
 
-type ToolTab = "background" | "text" | "sticker" | "draw" | "video" | "none";
+type ToolPanel = "sticker" | "background";
 
 export function StoryComposer(props: StoryComposerProps) {
   const { t } = useI18n();
@@ -86,7 +86,6 @@ export function StoryComposer(props: StoryComposerProps) {
   let displayCanvasRef: HTMLCanvasElement | undefined;
 
   // UI state
-  const [activeTab, setActiveTab] = createSignal<ToolTab>("none");
   const [imageLoading, setImageLoading] = createSignal(false);
   const [videoLoading, setVideoLoading] = createSignal(false);
   const uploading = () => imageLoading() || videoLoading();
@@ -127,8 +126,7 @@ export function StoryComposer(props: StoryComposerProps) {
     // first, so the editor opens from it and gives focus back to it: the
     // editor opened from <body> and returned focus to the composer's 閉じる.
     toolButton("sticker")?.focus();
-    setShowToolPanel(false);
-    setActiveTool(null);
+    closePanel("sticker");
     setOverlayEditor({ kind });
   };
   const openOverlayEdit = (id: string) => {
@@ -154,11 +152,12 @@ export function StoryComposer(props: StoryComposerProps) {
 
   // Caption and audience state (Instagram-style)
   const [caption, setCaption] = createSignal("");
-  const [showToolPanel, setShowToolPanel] = createSignal(false);
-  const [activeTool, setActiveTool] = createSignal<"text" | "sticker" | null>(
-    null,
-  );
-  const [showBackgroundPanel, setShowBackgroundPanel] = createSignal(false);
+  const [openPanel, setOpenPanel] = createSignal<ToolPanel | null>(null);
+  const stickerOpen = createMemo(() => openPanel() === "sticker");
+  const backgroundOpen = createMemo(() => openPanel() === "background");
+  const closePanel = (panel: ToolPanel) => {
+    setOpenPanel((current) => (current === panel ? null : current));
+  };
 
   // Discard-confirm gate: a story in progress (placed layers / video / overlays
   // / caption) represents minutes of work, so Escape and the header close (X)
@@ -200,17 +199,15 @@ export function StoryComposer(props: StoryComposerProps) {
       if (!composerRootRef?.contains(document.activeElement))
         toolButton(tool)?.focus();
     });
+  const dismissPanel = (panel: ToolPanel) => {
+    closePanel(panel);
+    focusToolIfOutside(panel);
+  };
   const handleComposerEscape = () => {
     if (postActions.posting()) return;
-    if (showBackgroundPanel()) {
-      setShowBackgroundPanel(false);
-      focusToolIfOutside("background");
-      return;
-    }
-    if (showToolPanel()) {
-      setShowToolPanel(false);
-      setActiveTool(null);
-      focusToolIfOutside("sticker");
+    const panel = openPanel();
+    if (panel) {
+      dismissPanel(panel);
       return;
     }
     // Drawing is a mode with its own panel: Escape leaves it first, as the
@@ -298,10 +295,7 @@ export function StoryComposer(props: StoryComposerProps) {
       return storyCanvas();
     },
     selectLayer,
-    onUpdate: () => {
-      bumpRenderKey();
-      setActiveTab("none");
-    },
+    onUpdate: bumpRenderKey,
   });
 
   const layerActions = useStoryLayerActions({
@@ -323,10 +317,7 @@ export function StoryComposer(props: StoryComposerProps) {
     setUploading: setImageLoading,
     canEdit: () => !uploading() && !postActions.editingLocked(),
     setError: (message) => setError(message),
-    onUpdate: () => {
-      bumpRenderKey();
-      setActiveTab("none");
-    },
+    onUpdate: bumpRenderKey,
   });
 
   const videoTransform = useVideoTransform({
@@ -466,15 +457,6 @@ export function StoryComposer(props: StoryComposerProps) {
 
   // --- Event handlers ---
 
-  const handleTabChange = (tab: ToolTab) => {
-    setActiveTab(tab === activeTab() ? "none" : tab);
-    if (tab === "draw") {
-      setMode("draw");
-    } else {
-      setMode("select");
-    }
-  };
-
   // The error shows in the footer, which is hidden while drawing (the drawing
   // panel docks over it): a photo or video picked meanwhile failed with no
   // message. Drawing ends when a new one arrives, so it is seen, and focus
@@ -502,8 +484,8 @@ export function StoryComposer(props: StoryComposerProps) {
   // over the video it can no longer change (its button is disabled then).
   createEffect(
     on(video.videoPreview, (preview) => {
-      if (preview && showBackgroundPanel()) {
-        setShowBackgroundPanel(false);
+      if (preview && backgroundOpen()) {
+        closePanel("background");
         // Its button is disabled now, so not back there.
         focusHomeIfOutside();
       }
@@ -522,9 +504,7 @@ export function StoryComposer(props: StoryComposerProps) {
   // --- Tool rail handlers (single top-right rail, Instagram layout) ---
 
   const handleOpenText = () => {
-    setShowBackgroundPanel(false);
-    setShowToolPanel(false);
-    setActiveTool(null);
+    setOpenPanel(null);
     // Text is another tool: the new text stayed selected in drawing mode,
     // with its toolbar under the docked drawing panel on a short screen.
     setMode("select");
@@ -532,17 +512,13 @@ export function StoryComposer(props: StoryComposerProps) {
   };
 
   const handleToggleSticker = () => {
-    setShowBackgroundPanel(false);
-    const next = activeTool() !== "sticker";
-    setActiveTool(next ? "sticker" : null);
-    setShowToolPanel(next);
-    handleTabChange("sticker");
+    closePanel("background");
+    setOpenPanel((panel) => (panel === "sticker" ? null : "sticker"));
+    setMode("select");
   };
 
   const handleToggleDraw = () => {
-    setShowBackgroundPanel(false);
-    setShowToolPanel(false);
-    setActiveTool(null);
+    setOpenPanel(null);
     // A toggle, as its aria-pressed says: pressed again, drawing ends. (A tap
     // does not move focus on Safari, so focus may still be in the panel.)
     if (interactionState().mode === "draw") {
@@ -550,24 +526,23 @@ export function StoryComposer(props: StoryComposerProps) {
       focusToolIfOutside("draw");
     } else {
       setError(null);
-      handleTabChange("draw");
+      setMode("draw");
     }
   };
 
   const handleToggleBackground = () => {
-    setShowToolPanel(false);
-    setActiveTool(null);
+    closePanel("sticker");
     setMode("select");
-    setShowBackgroundPanel((v) => !v);
+    setOpenPanel((panel) => (panel === "background" ? null : "background"));
   };
 
   const handlePickImage = () => {
-    setShowBackgroundPanel(false);
+    closePanel("background");
     imageUpload.fileInputRef?.click();
   };
 
   const handlePickVideo = () => {
-    setShowBackgroundPanel(false);
+    closePanel("background");
     video.videoInputRef?.click();
   };
 
@@ -880,14 +855,14 @@ export function StoryComposer(props: StoryComposerProps) {
             onClose={requestClose}
             onText={handleOpenText}
             onSticker={handleToggleSticker}
-            stickerActive={activeTool() === "sticker"}
+            stickerActive={stickerOpen()}
             onDraw={handleToggleDraw}
             drawActive={interactionState().mode === "draw"}
             onImage={handlePickImage}
             onVideo={handlePickVideo}
             hasVideo={!!video.videoFile()}
             onBackground={handleToggleBackground}
-            backgroundActive={showBackgroundPanel()}
+            backgroundActive={backgroundOpen()}
             uploading={uploading()}
           />
 
@@ -907,24 +882,18 @@ export function StoryComposer(props: StoryComposerProps) {
           />
 
           <StoryComposerStickerPanel
-            open={showToolPanel() && activeTool() === "sticker"}
+            open={stickerOpen()}
             onAddEmoji={(emoji) => {
               handleAddEmoji(emoji);
-              setShowToolPanel(false);
-              setActiveTool(null);
-              focusToolIfOutside("sticker");
+              dismissPanel("sticker");
             }}
             onAddOverlay={openOverlayCreate}
             canAddOverlay={overlayState.canAdd}
-            onClose={() => {
-              setShowToolPanel(false);
-              setActiveTool(null);
-              focusToolIfOutside("sticker");
-            }}
+            onClose={() => dismissPanel("sticker")}
           />
 
           <StoryComposerBackgroundPanel
-            open={showBackgroundPanel()}
+            open={backgroundOpen()}
             fillType={backgroundType()}
             solidColor={solidColor()}
             gradientColors={gradientColors()}
@@ -939,10 +908,7 @@ export function StoryComposer(props: StoryComposerProps) {
               setGradientAngle(angle);
             }}
             onFillTypeChange={setBackgroundType}
-            onClose={() => {
-              setShowBackgroundPanel(false);
-              focusToolIfOutside("background");
-            }}
+            onClose={() => dismissPanel("background")}
           />
 
           <StoryComposerDrawingPanel
