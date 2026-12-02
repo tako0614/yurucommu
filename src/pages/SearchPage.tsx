@@ -279,7 +279,7 @@ export function SearchPage() {
     searchTab,
     searchUsersResult,
     searchPostsResult,
-    setSearchPostsResult,
+    capturePostPatch,
     searching,
     searched,
     searchError,
@@ -321,8 +321,7 @@ export function SearchPage() {
   } = createSearchLikeFollowActions({
     store,
     actorId: actor.ap_id,
-    searchPostsResult,
-    setSearchPostsResult,
+    capturePostPatch,
     searchUsersResult,
     currentSearchGeneration,
     language,
