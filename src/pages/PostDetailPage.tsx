@@ -192,12 +192,14 @@ export function PostDetailPage() {
     post,
     replyTarget,
     captureProjection: (target) => {
-      const { feedPostAtLoad, isVisible, appendReply } =
+      const { feedPostAtLoad, isVisible, appendIfVisible } =
         captureReplyProjection(target);
       return {
         isVisible,
-        acknowledgeFeed: () => acknowledgeFeedReply(target, feedPostAtLoad),
-        appendReply,
+        applyAcknowledgement: (reply, sameScope) => {
+          acknowledgeFeedReply(target, feedPostAtLoad);
+          return appendIfVisible(reply, sameScope);
+        },
       };
     },
     error,
