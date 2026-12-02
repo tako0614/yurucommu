@@ -114,6 +114,7 @@ export const checkAuthAtom = atom(null, async (get, set) => {
   if (typeof window !== "undefined") {
     const params = new URLSearchParams(window.location.search);
     if (params.has("error")) {
+      suppressTakosumiOidcAutoStart();
       set(loginErrorAtom, get(tAtom)("auth.oauthLoginFailed"));
       params.delete("error");
       const qs = params.toString();
