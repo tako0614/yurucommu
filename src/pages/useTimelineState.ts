@@ -7,6 +7,7 @@ import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
   actorStoriesAtom,
   loadStoriesAtom,
+  reloadStoriesForScopeChange,
   showStoryComposerAtom,
   showStoryViewerAtom,
   storiesErrorAtom,
@@ -76,9 +77,7 @@ export function useTimelineState() {
 
   // Story state
   const actorStories = useAtomValue(actorStoriesAtom);
-  const setActorStories = useSetAtom(actorStoriesAtom);
   const storiesLoading = useAtomValue(storiesLoadingAtom);
-  const setStoriesLoading = useSetAtom(storiesLoadingAtom);
   const storiesError = useAtomValue(storiesErrorAtom);
   const [showStoryViewer, setShowStoryViewer] = useAtom(showStoryViewerAtom);
   const storyViewerActorIndex = useAtomValue(storyViewerActorIndexAtom);
@@ -214,12 +213,7 @@ export function useTimelineState() {
         // later re-mount must not restore it into this one.
         saveScrollFor("all", 0);
         feeds.all.reload();
-        // The StoryBar is scope-filtered too (loadStoriesAtom reads the same
-        // scope): clear the stale group list and show the skeleton while the
-        // new scope's stories load so the bar never flashes the prior scope.
-        setActorStories([]);
-        setStoriesLoading(true);
-        loadStories();
+        reloadStoriesForScopeChange(store);
       },
       { defer: true },
     ),

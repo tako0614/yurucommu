@@ -1,4 +1,4 @@
-import { atom } from "jotai/vanilla";
+import { atom, type createStore } from "jotai/vanilla";
 import type { ActorStories } from "../types/index.ts";
 import { fetchStories } from "../lib/api.ts";
 import { authSessionEpochAtom, logoutBusyAtom } from "./auth.ts";
@@ -49,3 +49,12 @@ export const loadStoriesAtom = atom(null, async (get, set) => {
     }
   }
 });
+
+export function reloadStoriesForScopeChange(
+  store: ReturnType<typeof createStore>,
+) {
+  // Publish the empty rows and loading state separately, before the fetch.
+  store.set(actorStoriesAtom, []);
+  store.set(storiesLoadingAtom, true);
+  return store.set(loadStoriesAtom);
+}
