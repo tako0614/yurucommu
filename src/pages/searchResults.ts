@@ -55,7 +55,7 @@ type SearchResultsOptions = {
 };
 
 // Owns the query and result lifetime. Discovery reads and social mutations
-// remain with their separate owners; callers share only result accessors.
+// remain with their separate owners.
 export function createSearchResults({
   communities,
   t,
@@ -113,6 +113,18 @@ export function createSearchResults({
   // then "bob" must not let the slower "alice" response (or its remote merge)
   // overwrite "bob"; clearing must invalidate any in-flight search.
   let searchGen = 0;
+  const capturePostPatch = (post: Post) => {
+    const generation = searchGen;
+    return (update: (row: Post) => Post): boolean => {
+      if (generation !== searchGen || !searchPostsResult().includes(post)) {
+        return false;
+      }
+      setSearchPostsResult((previous) =>
+        previous.map((row) => (row === post ? update(row) : row)),
+      );
+      return true;
+    };
+  };
   onCleanup(() => searchGen++);
 
   const performSearch = async (query: string, suppressAutoSelect = false) => {
@@ -454,7 +466,7 @@ export function createSearchResults({
     searchUsersResult,
     setSearchUsersResult,
     searchPostsResult,
-    setSearchPostsResult,
+    capturePostPatch,
     searching,
     searched,
     searchError,

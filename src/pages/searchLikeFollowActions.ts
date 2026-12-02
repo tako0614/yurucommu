@@ -1,4 +1,4 @@
-import { createSignal, type Accessor, type Setter } from "solid-js";
+import { createSignal, type Accessor } from "solid-js";
 import { useAtomValue, type useStore } from "solid-jotai";
 import {
   actorAtom,
@@ -25,8 +25,7 @@ type SearchActionStore = ReturnType<typeof useStore>;
 type SearchLikeFollowActionsOptions = {
   store: SearchActionStore;
   actorId: string;
-  searchPostsResult: Accessor<Post[]>;
-  setSearchPostsResult: Setter<Post[]>;
+  capturePostPatch: (post: Post) => (update: (row: Post) => Post) => boolean;
   searchUsersResult: Accessor<Actor[]>;
   currentSearchGeneration: () => number;
   language: ReturnType<typeof useI18n>["language"];
@@ -39,8 +38,7 @@ type SearchLikeFollowActionsOptions = {
 export function createSearchLikeFollowActions({
   store,
   actorId,
-  searchPostsResult,
-  setSearchPostsResult,
+  capturePostPatch,
   searchUsersResult,
   currentSearchGeneration,
   language,
@@ -112,7 +110,7 @@ export function createSearchLikeFollowActions({
         );
       return;
     }
-    const gen = currentSearchGeneration();
+    const patchPost = capturePostPatch(post);
     const wasLiked = post.liked;
     try {
       let failure: { error: unknown } | null = null;
@@ -138,24 +136,12 @@ export function createSearchLikeFollowActions({
             { kind: "error", timeout: 0 },
           );
         } else if (
-          gen === currentSearchGeneration() &&
-          searchPostsResult().includes(post)
+          !patchPost((row) => ({
+            ...row,
+            liked: !wasLiked,
+            like_count: Math.max(0, row.like_count + (wasLiked ? -1 : 1)),
+          }))
         ) {
-          setSearchPostsResult((previous) =>
-            previous.map((row) =>
-              row === post
-                ? {
-                    ...row,
-                    liked: !wasLiked,
-                    like_count: Math.max(
-                      0,
-                      row.like_count + (wasLiked ? -1 : 1),
-                    ),
-                  }
-                : row,
-            ),
-          );
-        } else {
           pushToast(
             setToasts,
             language() === "ja"

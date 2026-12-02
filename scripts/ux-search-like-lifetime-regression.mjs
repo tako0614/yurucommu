@@ -259,9 +259,10 @@ try {
   };
   const button = (q, index = 1) =>
     page
-      .locator('a[href^="/post/"]')
-      .filter({ hasText: `Synthetic ${q} ${index}` })
-      .locator("..")
+      .getByRole("article")
+      .filter({
+        has: page.getByText(`Synthetic ${q} ${index}`, { exact: true }),
+      })
       .getByRole("button", { name: /いいね|Like/ });
   const state = async (q, index = 1) => ({
     pressed: await button(q, index).getAttribute("aria-pressed"),
