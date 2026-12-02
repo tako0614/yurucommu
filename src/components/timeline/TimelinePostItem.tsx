@@ -5,6 +5,7 @@ import { formatRelativeTime } from "../../lib/datetime.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { PostContent } from "../PostContent.tsx";
+import { shouldOpenPostFromBodyClick } from "../post-body-navigation.ts";
 import {
   BookmarkIcon,
   HeartIcon,
@@ -82,17 +83,7 @@ export function TimelinePostItem(props: TimelinePostItemProps) {
   // The timestamp is the native detail link. The body also opens the post
   // when clicked, while its own links and warning toggle stay independent.
   const onBodyClick = (event: MouseEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.shiftKey ||
-      (event.target instanceof Element && event.target.closest("a, button")) ||
-      window.getSelection()?.type === "Range"
-    )
-      return;
+    if (!shouldOpenPostFromBodyClick(event)) return;
     navigate(postHref());
   };
 
