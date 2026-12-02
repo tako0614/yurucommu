@@ -1,3 +1,4 @@
+import { isComposingKey } from "../../../lib/ime.ts";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -71,6 +72,12 @@ interface UseStoryLayerActionsOptions {
   onUpdate: () => void;
 }
 
+interface StoryLayerKeyboardContext {
+  editingLocked: () => boolean;
+  editText: (id: string) => void;
+  deleteLayer: (id: string) => void;
+}
+
 export function useStoryLayerActions(opts: UseStoryLayerActionsOptions) {
   const resolveLayer = (layerId?: string): Layer | null => {
     const id = layerId ?? opts.selectedLayerId;
@@ -137,6 +144,82 @@ export function useStoryLayerActions(opts: UseStoryLayerActionsOptions) {
     opts.onUpdate();
   };
 
+  const handleLayerKeyDown = (
+    e: KeyboardEvent,
+    layer: Layer,
+    keyboard: StoryLayerKeyboardContext,
+  ) => {
+    if (
+      keyboard.editingLocked() ||
+      isComposingKey(e) ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey
+    ) {
+      return;
+    }
+    const moveStep = e.shiftKey ? 72 : 24;
+    const scaleUp = e.shiftKey ? 1.15 : 1.08;
+    const rotateStep = e.shiftKey ? 5 : 15;
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        e.stopPropagation();
+        handleMoveLayer(-moveStep, 0, layer.id);
+        return;
+      case "ArrowRight":
+        e.preventDefault();
+        e.stopPropagation();
+        handleMoveLayer(moveStep, 0, layer.id);
+        return;
+      case "ArrowUp":
+        e.preventDefault();
+        e.stopPropagation();
+        handleMoveLayer(0, -moveStep, layer.id);
+        return;
+      case "ArrowDown":
+        e.preventDefault();
+        e.stopPropagation();
+        handleMoveLayer(0, moveStep, layer.id);
+        return;
+      case "+":
+      case "=":
+        e.preventDefault();
+        e.stopPropagation();
+        handleResizeLayer(scaleUp, layer.id);
+        return;
+      case "-":
+      case "_":
+        e.preventDefault();
+        e.stopPropagation();
+        handleResizeLayer(1 / scaleUp, layer.id);
+        return;
+      case "]":
+        e.preventDefault();
+        e.stopPropagation();
+        handleRotateLayer(rotateStep, layer.id);
+        return;
+      case "[":
+        e.preventDefault();
+        e.stopPropagation();
+        handleRotateLayer(-rotateStep, layer.id);
+        return;
+      case "Enter":
+        if (layer.type === "text") {
+          e.preventDefault();
+          e.stopPropagation();
+          keyboard.editText(layer.id);
+        }
+        return;
+      case "Delete":
+      case "Backspace":
+        e.preventDefault();
+        e.stopPropagation();
+        keyboard.deleteLayer(layer.id);
+        return;
+    }
+  };
+
   return {
     handleMoveLayer,
     handleResizeLayer,
@@ -144,5 +227,6 @@ export function useStoryLayerActions(opts: UseStoryLayerActionsOptions) {
     handleDeleteLayer,
     handleBringToFront,
     handleSendToBack,
+    handleLayerKeyDown,
   };
 }
