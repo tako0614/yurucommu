@@ -11,7 +11,6 @@ import { A } from "@solidjs/router";
 import { Actor, DMMessage } from "../../types/index.ts";
 import {
   CommunityMessage,
-  deleteCommunityMessage,
   DMContact,
   fetchCommunityMessages,
   fetchUserDMMessages,
@@ -32,6 +31,7 @@ import { ChatMessagesSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { formatMessageDay, messageDayKey } from "./message-day.ts";
 import { useDMTypingPresence } from "./useDMTypingPresence.ts";
+import { useCommunityMessageDeletion } from "./useCommunityMessageDeletion.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
@@ -63,9 +63,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
   const historyError = createMemo(() => historySnapshot().error);
   const [input, setInput] = createSignal("");
   const [sending, setSending] = createSignal(false);
-  const [deletingMessage, setDeletingMessage] = createSignal<
-    Record<string, boolean>
-  >({});
   const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
   const [retryingHistory, setRetryingHistory] = createSignal(false);
   let activation: DMHistoryToken | null = null;
@@ -79,92 +76,15 @@ export function DMChatPanel(props: DMChatPanelProps) {
   let didInitialScroll = false;
   const { t, language } = useI18n();
 
-  // Delete one of YOUR OWN community-chat messages. The backend enforces
-  // author-or-manager ownership; we expose it for own messages (community chat
-  // only — DM edit/delete isn't surfaced yet). On success the bubble is removed.
-  // The bare tap stages the message behind the shared ConfirmSheet — the tiny
-  // inline delete affordance is too easy to hit for an unrecoverable action.
-  const [pendingDeleteMessage, setPendingDeleteMessage] = createSignal<{
-    message: ChatMessage;
-    token: DMHistoryToken;
-    /** 削除 was pressed from the keyboard (a click with detail 0). */
-    byKeyboard: boolean;
-  } | null>(null);
-  // Keyboard focus through a delete. The confirm hands focus back to 削除,
-  // which was disabled while deleting (focus fell to <body>), and the removed
-  // bubble took its 削除 with it. 削除 now stays focusable while the request
-  // runs. Once the bubble goes, if focus went with it, focus moves to the
-  // nearest of my other messages' 削除 that is not deleting (later first at
-  // the same distance), or else the message field.
-  // Only for a delete pressed from the keyboard: a mouse click or tap also
-  // leaves focus on 削除, and moving it scrolled the chat away from where the
-  // user was reading (and could raise the on-screen keyboard).
-  const refocusAfterDelete = new Set<string>();
-  // The 削除 that had focus last, so focus lost elsewhere (a button that
-  // disabled itself meanwhile) is not pulled onto a 削除.
-  let focusedDeleteFor: string | null = null;
-  const focusIsLost = () => {
-    const active = document.activeElement;
-    return !active || active === document.body || !active.isConnected;
-  };
-  const deleteButtonFor = (id: string) =>
-    scrollContainerRef?.querySelector<HTMLElement>(
-      `[data-delete-for="${CSS.escape(id)}"]:not([aria-disabled="true"])`,
-    );
-  createEffect(
-    on(
-      () => messages().map((message) => message.id),
-      (ids, previous) => {
-        if (!previous) return;
-        for (const removed of [...refocusAfterDelete]) {
-          if (ids.includes(removed)) continue;
-          refocusAfterDelete.delete(removed);
-          const at = previous.indexOf(removed);
-          if (at === -1 || focusedDeleteFor !== removed) continue;
-          const nearest: string[] = [];
-          for (let d = 1; d < previous.length; d++) {
-            if (at + d < previous.length) nearest.push(previous[at + d]);
-            if (at - d >= 0) nearest.push(previous[at - d]);
-          }
-          queueMicrotask(() => {
-            if (!focusIsLost()) return;
-            const next = nearest
-              .filter((id) => ids.includes(id))
-              .map(deleteButtonFor)
-              .find(Boolean);
-            (next ?? composerRef)?.focus();
-          });
-        }
-      },
-    ),
-  );
-  const handleDeleteCommunityMessage = async (
-    msg: ChatMessage,
-    token: DMHistoryToken,
-  ) => {
-    if (
-      !history.owns(token) ||
-      props.contact.type !== "community" ||
-      deletingMessage()[msg.id]
-    )
-      return;
-    const contactApId = props.contact.ap_id;
-    setDeletingMessage((prev) => ({ ...prev, [msg.id]: true }));
-    try {
-      await deleteCommunityMessage(contactApId, msg.id);
-      history.remove(token, msg.id);
-    } catch (e) {
-      if (history.owns(token)) {
-        console.error("Failed to delete message:", e);
-        setErrorMessage(t("common.error"));
-      }
-    } finally {
-      // Spent by the bubble going away; a failure leaves focus on 削除.
-      refocusAfterDelete.delete(msg.id);
-      if (history.owns(token))
-        setDeletingMessage((prev) => ({ ...prev, [msg.id]: false }));
-    }
-  };
+  const deletion = useCommunityMessageDeletion({
+    messages,
+    activation: () => activation,
+    contact: () => props.contact,
+    history,
+    scrollContainer: () => scrollContainerRef,
+    composer: () => composerRef,
+    reportFailure: () => setErrorMessage(t("common.error")),
+  });
 
   const refreshMessages = async (
     token: DMHistoryToken,
@@ -248,9 +168,7 @@ export function DMChatPanel(props: DMChatPanelProps) {
         const token = history.activate();
         activation = token;
         setRetryingHistory(false);
-        setDeletingMessage({});
-        setPendingDeleteMessage(null);
-        refocusAfterDelete.clear();
+        deletion.reset();
         setErrorMessage(null);
 
         // Reset scroll tracking so the new conversation jumps to its bottom once.
@@ -658,24 +576,14 @@ export function DMChatPanel(props: DMChatPanelProps) {
                               type="button"
                               data-delete-for={msg.id}
                               aria-describedby={`chat-message-${index()}`}
-                              onFocus={() => (focusedDeleteFor = msg.id)}
-                              onBlur={(e) => {
-                                if (e.relatedTarget) focusedDeleteFor = null;
-                              }}
-                              onClick={(e) => {
-                                if (deletingMessage()[msg.id]) return;
-                                if (activation)
-                                  setPendingDeleteMessage({
-                                    message: msg,
-                                    token: activation,
-                                    byKeyboard: e.detail === 0,
-                                  });
-                              }}
+                              onFocus={() => deletion.focusDelete(msg)}
+                              onBlur={deletion.blurDelete}
+                              onClick={(e) => deletion.requestDelete(msg, e)}
                               aria-disabled={
-                                deletingMessage()[msg.id] ? "true" : undefined
+                                deletion.isDeleting(msg) ? "true" : undefined
                               }
                               class={`focus-inset relative -my-1.5 -mr-1.5 ml-0.5 rounded px-1.5 py-1.5 ${
-                                deletingMessage()[msg.id]
+                                deletion.isDeleting(msg)
                                   ? "text-neutral-600"
                                   : "text-neutral-400 hover:text-rose-400"
                               }`}
@@ -738,19 +646,13 @@ export function DMChatPanel(props: DMChatPanelProps) {
       </form>
 
       <ConfirmSheet
-        open={pendingDeleteMessage() !== null}
+        open={deletion.confirmationOpen()}
         title={t("confirm.deleteMessageTitle")}
         body={t("confirm.deletePostBody")}
         confirmLabel={t("common.delete")}
         destructive
-        onConfirm={() => {
-          const pending = pendingDeleteMessage();
-          if (pending?.byKeyboard) refocusAfterDelete.add(pending.message.id);
-          setPendingDeleteMessage(null);
-          if (pending)
-            void handleDeleteCommunityMessage(pending.message, pending.token);
-        }}
-        onCancel={() => setPendingDeleteMessage(null)}
+        onConfirm={deletion.confirmDelete}
+        onCancel={deletion.cancelDelete}
       />
     </div>
   );
