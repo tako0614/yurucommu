@@ -12,6 +12,9 @@ type PostDetailThreadOptions = {
   reportLoadMoreError: () => void;
 };
 
+type PostPatch = (post: Post) => Post;
+type ThreadRow = "main" | "reply";
+
 export function usePostDetailThread({
   routePostId,
   isMounted,
@@ -133,9 +136,65 @@ export function usePostDetailThread({
     };
   };
 
-  const captureVisiblePost = (apId: string | undefined) => {
+  const patchVisiblePost = (
+    apId: string,
+    patch: PostPatch,
+    row?: ThreadRow,
+  ) => {
+    const update = (current: Post) =>
+      current.ap_id === apId ? patch(current) : current;
+    if (row !== "reply") {
+      setPost((current) => (current ? update(current) : current));
+    }
+    if (row !== "main") setReplies((current) => current.map(update));
+  };
+
+  const capturePostProjection = (
+    targetId: string,
+    parentId: string | undefined,
+    row: ThreadRow = "main",
+  ) => {
     const { isCurrent } = captureLoad();
-    return () => isMounted() && isCurrent() && post()?.ap_id === apId;
+    const isVisible = () =>
+      isMounted() && isCurrent() && post()?.ap_id === parentId;
+    return {
+      isVisible,
+      patch: (update: PostPatch) => {
+        if (!isVisible()) return false;
+        patchVisiblePost(targetId, update, row);
+        return true;
+      },
+    };
+  };
+
+  const captureRefreshTarget = (targetId: string, parentId: string) => {
+    const currentId = post()?.ap_id;
+    const isMain = currentId === targetId;
+    if (
+      !isMain &&
+      (currentId !== parentId ||
+        !replies().some((reply) => reply.ap_id === targetId))
+    )
+      return null;
+    const { isCurrent } = captureLoad();
+    return {
+      isCurrent,
+      patch: (update: PostPatch) =>
+        patchVisiblePost(targetId, update, isMain ? "main" : "reply"),
+    };
+  };
+
+  const removeReply = (apId: string) => {
+    if (!replies().some((reply) => reply.ap_id === apId)) return false;
+    setReplies((current) => current.filter((reply) => reply.ap_id !== apId));
+    const current = post();
+    if (current) {
+      setPost({
+        ...current,
+        reply_count: Math.max(0, current.reply_count - 1),
+      });
+    }
+    return true;
   };
 
   const captureReplyProjection = (target: Post) => {
@@ -167,9 +226,7 @@ export function usePostDetailThread({
 
   return {
     post,
-    setPost,
     replies,
-    setReplies,
     replyTarget,
     loading,
     loadFailed,
@@ -178,8 +235,10 @@ export function usePostDetailThread({
     loadingMoreReplies,
     retryLoad,
     loadMoreReplies,
-    captureLoad,
-    captureVisiblePost,
+    patchVisiblePost,
+    capturePostProjection,
+    captureRefreshTarget,
     captureReplyProjection,
+    removeReply,
   };
 }
