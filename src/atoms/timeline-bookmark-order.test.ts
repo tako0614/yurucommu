@@ -726,6 +726,156 @@ test("duplicate optimistic toggle leaves no extra shared mutation ticket", async
   }
 });
 
+for (const [bookmarked, method] of [
+  [false, "POST"],
+  [true, "DELETE"],
+] as const) {
+  test(`Home bookmark ${method} rolls back one refused write and accepts a retry`, async () => {
+    const h = await fixture();
+    const work: Promise<unknown>[] = [];
+    const target = post("retry-bookmark", 10, bookmarked);
+    const bookmarkPath = `/api/posts/${encodeURIComponent(target.ap_id)}/bookmark`;
+    const visibleFlags = () => [
+      h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked,
+      h.store.get(h.cache.followingPostsAtom)[0]?.bookmarked,
+    ];
+    try {
+      h.store.set(h.cache.timelinePostsAtom, [target]);
+      h.store.set(h.cache.followingPostsAtom, [target]);
+      const refused = h.store.set(
+        h.timeline.toggleTimelineBookmarkAtom,
+        target,
+      );
+      work.push(refused);
+      const first = await h.waitFor(1);
+      expect(first.method).toBe(method);
+      expect(first.url.pathname).toBe(bookmarkPath);
+      expect(visibleFlags()).toEqual([!bookmarked, !bookmarked]);
+      expect(h.activeCount()).toBe(1);
+      expect(h.activeMutations()).toBe(1);
+
+      await h.store.set(h.timeline.toggleTimelineBookmarkAtom, target);
+      expect(h.requests).toHaveLength(1);
+      expect(h.activeCount()).toBe(1);
+      expect(h.activeMutations()).toBe(1);
+
+      first.pending.resolve(new Response("unavailable", { status: 503 }));
+      await expect(refused).rejects.toThrow();
+      expect(visibleFlags()).toEqual([bookmarked, bookmarked]);
+      expect(h.activeCount()).toBe(0);
+      expect(h.activeMutations()).toBe(0);
+
+      const retried = h.store.set(
+        h.timeline.toggleTimelineBookmarkAtom,
+        target,
+      );
+      work.push(retried);
+      const second = await h.waitFor(2);
+      expect(second.method).toBe(method);
+      expect(second.url.pathname).toBe(bookmarkPath);
+      second.pending.resolve(new Response(JSON.stringify({ success: true })));
+      await retried;
+      expect(visibleFlags()).toEqual([!bookmarked, !bookmarked]);
+      expect(h.activeCount()).toBe(0);
+      expect(h.activeMutations()).toBe(0);
+    } finally {
+      await h.cleanup(work);
+    }
+  });
+}
+
+test("Home keeps the wire and ticket bookmark snapshots distinct in read order", async () => {
+  const h = await fixture();
+  const work: Promise<unknown>[] = [];
+  const target = post("bookmark-read-order", 10, false);
+  const reads: string[] = [];
+  let bookmarkedReads = 0;
+  const action = Object.create(target, {
+    ap_id: {
+      get() {
+        reads.push("ap_id");
+        return target.ap_id;
+      },
+    },
+    bookmarked: {
+      get() {
+        reads.push("bookmarked");
+        return bookmarkedReads++ > 0;
+      },
+    },
+  }) as Post;
+  try {
+    h.store.set(h.cache.timelinePostsAtom, [target]);
+    const toggled = h.store.set(h.timeline.toggleTimelineBookmarkAtom, action);
+    work.push(toggled);
+    const request = await h.waitFor(1);
+    expect(request.method).toBe("POST");
+    expect(reads).toEqual([
+      "bookmarked",
+      "ap_id",
+      "ap_id",
+      "ap_id",
+      "bookmarked",
+      "ap_id",
+    ]);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(true);
+    request.pending.resolve(new Response(JSON.stringify({ success: true })));
+    await toggled;
+    expect(bookmarkedReads).toBe(2);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked).toBe(false);
+    expect(h.activeCount()).toBe(0);
+    expect(h.activeMutations()).toBe(0);
+  } finally {
+    await h.cleanup(work);
+  }
+});
+
+test("Home retries missing ticket acquisition only on an eligible rollback", async () => {
+  const h = await fixture();
+  const work: Promise<unknown>[] = [];
+  const target = post("rollback-ticket", 10, false);
+  let bookmarkedReads = 0;
+  const action = Object.create(target, {
+    bookmarked: {
+      get() {
+        if (++bookmarkedReads === 2)
+          h.store.set(h.auth.instancesLoadingAtom, true);
+        return false;
+      },
+    },
+  }) as Post;
+  const flags = () => [
+    h.store.get(h.cache.timelinePostsAtom)[0]?.bookmarked,
+    h.store.get(h.cache.followingPostsAtom)[0]?.bookmarked,
+  ];
+  try {
+    h.store.set(h.cache.timelinePostsAtom, [target]);
+    h.store.set(h.cache.followingPostsAtom, [target]);
+    const toggled = h.store.set(h.timeline.toggleTimelineBookmarkAtom, action);
+    work.push(toggled);
+    const request = await h.waitFor(1);
+    expect(request.method).toBe("POST");
+    expect(h.store.get(h.auth.instancesLoadingAtom)).toBe(true);
+    expect(bookmarkedReads).toBe(2);
+    expect(h.activeMutations()).toBe(0);
+    expect(h.activeCount()).toBe(1);
+    expect(flags()).toEqual([false, false]);
+
+    h.store.set(h.auth.instancesLoadingAtom, false);
+    h.store.set(h.cache.timelinePostsAtom, [{ ...target, bookmarked: true }]);
+    h.store.set(h.cache.followingPostsAtom, [{ ...target, bookmarked: true }]);
+    request.pending.resolve(new Response("unavailable", { status: 503 }));
+    await expect(toggled).rejects.toThrow();
+    expect(bookmarkedReads).toBe(3);
+    expect(flags()).toEqual([false, false]);
+    expect(h.requests).toHaveLength(1);
+    expect(h.activeMutations()).toBe(0);
+    expect(h.activeCount()).toBe(0);
+  } finally {
+    await h.cleanup(work);
+  }
+});
+
 test("an old ACK cannot update the same actor after authentication generation changes", async () => {
   const h = await fixture();
   const work: Promise<unknown>[] = [];

@@ -42,6 +42,15 @@ function updatePost(
 // until refetch. While a toggle for a key is outstanding, further taps no-op.
 const inFlightToggles = new Set<string>();
 
+type UpdatePosts = (update: (posts: Post[]) => Post[]) => void;
+
+type OptimisticToggleCallbacks = {
+  setPosts: UpdatePosts;
+  onAcknowledged?: () => void;
+  canRollback?: () => boolean;
+  beforeRollback?: () => void;
+};
+
 // Optimistic toggle: apply the UI change immediately, call the API, and roll
 // back if it fails. Keeps the like/repost/bookmark buttons snappy instead of
 // waiting a network round-trip before reflecting the tap. Re-throws on failure
@@ -49,37 +58,41 @@ const inFlightToggles = new Set<string>();
 async function optimisticToggle(
   key: string,
   apId: string,
-  setPosts: (fn: (prev: Post[]) => Post[]) => void,
+  start: () => OptimisticToggleCallbacks,
   apply: (p: Post) => Post,
   revert: (p: Post) => Post,
   call: () => Promise<unknown>,
-  onAcknowledged?: () => void,
-  canRollback: () => boolean = () => true,
 ) {
   if (inFlightToggles.has(key)) return;
   inFlightToggles.add(key);
+  const {
+    setPosts,
+    onAcknowledged,
+    canRollback = () => true,
+    beforeRollback,
+  } = start();
   setPosts((prev) => updatePost(prev, apId, apply));
   try {
     await call();
     onAcknowledged?.();
   } catch (e) {
     console.error("Interaction failed:", e);
-    if (canRollback()) setPosts((prev) => updatePost(prev, apId, revert));
+    if (canRollback()) {
+      beforeRollback?.();
+      setPosts((prev) => updatePost(prev, apId, revert));
+    }
     throw e;
   } finally {
     inFlightToggles.delete(key);
   }
 }
 
-export async function toggleLike(
-  post: Post,
-  setPosts: (fn: (prev: Post[]) => Post[]) => void,
-) {
+export async function toggleLike(post: Post, setPosts: UpdatePosts) {
   const liked = post.liked;
   await optimisticToggle(
     `like:${post.ap_id}`,
     post.ap_id,
-    setPosts,
+    () => ({ setPosts }),
     (p) => ({
       ...p,
       liked: !liked,
@@ -90,15 +103,12 @@ export async function toggleLike(
   );
 }
 
-export async function toggleRepost(
-  post: Post,
-  setPosts: (fn: (prev: Post[]) => Post[]) => void,
-) {
+export async function toggleRepost(post: Post, setPosts: UpdatePosts) {
   const reposted = post.reposted;
   await optimisticToggle(
     `repost:${post.ap_id}`,
     post.ap_id,
-    setPosts,
+    () => ({ setPosts }),
     (p) => ({
       ...p,
       reposted: !reposted,
@@ -115,20 +125,16 @@ export async function toggleRepost(
 
 export async function toggleBookmark(
   post: Post,
-  setPosts: (fn: (prev: Post[]) => Post[]) => void,
-  onAcknowledged?: (bookmarked: boolean) => void,
-  canRollback?: () => boolean,
+  start: () => OptimisticToggleCallbacks,
 ) {
   const bookmarked = post.bookmarked;
   await optimisticToggle(
     `bookmark:${post.ap_id}`,
     post.ap_id,
-    setPosts,
+    start,
     (p) => ({ ...p, bookmarked: !bookmarked }),
     (p) => ({ ...p, bookmarked }),
     () => (bookmarked ? unbookmarkPost(post.ap_id) : bookmarkPost(post.ap_id)),
-    () => onAcknowledged?.(!bookmarked),
-    canRollback,
   );
 }
 
