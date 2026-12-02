@@ -19,7 +19,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { FormData, Miniflare } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { createSyntheticUpdateIssuer } from "./release-update-oidc.mjs";
-import { lockedPackageVersion } from "./check-core-release.mjs";
+import {
+  readCheckedSchemaBundle,
+  serializeSchemaBundle,
+} from "./generate-schema-bundle.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OLD_VERSION = "2.2.0";
@@ -30,10 +33,6 @@ const SCHEMA_SHA =
   "b8b0f105e307cbaebace94cab8920e8c62f8f02f178e02ead55bfa3de3e705ab";
 const LEGACY_CORE_VERSION = "4.1.11";
 const LEGACY_SCHEMA_COUNT = 29;
-const MIGRATED_SCHEMA_COUNT = 35;
-const PENDING_MIGRATIONS = [31, 32, 33, 34, 35, 36].map(
-  (n) => String(n).padStart(4, "0") + "_",
-);
 const MIGRATION_FILE_RE = /^\d{4}_[a-z0-9_]+\.sql$/;
 const ORIGIN = "https://session-update.yurucommu.invalid";
 const WORKER_NAME = "yurucommu-update-continuity";
@@ -93,72 +92,48 @@ function artifact(path, label) {
   need(bytes.length > 0, label + "-file-not-empty");
   return { bytes, sha: hash(bytes) };
 }
-function schemaBundle() {
+async function schemaBundle() {
   const legacyBytes = readFileSync(
     resolve(REPO, "scripts/fixtures/yurucommu-v2.2.0-schema-bundle.json"),
   );
   need(hash(legacyBytes) === SCHEMA_SHA, "legacy-schema-v2-2-0-sha256-pin");
-  const currentBytes = readFileSync(
-    resolve(REPO, "deploy/takoform/migrations/schema-bundle.json"),
-  );
   const legacy = JSON.parse(legacyBytes.toString("utf8"));
-  const current = JSON.parse(currentBytes.toString("utf8"));
-  const validate = (bundle, count, label) => {
-    need(
-      bundle.apiVersion === "takosumi.resource-migrations/v1" &&
-        bundle.engine === "sqlite" &&
-        Array.isArray(bundle.entries) &&
-        bundle.entries.length === count,
-      label + "-shape-and-count",
-    );
-    bundle.entries.forEach((entry, i) => {
-      need(
-        typeof entry.name === "string" &&
-          MIGRATION_FILE_RE.test(entry.name) &&
-          typeof entry.sql === "string" &&
-          entry.sha256 === "sha256:" + hash(Buffer.from(entry.sql, "utf8")),
-        label + "-entry-" + String(i + 1).padStart(2, "0") + "-sha256",
-      );
-    });
-  };
-  validate(legacy, LEGACY_SCHEMA_COUNT, "legacy-schema");
   need(
-    current.entries.length === LEGACY_SCHEMA_COUNT ||
-      current.entries.length === MIGRATED_SCHEMA_COUNT,
-    "current-schema-supported-count",
+    legacy.apiVersion === "takosumi.resource-migrations/v1" &&
+      legacy.engine === "sqlite" &&
+      Array.isArray(legacy.entries) &&
+      legacy.entries.length === LEGACY_SCHEMA_COUNT,
+    "legacy-schema-shape-and-count",
   );
-  validate(current, current.entries.length, "current-schema");
+  legacy.entries.forEach((entry, index) => {
+    need(
+      typeof entry.name === "string" &&
+        MIGRATION_FILE_RE.test(entry.name) &&
+        typeof entry.sql === "string" &&
+        entry.sha256 === "sha256:" + hash(Buffer.from(entry.sql, "utf8")),
+      "legacy-schema-entry-" + String(index + 1).padStart(2, "0") + "-sha256",
+    );
+  });
+
+  // The product's generator verifies the complete bundle against the exact
+  // installed Core and its lockfile, including the checked-in SQL override.
+  currentCheck = "current-schema-matches-locked-core";
+  const current = await readCheckedSchemaBundle(REPO);
+  const currentBytes = Buffer.from(serializeSchemaBundle(current), "utf8");
   need(
-    current.entries
-      .slice(0, LEGACY_SCHEMA_COUNT)
-      .every(
-        (entry, i) =>
-          entry.name === legacy.entries[i].name &&
-          entry.sha256 === legacy.entries[i].sha256,
-      ),
+    current.entries.length >= LEGACY_SCHEMA_COUNT,
+    "current-schema-retains-legacy-entries",
+  );
+  need(
+    legacy.entries.every(
+      (entry, index) =>
+        entry.name === current.entries[index].name &&
+        entry.sha256 === current.entries[index].sha256,
+    ),
     "current-schema-preserves-exact-legacy-prefix",
   );
-  const migrating = current.entries.length === MIGRATED_SCHEMA_COUNT;
-  if (migrating) {
-    need(
-      current.entries
-        .slice(LEGACY_SCHEMA_COUNT)
-        .every(
-          (entry, i) =>
-            entry.name.startsWith(PENDING_MIGRATIONS[i]) &&
-            hash(
-              readFileSync(
-                resolve(
-                  REPO,
-                  "node_modules/@takosjp/yurucommu-core/migrations",
-                  entry.name,
-                ),
-              ),
-            ) === entry.sha256.slice("sha256:".length),
-        ),
-      "current-schema-exact-core-0031-through-0036",
-    );
-  } else {
+  const migrating = current.entries.length > LEGACY_SCHEMA_COUNT;
+  if (!migrating) {
     need(hash(currentBytes) === SCHEMA_SHA, "same-schema-v2-2-0-sha256-pin");
   }
   const core = JSON.parse(
@@ -171,11 +146,6 @@ function schemaBundle() {
     typeof core.version === "string" &&
       (migrating || core.version === LEGACY_CORE_VERSION),
     "installed-core-version-supported",
-  );
-  const lockText = readFileSync(resolve(REPO, "bun.lock"), "utf8");
-  need(
-    lockedPackageVersion(lockText, "@takosjp/yurucommu-core") === core.version,
-    "installed-core-matches-lockfile",
   );
   const lock = JSON.parse(
     readFileSync(resolve(REPO, "release.lock.json"), "utf8"),
@@ -629,7 +599,7 @@ async function migratePopulated(context, paths, ids, oldState, label) {
     paths,
     ids,
     context.current,
-    label + "-29-to-35",
+    label + "-" + LEGACY_SCHEMA_COUNT + "-to-" + context.current.entries.length,
     {
       applied: context.current.entries
         .slice(LEGACY_SCHEMA_COUNT)
@@ -2245,7 +2215,7 @@ async function run() {
     candidate.sha !== old.sha,
     "candidate-differs-from-immutable-old-worker",
   );
-  const schema = schemaBundle();
+  const schema = await schemaBundle();
   const config = compatibilityConfig();
   currentCheck = "owned-temporary-root";
   const tempRoot = mkdtempSync(join(tmpdir(), "yurucommu-session-update-"));
@@ -2313,7 +2283,7 @@ async function run() {
       kind: "yurucommu.native-session-update-continuity@v1",
       status: "PASSED",
       scope: schema.migrating
-        ? "offline disposable workerd with native persistent D1/KV/R2; published Core runner migrates closed populated 29-schema stores to 35, password lanes deny all outbound fetches, OIDC lanes admit only a local synthetic signed issuer; no cloud, deployment, live identity or real data"
+        ? `offline disposable workerd with native persistent D1/KV/R2; the locked Core runner migrates closed populated stores from ${LEGACY_SCHEMA_COUNT} to ${schema.current.entries.length} migrations, password lanes deny all outbound fetches, OIDC lanes admit only a local synthetic signed issuer; no cloud, deployment, live identity or real data`
         : "offline disposable workerd with native persistent D1/KV/R2; password lanes deny all outbound fetches, OIDC lanes admit only a local synthetic signed issuer, no schema migration, cloud, deployment, live identity, or real data",
       artifacts: {
         oldVersion: OLD_VERSION,
@@ -2333,8 +2303,7 @@ async function run() {
                 "sha256:" + hash(schema.currentBytes),
               legacySchemaEntries: LEGACY_SCHEMA_COUNT,
               candidateSchemaEntries: schema.current.entries.length,
-              migrationMode:
-                "closed-populated-native-29-to-35-public-core-runner",
+              migrationMode: `closed-populated-native-${LEGACY_SCHEMA_COUNT}-to-${schema.current.entries.length}-public-core-runner`,
             }),
       },
       lanes: [dedicated, fallback],
