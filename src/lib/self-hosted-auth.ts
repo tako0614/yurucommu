@@ -1,6 +1,10 @@
 import type { Actor } from "../types/index.ts";
 import { fetchWithTimeout } from "./fetch-with-timeout.ts";
-import type { AuthCheckResult, AuthStrategy, LoginResult } from "./plugin.ts";
+import type {
+  AuthCheckResult,
+  AuthStrategy,
+  LoginResult,
+} from "./plugin-contract.ts";
 
 const EMPTY_RESULT: AuthCheckResult = {
   actor: null,
