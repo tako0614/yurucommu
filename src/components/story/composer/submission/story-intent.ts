@@ -262,12 +262,12 @@ function canonicalTime(value: unknown): number | null {
     : null;
 }
 
-/** Check the actual SDK Story response, never an echoed request or history text. */
+/** Validate the SDK write receipt before adopting its Story ID. */
 export function acknowledgesStory(
   response: unknown,
   scope: StoryIntentScope,
   payload: StoryCreatePayload,
-): response is Story {
+): response is Pick<Story, "ap_id"> {
   if (!response || typeof response !== "object") return false;
   const story = response as Partial<Story>;
   const published = canonicalTime(story.published);
@@ -675,11 +675,10 @@ export function createStoryIntentCoordinator(
         if (!save(next)) record = next;
         return { ...snapshot(), kind: "unconfirmed" };
       }
-      const acknowledged = response as Story;
       const confirmed: CurrentStoryIntentRecord = {
         ...pending,
         status: "confirmed",
-        serverId: acknowledged.ap_id,
+        serverId: response.ap_id,
       };
       if (save(confirmed)) {
         // The response is confirmed even if local cleanup is denied.
