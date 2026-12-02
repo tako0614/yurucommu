@@ -25,6 +25,12 @@ interface CommunityProfileDataOptions {
   t: Translate;
 }
 
+function canManageCommunity(
+  readRole: Accessor<CommunityDetail["member_role"] | undefined>,
+) {
+  return readRole() === "owner" || readRole() === "moderator";
+}
+
 /** Owns the route-scoped community, member, and moderator data read sequence. */
 export function useCommunityProfileData({
   name,
@@ -40,6 +46,7 @@ export function useCommunityProfileData({
   t,
 }: CommunityProfileDataOptions) {
   let communityLoadGen = 0;
+  const canManage = () => canManageCommunity(() => community()?.member_role);
 
   const loadCommunity = async () => {
     const currentName = name();
@@ -54,9 +61,7 @@ export function useCommunityProfileData({
       const membersData = await fetchCommunityMembers(currentName);
       if (gen !== communityLoadGen) return;
       setMembers(membersData);
-      const canManageNow =
-        data.member_role === "owner" || data.member_role === "moderator";
-      if (canManageNow) {
+      if (canManageCommunity(() => data.member_role)) {
         if (
           !(await loadJoinRequests(currentName, () => gen === communityLoadGen))
         )
@@ -84,5 +89,5 @@ export function useCommunityProfileData({
     }
   };
 
-  return { loadCommunity };
+  return { loadCommunity, canManage };
 }
