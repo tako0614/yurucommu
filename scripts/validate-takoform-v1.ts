@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   prepareProviderDevOverride,
   readLocalProviderAuthority,
-} from "./takoform-v1-e2e.ts";
+} from "./takoform-local-provider.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 

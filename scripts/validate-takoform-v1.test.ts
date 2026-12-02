@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { validateTakoformV1 } from "./validate-takoform-v1.ts";
 
@@ -26,6 +26,33 @@ afterEach(async () => {
 });
 
 describe("portable Takoform v1 validation", () => {
+  test("standalone validators import without loading the executable fetch tracer", () => {
+    const source = String.raw`
+      Bun.plugin({
+        name: "reject-fetch-tracer-import",
+        setup(builder) {
+          builder.onLoad({ filter: /\/takoform-v1-e2e\.ts$/ }, () => {
+            throw new Error("standalone validator loaded the fetch tracer");
+          });
+        },
+      });
+      const forbidEffects = () => { throw new Error("validator ran on import"); };
+      Bun.spawn = forbidEffects;
+      Bun.serve = forbidEffects;
+      globalThis.fetch = forbidEffects;
+      await import("./validate-takoform-v1.ts");
+      await import("./validate-takoform-actor-candidate.ts");
+    `;
+    const child = Bun.spawnSync([process.execPath, "-e", source], {
+      cwd: fileURLToPath(new URL(".", import.meta.url)),
+      env: {},
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 10_000,
+    });
+    expect(child.exitCode, child.stderr.toString()).toBe(0);
+  }, 15_000);
+
   test("initializes the public Provider 3 release when no local candidate is configured", async () => {
     const fixture = await mkdtemp(join(tmpdir(), "yurucommu-validate-test-"));
     temporaryDirectories.push(fixture);
