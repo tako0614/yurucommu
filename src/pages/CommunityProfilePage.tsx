@@ -135,7 +135,7 @@ export function CommunityProfilePage() {
     t,
     writeToast: setToasts,
   });
-  const { loadCommunity } = useCommunityProfileData({
+  const { loadCommunity, canManage } = useCommunityProfileData({
     name: () => params.name,
     community,
     setCommunity,
@@ -299,9 +299,6 @@ export function CommunityProfilePage() {
     }
   };
 
-  const canManage = () =>
-    community()?.member_role === "owner" ||
-    community()?.member_role === "moderator";
   const isOwner = () => community()?.member_role === "owner";
 
   return (
