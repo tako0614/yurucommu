@@ -96,15 +96,17 @@ async function fixture() {
     }) as typeof fetch,
   });
   const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { actorAtom } = await import("./auth.ts");
   const store = createStore();
   store.set(actorAtom, owner);
-  store.set(atoms.timelinePostsAtom, [post(0)]);
-  store.set(atoms.newestSeenKeyAtom, `${post(0).published} ${post(0).ap_id}`);
-  store.set(atoms.timelineCursorAtom, "retained-older-cursor");
+  store.set(cache.timelinePostsAtom, [post(0)]);
+  store.set(cache.newestSeenKeyAtom, `${post(0).published} ${post(0).ap_id}`);
+  store.set(cache.timelineCursorAtom, "retained-older-cursor");
   const pending: Promise<void>[] = [];
   return {
     atoms,
+    cache,
     store,
     releases,
     start: () => {
@@ -148,26 +150,26 @@ for (const order of ["older-first", "newer-first"] as const) {
         await releaseOlder();
       }
       const expected = range(1, 30).map(feedItemKey);
-      expect(f.store.get(f.atoms.pendingNewPostsAtom).map(feedItemKey)).toEqual(
+      expect(f.store.get(f.cache.pendingNewPostsAtom).map(feedItemKey)).toEqual(
         expected,
       );
       f.store.set(f.atoms.applyNewPostsAtom);
-      expect(f.store.get(f.atoms.timelinePostsAtom).map(feedItemKey)).toEqual([
+      expect(f.store.get(f.cache.timelinePostsAtom).map(feedItemKey)).toEqual([
         ...expected,
         feedItemKey(post(0)),
       ]);
-      expect(f.store.get(f.atoms.pendingNewPostsAtom)).toEqual([]);
-      expect(f.store.get(f.atoms.newestSeenKeyAtom)).toBe(
+      expect(f.store.get(f.cache.pendingNewPostsAtom)).toEqual([]);
+      expect(f.store.get(f.cache.newestSeenKeyAtom)).toBe(
         `${post(30).published} ${post(30).ap_id}`,
       );
-      expect(f.store.get(f.atoms.timelineCursorAtom)).toBe(
+      expect(f.store.get(f.cache.timelineCursorAtom)).toBe(
         "retained-older-cursor",
       );
       // A repeated head is neither a duplicate row nor a new indicator.
       const repeated = f.start();
       f.releases[2](page(range(11, 30)));
       await repeated;
-      expect(f.store.get(f.atoms.pendingNewPostsAtom)).toEqual([]);
+      expect(f.store.get(f.cache.pendingNewPostsAtom)).toEqual([]);
     } finally {
       await f.cleanup();
     }
@@ -195,15 +197,15 @@ test("late head merges sort equal timestamps by object ID and keep distinct boos
     const expected = [boost(32), boost(31), higher, lower, original].map(
       feedItemKey,
     );
-    expect(f.store.get(f.atoms.pendingNewPostsAtom).map(feedItemKey)).toEqual(
+    expect(f.store.get(f.cache.pendingNewPostsAtom).map(feedItemKey)).toEqual(
       expected,
     );
     f.store.set(f.atoms.applyNewPostsAtom);
-    expect(f.store.get(f.atoms.timelinePostsAtom).map(feedItemKey)).toEqual([
+    expect(f.store.get(f.cache.timelinePostsAtom).map(feedItemKey)).toEqual([
       ...expected,
       feedItemKey(post(0)),
     ]);
-    expect(f.store.get(f.atoms.newestSeenKeyAtom)).toBe(
+    expect(f.store.get(f.cache.newestSeenKeyAtom)).toBe(
       `${post(32).published} ${original.ap_id}`,
     );
   } finally {
@@ -214,7 +216,7 @@ test("late head merges sort equal timestamps by object ID and keep distinct boos
 test("the staged cap keeps the newest 100 entries when the older head settles last", async () => {
   const f = await fixture();
   try {
-    f.store.set(f.atoms.pendingNewPostsAtom, range(1, 95));
+    f.store.set(f.cache.pendingNewPostsAtom, range(1, 95));
     const older = f.start();
     const newer = f.start();
     f.releases[1](page(range(116, 135)));
@@ -222,15 +224,15 @@ test("the staged cap keeps the newest 100 entries when the older head settles la
     f.releases[0](page(range(96, 115)));
     await older;
     const expected = range(36, 135).map(feedItemKey);
-    expect(f.store.get(f.atoms.pendingNewPostsAtom).map(feedItemKey)).toEqual(
+    expect(f.store.get(f.cache.pendingNewPostsAtom).map(feedItemKey)).toEqual(
       expected,
     );
     f.store.set(f.atoms.applyNewPostsAtom);
-    expect(f.store.get(f.atoms.timelinePostsAtom).map(feedItemKey)).toEqual([
+    expect(f.store.get(f.cache.timelinePostsAtom).map(feedItemKey)).toEqual([
       ...expected,
       feedItemKey(post(0)),
     ]);
-    expect(f.store.get(f.atoms.newestSeenKeyAtom)).toBe(
+    expect(f.store.get(f.cache.newestSeenKeyAtom)).toBe(
       `${post(135).published} ${post(135).ap_id}`,
     );
   } finally {

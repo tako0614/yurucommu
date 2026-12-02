@@ -81,6 +81,7 @@ function deferred<T>() {
 type HeldResponse = ReturnType<typeof deferred<Response>> & { path: string };
 type Harness = {
   atoms: typeof import("./timeline.ts");
+  cache: typeof import("./feed-cache.ts");
   postActions: typeof import("./posts.ts");
   composer: typeof import("./post-composer.ts");
   auth: typeof import("./auth.ts");
@@ -176,18 +177,21 @@ async function fixture(): Promise<Harness> {
   });
 
   try {
-    const [atoms, postActions, composer, auth, scope] = await Promise.all([
-      import("./timeline.ts"),
-      import("./posts.ts"),
-      import("./post-composer.ts"),
-      import("./auth.ts"),
-      import("./scope.ts"),
-    ]);
+    const [atoms, cache, postActions, composer, auth, scope] =
+      await Promise.all([
+        import("./timeline.ts"),
+        import("./feed-cache.ts"),
+        import("./posts.ts"),
+        import("./post-composer.ts"),
+        import("./auth.ts"),
+        import("./scope.ts"),
+      ]);
     const store = createStore();
     // Home's real call sites are authenticated before they start a read.
     store.set(auth.actorAtom, actor());
     return {
       atoms,
+      cache,
       postActions,
       composer,
       auth,
@@ -232,20 +236,21 @@ async function fixture(): Promise<Harness> {
 
 function lane(h: Harness, kind: "unified" | "following") {
   const a = h.atoms;
+  const cache = h.cache;
   return kind === "unified"
     ? {
-        posts: a.timelinePostsAtom,
-        cursor: a.timelineCursorAtom,
-        hasMore: a.timelineHasMoreAtom,
-        loadedAt: a.timelineLoadedAtAtom,
+        posts: cache.timelinePostsAtom,
+        cursor: cache.timelineCursorAtom,
+        hasMore: cache.timelineHasMoreAtom,
+        loadedAt: cache.timelineLoadedAtAtom,
         load: a.loadTimelineAtom,
         path: "/api/timeline",
       }
     : {
-        posts: a.followingPostsAtom,
-        cursor: a.followingCursorAtom,
-        hasMore: a.followingHasMoreAtom,
-        loadedAt: a.followingLoadedAtAtom,
+        posts: cache.followingPostsAtom,
+        cursor: cache.followingCursorAtom,
+        hasMore: cache.followingHasMoreAtom,
+        loadedAt: cache.followingLoadedAtAtom,
         load: a.loadFollowingTimelineAtom,
         path: "/api/timeline/following",
       };
@@ -504,16 +509,16 @@ for (const kind of ["unified", "following"] as const) {
       expect(h.store.get(f.cursor)).toBe("unchanged-cursor");
       expect(h.store.get(f.hasMore)).toBe(false);
       if (kind === "unified") {
-        expect(h.store.get(h.atoms.newestSeenKeyAtom)).toBe(
+        expect(h.store.get(h.cache.newestSeenKeyAtom)).toBe(
           `${head.published} ${head.ap_id}`,
         );
-        h.store.set(h.atoms.timelinePostsAtom, [older]);
+        h.store.set(h.cache.timelinePostsAtom, [older]);
         const poll = h.store.set(h.atoms.checkNewPostsAtom);
         await h.waitForHeads(2);
         h.heads[1].resolve(page([head], null, false));
         await poll;
-        expect(h.store.get(h.atoms.pendingNewPostsAtom)).toEqual([]);
-        expect(h.store.get(h.atoms.newestSeenKeyAtom)).toBe(
+        expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual([]);
+        expect(h.store.get(h.cache.newestSeenKeyAtom)).toBe(
           `${head.published} ${head.ap_id}`,
         );
       }
@@ -694,8 +699,8 @@ test("a successful delete mask prevents a later create ACK from restoring the ro
   try {
     await h.store.set(h.postActions.deletePostAtom, deleted.ap_id);
     await acknowledge(h, deleted);
-    expect(h.store.get(h.atoms.timelinePostsAtom)).toEqual([]);
-    expect(h.store.get(h.atoms.followingPostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toEqual([]);
+    expect(h.store.get(h.cache.followingPostsAtom)).toEqual([]);
   } finally {
     await h.cleanup();
   }
@@ -711,13 +716,13 @@ test("a boost entry and the canonical post ACK remain distinct feed entries", as
   } satisfies PostWithRepost;
   try {
     h.store.set(h.auth.actorAtom, actor());
-    h.store.set(h.atoms.timelinePostsAtom, [boost]);
+    h.store.set(h.cache.timelinePostsAtom, [boost]);
     h.setPostResponder(async () => postAck(canonical));
     await h.store.set(h.composer.createPostAtom, {
       content: canonical.content,
     });
 
-    const rows = h.store.get(h.atoms.timelinePostsAtom);
+    const rows = h.store.get(h.cache.timelinePostsAtom);
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => feedItemKey(row))).toEqual([
       canonical.ap_id,
@@ -761,7 +766,7 @@ test("a full request captured in community A cannot replace community B after a 
         community_ap_id: communityB,
       });
       h.store.set(f.posts, [bVisible]);
-      h.store.set(h.atoms.timelineLoadErrorAtom, "community B error");
+      h.store.set(h.cache.timelineLoadErrorAtom, "community B error");
 
       if (outcome === "success") {
         h.heads[0].resolve(
@@ -775,7 +780,7 @@ test("a full request captured in community A cannot replace community B after a 
       expect(h.store.get(f.posts).map((row) => row.ap_id)).toEqual([
         bVisible.ap_id,
       ]);
-      expect(h.store.get(h.atoms.timelineLoadErrorAtom)).toBe(
+      expect(h.store.get(h.cache.timelineLoadErrorAtom)).toBe(
         "community B error",
       );
     } finally {
@@ -847,10 +852,10 @@ test("ACK state is isolated between Jotai stores", async () => {
   try {
     await acknowledge(h, ack);
     expect(
-      h.store.get(h.atoms.timelinePostsAtom).map((row) => row.ap_id),
+      h.store.get(h.cache.timelinePostsAtom).map((row) => row.ap_id),
     ).toEqual([ack.ap_id]);
-    expect(other.get(h.atoms.timelinePostsAtom)).toEqual([]);
-    expect(other.get(h.atoms.followingPostsAtom)).toEqual([]);
+    expect(other.get(h.cache.timelinePostsAtom)).toEqual([]);
+    expect(other.get(h.cache.followingPostsAtom)).toEqual([]);
   } finally {
     await h.cleanup();
   }
@@ -892,7 +897,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
       );
       await loading;
       const rows = h.store.get(
-        kind === "poll" ? h.atoms.pendingNewPostsAtom : f.posts,
+        kind === "poll" ? h.cache.pendingNewPostsAtom : f.posts,
       );
       expect(
         rows
@@ -950,7 +955,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
         await loading;
         expect(
           h.store
-            .get(kind === "poll" ? h.atoms.pendingNewPostsAtom : f.posts)
+            .get(kind === "poll" ? h.cache.pendingNewPostsAtom : f.posts)
             .find((row) => row.ap_id === target.ap_id)?.bookmarked,
         ).toBe(true);
       } finally {
@@ -995,7 +1000,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
       );
       await loading;
       expect(h.store.get(f.posts)).toEqual([next]);
-      expect(h.store.get(h.atoms.pendingNewPostsAtom)).toEqual([]);
+      expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual([]);
       expect(h.store.get(f.cursor)).toBe("actor-cursor");
       expect(h.store.get(f.hasMore)).toBe(true);
       // New active request belongs to the current actor; losing it after a
@@ -1032,14 +1037,14 @@ for (const kind of ["unified", "following", "poll"] as const) {
       h.heads[0]!.resolve(page([target], "next", true));
       await loading;
       h.store.set(f.posts, [post("authority-anchor", 10)]);
-      h.store.set(h.atoms.pendingNewPostsAtom, []);
+      h.store.set(h.cache.pendingNewPostsAtom, []);
       const later = h.store.set(read);
       await h.waitForHeads(2);
       h.heads[1]!.resolve(page([target], "latest", false));
       await later;
       expect(
         h.store
-          .get(kind === "poll" ? h.atoms.pendingNewPostsAtom : f.posts)
+          .get(kind === "poll" ? h.cache.pendingNewPostsAtom : f.posts)
           .find((row) => row.ap_id === target.ap_id)?.bookmarked,
       ).toBe(true);
     } finally {
@@ -1085,7 +1090,7 @@ for (const kind of ["unified", "following", "poll"] as const) {
       await loading;
       expect(
         h.store
-          .get(kind === "poll" ? h.atoms.pendingNewPostsAtom : f.posts)
+          .get(kind === "poll" ? h.cache.pendingNewPostsAtom : f.posts)
           .find((row) => feedItemKey(row) === feedItemKey(boost))?.bookmarked,
       ).toBe(false);
     } finally {
@@ -1100,24 +1105,24 @@ test("overlapping read windows retain ACKs independently and leave later server 
   const target = post("overlapping-window-target", 12, { bookmarked: true });
   const anchor = post("overlapping-anchor", 10);
   try {
-    h.store.set(h.atoms.timelinePostsAtom, [anchor]);
-    h.store.set(h.atoms.followingPostsAtom, [anchor]);
-    h.store.set(h.atoms.followingCursorAtom, "start");
+    h.store.set(h.cache.timelinePostsAtom, [anchor]);
+    h.store.set(h.cache.followingPostsAtom, [anchor]);
+    h.store.set(h.cache.followingCursorAtom, "start");
     const polling = h.store.set(h.atoms.checkNewPostsAtom);
     const paging = h.store.set(h.atoms.loadMoreFollowingTimelineAtom);
     await h.waitForHeads(2);
     await h.store.set(h.postActions.unbookmarkPostAtom, target.ap_id);
     h.heads[0]!.resolve(page([target], "poll", false));
     await polling;
-    expect(h.store.get(h.atoms.pendingNewPostsAtom)[0]!.bookmarked).toBe(false);
+    expect(h.store.get(h.cache.pendingNewPostsAtom)[0]!.bookmarked).toBe(false);
     h.heads[1]!.resolve(page([target], "older", true));
     await paging;
-    expect(h.store.get(h.atoms.followingPostsAtom)[1]!.bookmarked).toBe(false);
+    expect(h.store.get(h.cache.followingPostsAtom)[1]!.bookmarked).toBe(false);
     const later = h.store.set(h.atoms.loadFollowingTimelineAtom);
     await h.waitForHeads(3);
     h.heads[2]!.resolve(page([target], null, false));
     await later;
-    expect(h.store.get(h.atoms.followingPostsAtom)[0]!.bookmarked).toBe(true);
+    expect(h.store.get(h.cache.followingPostsAtom)[0]!.bookmarked).toBe(true);
   } finally {
     await h.cleanup();
   }
@@ -1127,7 +1132,7 @@ test("a failed optimistic Home unsave cannot roll back a later confirmed Bookmar
   const h = await fixture();
   const target = post("rollback-after-detail-ack", 10, { bookmarked: true });
   try {
-    h.store.set(h.atoms.timelinePostsAtom, [target]);
+    h.store.set(h.cache.timelinePostsAtom, [target]);
     const loading = h.store.set(h.atoms.loadTimelineAtom);
     await h.waitForHeads(1);
     const failedDelete = deferred<Response>();
@@ -1141,10 +1146,10 @@ test("a failed optimistic Home unsave cannot roll back a later confirmed Bookmar
     ).toBe(true);
     failedDelete.reject(new TypeError("earlier Home ACK lost"));
     await expect(toggling).rejects.toThrow();
-    expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(false);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(false);
     h.heads[0]!.resolve(page([target], null, false));
     await loading;
-    expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(false);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(false);
   } finally {
     await h.cleanup();
   }
@@ -1155,11 +1160,11 @@ for (const later of ["none", "other-object"] as const) {
     const h = await fixture();
     const target = post("rollback-owned-target", 10, { bookmarked: true });
     try {
-      h.store.set(h.atoms.timelinePostsAtom, [target]);
+      h.store.set(h.cache.timelinePostsAtom, [target]);
       const failedDelete = deferred<Response>();
       h.setDeleteResponder(() => failedDelete.promise);
       const toggling = h.store.set(h.atoms.toggleTimelineBookmarkAtom, target);
-      expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(false);
+      expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(false);
       if (later === "other-object") {
         h.setDeleteResponder(
           async () => new Response(JSON.stringify({ success: true })),
@@ -1171,7 +1176,7 @@ for (const later of ["none", "other-object"] as const) {
       }
       failedDelete.reject(new TypeError("Home write failed"));
       await expect(toggling).rejects.toThrow();
-      expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(true);
+      expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(true);
     } finally {
       await h.cleanup();
     }
@@ -1202,7 +1207,7 @@ for (const source of ["Home like", "Home repost", "post-list like"] as const) {
         requests.push(`${method} ${url.pathname}`);
         return held.promise;
       });
-      const { store, atoms } = h;
+      const { store, atoms, cache } = h;
       const unified = lane(h, "unified");
       const following = lane(h, "following");
       const loadedAt = Date.now();
@@ -1211,7 +1216,7 @@ for (const source of ["Home like", "Home repost", "post-list like"] as const) {
         store.set(feed.loadedAt, loadedAt);
         store.set(feed.cursor, "keep-cursor");
       }
-      store.set(atoms.pendingNewPostsAtom, rows);
+      store.set(cache.pendingNewPostsAtom, rows);
       const changing =
         source === "post-list like"
           ? store.set(
@@ -1239,7 +1244,7 @@ for (const source of ["Home like", "Home repost", "post-list like"] as const) {
       };
       checkRows(store.get(unified.posts), 1);
       checkRows(store.get(following.posts), delta);
-      expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+      expect(store.get(cache.pendingNewPostsAtom)).toBe(rows);
       if (source === "post-list like") expect(local[0]?.liked).toBe(true);
 
       held.resolve(new Response("refused", { status: 503 }));
@@ -1249,7 +1254,7 @@ for (const source of ["Home like", "Home repost", "post-list like"] as const) {
       ]);
       checkRows(store.get(unified.posts), 0);
       checkRows(store.get(following.posts), 0);
-      expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+      expect(store.get(cache.pendingNewPostsAtom)).toBe(rows);
       expect(local[0]?.liked).toBe(false);
       for (const feed of [unified, following]) {
         expect(store.get(feed.loadedAt)).toBe(loadedAt);
@@ -1268,7 +1273,7 @@ test("a late Detail acknowledgement preserves a changed unified row and its boos
   try {
     const { acknowledgeDetailInteractionAtom, getCachedTimelinePost } =
       await import("./feed-cache.ts");
-    const { store, atoms } = h;
+    const { store, cache } = h;
     const target = post("detail-interaction", 8);
     const boost: PostWithRepost = {
       ...target,
@@ -1276,9 +1281,9 @@ test("a late Detail acknowledgement preserves a changed unified row and its boos
     };
     const newer = { ...target, like_count: 10 };
     const rows = [target, boost];
-    store.set(atoms.timelinePostsAtom, rows);
-    store.set(atoms.followingPostsAtom, rows);
-    store.set(atoms.pendingNewPostsAtom, rows);
+    store.set(cache.timelinePostsAtom, rows);
+    store.set(cache.followingPostsAtom, rows);
+    store.set(cache.pendingNewPostsAtom, rows);
 
     const original = getCachedTimelinePost(store.get, target.ap_id);
     expect(original).toBe(target);
@@ -1290,18 +1295,18 @@ test("a late Detail acknowledgement preserves a changed unified row and its boos
         captured,
         true,
       );
-    store.set(atoms.timelinePostsAtom, [newer, boost]);
+    store.set(cache.timelinePostsAtom, [newer, boost]);
     expect(acknowledgeLike(original)).toBe(true);
-    expect(store.get(atoms.timelinePostsAtom)[0]).toBe(newer);
+    expect(store.get(cache.timelinePostsAtom)[0]).toBe(newer);
 
     expect(acknowledgeLike(newer)).toBe(false);
-    const updated = store.get(atoms.timelinePostsAtom)[0]!;
+    const updated = store.get(cache.timelinePostsAtom)[0]!;
     expect(updated).toEqual({ ...newer, liked: true, like_count: 11 });
-    expect(store.get(atoms.timelinePostsAtom)[1]).toBe(boost);
+    expect(store.get(cache.timelinePostsAtom)[1]).toBe(boost);
     expect(acknowledgeLike(newer)).toBe(false);
-    expect(store.get(atoms.timelinePostsAtom)[0]).toBe(updated);
-    expect(store.get(atoms.followingPostsAtom)).toBe(rows);
-    expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+    expect(store.get(cache.timelinePostsAtom)[0]).toBe(updated);
+    expect(store.get(cache.followingPostsAtom)).toBe(rows);
+    expect(store.get(cache.pendingNewPostsAtom)).toBe(rows);
   } finally {
     await h.cleanup();
   }
@@ -1311,7 +1316,7 @@ test("a reply acknowledgement uses the Detail snapshot count for the older row",
   const h = await fixture();
   try {
     const { acknowledgeFeedReplyAtom } = await import("./feed-cache.ts");
-    const { store, atoms } = h;
+    const { store, cache } = h;
     const oldParent = post("reply-parent", 8);
     const detailParent = { ...oldParent, reply_count: 3 };
     const newerBoost: PostWithRepost = {
@@ -1320,17 +1325,17 @@ test("a reply acknowledgement uses the Detail snapshot count for the older row",
       repost_ap_id: objectId("reply-parent-boost"),
     };
     const rows = [oldParent, newerBoost];
-    store.set(atoms.timelinePostsAtom, rows);
-    store.set(atoms.followingPostsAtom, rows);
-    store.set(atoms.pendingNewPostsAtom, rows);
+    store.set(cache.timelinePostsAtom, rows);
+    store.set(cache.followingPostsAtom, rows);
+    store.set(cache.pendingNewPostsAtom, rows);
 
     store.set(acknowledgeFeedReplyAtom, detailParent, oldParent);
-    expect(store.get(atoms.timelinePostsAtom)).toEqual([
+    expect(store.get(cache.timelinePostsAtom)).toEqual([
       { ...oldParent, reply_count: 4 },
       newerBoost,
     ]);
-    expect(store.get(atoms.followingPostsAtom)).toBe(rows);
-    expect(store.get(atoms.pendingNewPostsAtom)).toBe(rows);
+    expect(store.get(cache.followingPostsAtom)).toBe(rows);
+    expect(store.get(cache.pendingNewPostsAtom)).toBe(rows);
   } finally {
     await h.cleanup();
   }
@@ -1341,7 +1346,7 @@ test("Home edit and author moderation project into visible and staged rows", asy
   try {
     const { acknowledgeFeedEditAtom, hideFeedAuthorAtom } =
       await import("./feed-cache.ts");
-    const { store, atoms } = h;
+    const { store, cache } = h;
     const target = post("edit-target", 8, { liked: true, like_count: 3 });
     const boost: PostWithRepost = {
       ...target,
@@ -1351,9 +1356,9 @@ test("Home edit and author moderation project into visible and staged rows", asy
       author: { ...actor(), ap_id: `${origin}/ap/users/other` },
     });
     const feeds = [
-      atoms.timelinePostsAtom,
-      atoms.followingPostsAtom,
-      atoms.pendingNewPostsAtom,
+      cache.timelinePostsAtom,
+      cache.followingPostsAtom,
+      cache.pendingNewPostsAtom,
     ];
     for (const feed of feeds) store.set(feed, [boost, target, unrelated]);
     const edit = {

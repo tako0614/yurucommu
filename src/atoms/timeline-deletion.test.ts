@@ -144,6 +144,7 @@ for (const lane of [
   test(`confirmed deletion masks a pre-DELETE ${lane} response without losing unrelated rows`, async () => {
     ensureBrowserStorage();
     const atoms = await import("./timeline.ts");
+    const cache = await import("./feed-cache.ts");
     const { deletePostAtom } = await import("./posts.ts");
     const stale = deferred<Response>();
     const m1 = post("delete-me", 5);
@@ -177,14 +178,14 @@ for (const lane of [
       },
       async () => {
         const store = createStore();
-        store.set(atoms.timelinePostsAtom, [m1, m2]);
-        store.set(atoms.followingPostsAtom, [m1, m2]);
-        store.set(atoms.pendingNewPostsAtom, [m1]);
-        store.set(atoms.timelineCursorAtom, "unified-before");
-        store.set(atoms.timelineHasMoreAtom, true);
-        store.set(atoms.followingCursorAtom, "following-before");
-        store.set(atoms.followingHasMoreAtom, true);
-        store.set(atoms.newestSeenKeyAtom, `${m2.published} ${m2.ap_id}`);
+        store.set(cache.timelinePostsAtom, [m1, m2]);
+        store.set(cache.followingPostsAtom, [m1, m2]);
+        store.set(cache.pendingNewPostsAtom, [m1]);
+        store.set(cache.timelineCursorAtom, "unified-before");
+        store.set(cache.timelineHasMoreAtom, true);
+        store.set(cache.followingCursorAtom, "following-before");
+        store.set(cache.followingHasMoreAtom, true);
+        store.set(cache.newestSeenKeyAtom, `${m2.published} ${m2.ap_id}`);
 
         const loading =
           lane === "following-full"
@@ -211,13 +212,13 @@ for (const lane of [
         }
 
         await store.set(deletePostAtom, m1.ap_id);
-        expect(store.get(atoms.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
+        expect(store.get(cache.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
           m2.ap_id,
         ]);
-        expect(store.get(atoms.followingPostsAtom).map((p) => p.ap_id)).toEqual(
+        expect(store.get(cache.followingPostsAtom).map((p) => p.ap_id)).toEqual(
           [m2.ap_id],
         );
-        expect(store.get(atoms.pendingNewPostsAtom)).toEqual([]);
+        expect(store.get(cache.pendingNewPostsAtom)).toEqual([]);
 
         stale.resolve(
           page(
@@ -228,51 +229,51 @@ for (const lane of [
         );
         await loading;
         for (const feed of [
-          atoms.timelinePostsAtom,
-          atoms.followingPostsAtom,
-          atoms.pendingNewPostsAtom,
+          cache.timelinePostsAtom,
+          cache.followingPostsAtom,
+          cache.pendingNewPostsAtom,
         ]) {
           expect(store.get(feed).some((p) => p.ap_id === m1.ap_id)).toBe(false);
         }
         expect(
-          store.get(atoms.timelinePostsAtom).some((p) => p.ap_id === m2.ap_id),
+          store.get(cache.timelinePostsAtom).some((p) => p.ap_id === m2.ap_id),
         ).toBe(true);
         expect(
-          store.get(atoms.followingPostsAtom).some((p) => p.ap_id === m2.ap_id),
+          store.get(cache.followingPostsAtom).some((p) => p.ap_id === m2.ap_id),
         ).toBe(true);
         if (lane === "following-full" || lane === "following-older") {
-          expect(store.get(atoms.followingCursorAtom)).toBe(nextCursor);
-          expect(store.get(atoms.followingHasMoreAtom)).toBe(true);
+          expect(store.get(cache.followingCursorAtom)).toBe(nextCursor);
+          expect(store.get(cache.followingHasMoreAtom)).toBe(true);
           expect(
             store
-              .get(atoms.followingPostsAtom)
+              .get(cache.followingPostsAtom)
               .some((p) => p.ap_id === older.ap_id),
           ).toBe(true);
         }
         if (lane === "unified-full" || lane === "unified-older") {
-          expect(store.get(atoms.timelineCursorAtom)).toBe(nextCursor);
-          expect(store.get(atoms.timelineHasMoreAtom)).toBe(true);
+          expect(store.get(cache.timelineCursorAtom)).toBe(nextCursor);
+          expect(store.get(cache.timelineHasMoreAtom)).toBe(true);
           expect(
             store
-              .get(atoms.timelinePostsAtom)
+              .get(cache.timelinePostsAtom)
               .some((p) => p.ap_id === older.ap_id),
           ).toBe(true);
         }
         if (lane === "head-poll") {
           expect(
             store
-              .get(atoms.pendingNewPostsAtom)
+              .get(cache.pendingNewPostsAtom)
               .some((p) => p.ap_id === older.ap_id),
           ).toBe(false);
-          expect(store.get(atoms.newestSeenKeyAtom)).toBe(
+          expect(store.get(cache.newestSeenKeyAtom)).toBe(
             `${m2.published} ${m2.ap_id}`,
           );
           expect(
-            store.get(atoms.pendingNewPostsAtom).map((p) => p.ap_id),
+            store.get(cache.pendingNewPostsAtom).map((p) => p.ap_id),
           ).toEqual([newCanary.ap_id]);
           store.set(atoms.applyNewPostsAtom);
           expect(
-            store.get(atoms.timelinePostsAtom).map((p) => p.ap_id),
+            store.get(cache.timelinePostsAtom).map((p) => p.ap_id),
           ).toEqual([newCanary.ap_id, m2.ap_id]);
         }
       },
@@ -282,7 +283,7 @@ for (const lane of [
 
 test("canonical deletion removes the original and its boost from all three feeds", async () => {
   ensureBrowserStorage();
-  const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { deletePostAtom } = await import("./posts.ts");
   const m1 = post("canonical", 5);
   const m2 = post("unrelated", 4);
@@ -296,17 +297,17 @@ test("canonical deletion removes the original and its boost from all three feeds
     async () => {
       const store = createStore();
       for (const feed of [
-        atoms.timelinePostsAtom,
-        atoms.followingPostsAtom,
-        atoms.pendingNewPostsAtom,
+        cache.timelinePostsAtom,
+        cache.followingPostsAtom,
+        cache.pendingNewPostsAtom,
       ]) {
         store.set(feed, [boost, m1, m2]);
       }
       await store.set(deletePostAtom, m1.ap_id);
       for (const feed of [
-        atoms.timelinePostsAtom,
-        atoms.followingPostsAtom,
-        atoms.pendingNewPostsAtom,
+        cache.timelinePostsAtom,
+        cache.followingPostsAtom,
+        cache.pendingNewPostsAtom,
       ]) {
         expect(store.get(feed).map((p) => p.ap_id)).toEqual([m2.ap_id]);
       }
@@ -317,7 +318,7 @@ test("canonical deletion removes the original and its boost from all three feeds
 for (const failure of ["refused", "uncertain"] as const) {
   test(`${failure} DELETE leaves every feed row and permits a later write`, async () => {
     ensureBrowserStorage();
-    const atoms = await import("./timeline.ts");
+    const cache = await import("./feed-cache.ts");
     const { deletePostAtom } = await import("./posts.ts");
     const m1 = post("not-confirmed", 5);
     const m2 = post("keep", 4);
@@ -333,17 +334,17 @@ for (const failure of ["refused", "uncertain"] as const) {
       async () => {
         const store = createStore();
         for (const feed of [
-          atoms.timelinePostsAtom,
-          atoms.followingPostsAtom,
-          atoms.pendingNewPostsAtom,
+          cache.timelinePostsAtom,
+          cache.followingPostsAtom,
+          cache.pendingNewPostsAtom,
         ]) {
           store.set(feed, [m1, m2]);
         }
         await expect(store.set(deletePostAtom, m1.ap_id)).rejects.toThrow();
         for (const feed of [
-          atoms.timelinePostsAtom,
-          atoms.followingPostsAtom,
-          atoms.pendingNewPostsAtom,
+          cache.timelinePostsAtom,
+          cache.followingPostsAtom,
+          cache.pendingNewPostsAtom,
         ]) {
           expect(store.get(feed).map((p) => p.ap_id)).toEqual([
             m1.ap_id,
@@ -361,7 +362,7 @@ for (const failure of ["refused", "uncertain"] as const) {
 
 test("deletion mask survives actor changes and direct or updater ACK-shaped writes only in its store", async () => {
   ensureBrowserStorage();
-  const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { deletePostAtom } = await import("./posts.ts");
   const { actorAtom } = await import("./auth.ts");
   const m1 = post("deleted-across-actors", 5);
@@ -371,22 +372,22 @@ test("deletion mask survives actor changes and direct or updater ACK-shaped writ
     async () => {
       const first = createStore();
       first.set(actorAtom, actor("owner"));
-      first.set(atoms.timelinePostsAtom, [m1, m2]);
+      first.set(cache.timelinePostsAtom, [m1, m2]);
       await first.set(deletePostAtom, m1.ap_id);
       first.set(actorAtom, actor("persona"));
       for (const feed of [
-        atoms.timelinePostsAtom,
-        atoms.followingPostsAtom,
-        atoms.pendingNewPostsAtom,
+        cache.timelinePostsAtom,
+        cache.followingPostsAtom,
+        cache.pendingNewPostsAtom,
       ]) {
         first.set(feed, [m1, m2]);
         first.set(feed, (rows) => [m1, ...rows]);
         expect(first.get(feed).map((p) => p.ap_id)).toEqual([m2.ap_id]);
       }
       const freshStore = createStore();
-      freshStore.set(atoms.timelinePostsAtom, [m1, m2]);
+      freshStore.set(cache.timelinePostsAtom, [m1, m2]);
       expect(
-        freshStore.get(atoms.timelinePostsAtom).map((p) => p.ap_id),
+        freshStore.get(cache.timelinePostsAtom).map((p) => p.ap_id),
       ).toEqual([m1.ap_id, m2.ap_id]);
     },
   );
@@ -396,6 +397,7 @@ for (const lane of ["following", "unified"] as const) {
   test(`${lane} all-masked page remains pageable using its server cursor`, async () => {
     ensureBrowserStorage();
     const atoms = await import("./timeline.ts");
+    const cache = await import("./feed-cache.ts");
     const { deletePostAtom } = await import("./posts.ts");
     const m1 = post("masked-page", 5);
     const old = post("next-page", 4);
@@ -416,16 +418,16 @@ for (const lane of ["following", "unified"] as const) {
         const store = createStore();
         const rowsAtom =
           lane === "following"
-            ? atoms.followingPostsAtom
-            : atoms.timelinePostsAtom;
+            ? cache.followingPostsAtom
+            : cache.timelinePostsAtom;
         const cursorAtom =
           lane === "following"
-            ? atoms.followingCursorAtom
-            : atoms.timelineCursorAtom;
+            ? cache.followingCursorAtom
+            : cache.timelineCursorAtom;
         const hasMoreAtom =
           lane === "following"
-            ? atoms.followingHasMoreAtom
-            : atoms.timelineHasMoreAtom;
+            ? cache.followingHasMoreAtom
+            : cache.timelineHasMoreAtom;
         await store.set(deletePostAtom, m1.ap_id);
         await store.set(
           lane === "following"
@@ -450,6 +452,7 @@ for (const lane of ["following", "unified"] as const) {
 test("full reload derives the head watermark from the first surviving row", async () => {
   ensureBrowserStorage();
   const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { deletePostAtom } = await import("./posts.ts");
   const m1 = post("masked-newest", 6);
   const m2 = post("surviving-head", 5);
@@ -462,15 +465,15 @@ test("full reload derives the head watermark from the first surviving row", asyn
       const store = createStore();
       await store.set(deletePostAtom, m1.ap_id);
       await store.set(atoms.loadTimelineAtom);
-      expect(store.get(atoms.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
+      expect(store.get(cache.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
         m2.ap_id,
       ]);
-      expect(store.get(atoms.newestSeenKeyAtom)).toBe(
+      expect(store.get(cache.newestSeenKeyAtom)).toBe(
         `${m2.published} ${m2.ap_id}`,
       );
       await store.set(atoms.checkNewPostsAtom);
-      expect(store.get(atoms.pendingNewPostsAtom)).toEqual([]);
-      expect(store.get(atoms.newestSeenKeyAtom)).toBe(
+      expect(store.get(cache.pendingNewPostsAtom)).toEqual([]);
+      expect(store.get(cache.newestSeenKeyAtom)).toBe(
         `${m2.published} ${m2.ap_id}`,
       );
     },
@@ -481,6 +484,7 @@ for (const lane of ["following", "unified"] as const) {
   test(`${lane} older page filters masked rows before the 300-row tail cap`, async () => {
     ensureBrowserStorage();
     const atoms = await import("./timeline.ts");
+    const cache = await import("./feed-cache.ts");
     const { deletePostAtom } = await import("./posts.ts");
     const m1 = post("masked-incoming", 2);
     const retained = Array.from({ length: 300 }, (_, index) =>
@@ -501,21 +505,21 @@ for (const lane of ["following", "unified"] as const) {
         const store = createStore();
         await store.set(deletePostAtom, m1.ap_id);
         if (lane === "following") {
-          store.set(atoms.followingPostsAtom, retained);
-          store.set(atoms.followingCursorAtom, "before");
+          store.set(cache.followingPostsAtom, retained);
+          store.set(cache.followingCursorAtom, "before");
           await store.set(atoms.loadMoreFollowingTimelineAtom);
           expect(
-            store.get(atoms.followingPostsAtom).map((p) => p.ap_id),
+            store.get(cache.followingPostsAtom).map((p) => p.ap_id),
           ).toEqual(retained.map((p) => p.ap_id));
-          expect(store.get(atoms.followingCursorAtom)).toBe(nextCursor);
+          expect(store.get(cache.followingCursorAtom)).toBe(nextCursor);
         } else {
-          store.set(atoms.timelinePostsAtom, retained);
-          store.set(atoms.timelineCursorAtom, "before");
+          store.set(cache.timelinePostsAtom, retained);
+          store.set(cache.timelineCursorAtom, "before");
           await store.set(atoms.loadMoreTimelineAtom);
           expect(
-            store.get(atoms.timelinePostsAtom).map((p) => p.ap_id),
+            store.get(cache.timelinePostsAtom).map((p) => p.ap_id),
           ).toEqual(retained.map((p) => p.ap_id));
-          expect(store.get(atoms.timelineCursorAtom)).toBe(nextCursor);
+          expect(store.get(cache.timelineCursorAtom)).toBe(nextCursor);
         }
       },
     );
@@ -525,6 +529,7 @@ for (const lane of ["following", "unified"] as const) {
 test("head poll filters masked entries before the 100-item staged cap", async () => {
   ensureBrowserStorage();
   const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { deletePostAtom } = await import("./posts.ts");
   const m1 = post("masked-head", 6);
   const current = post("current-head", 4);
@@ -540,14 +545,14 @@ test("head poll filters masked entries before the 100-item staged cap", async ()
     },
     async () => {
       const store = createStore();
-      store.set(atoms.timelinePostsAtom, [current]);
+      store.set(cache.timelinePostsAtom, [current]);
       store.set(
-        atoms.newestSeenKeyAtom,
+        cache.newestSeenKeyAtom,
         `${current.published} ${current.ap_id}`,
       );
       await store.set(deletePostAtom, m1.ap_id);
       await store.set(atoms.checkNewPostsAtom);
-      expect(store.get(atoms.pendingNewPostsAtom).map((p) => p.ap_id)).toEqual([
+      expect(store.get(cache.pendingNewPostsAtom).map((p) => p.ap_id)).toEqual([
         retainedHead.ap_id,
       ]);
     },
@@ -556,7 +561,7 @@ test("head poll filters masked entries before the 100-item staged cap", async ()
 
 test("rows stay visible until DELETE acknowledgement, then a late create ACK cannot restore them", async () => {
   ensureBrowserStorage();
-  const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const { deletePostAtom } = await import("./posts.ts");
   const composer = await import("./post-composer.ts");
   const { actorAtom } = await import("./auth.ts");
@@ -576,14 +581,14 @@ test("rows stay visible until DELETE acknowledgement, then a late create ACK can
       store.set(composer.postContentAtom, m1.content);
       store.set(composer.postSummaryAtom, "");
       store.set(composer.postVisibilityAtom, "public");
-      store.set(atoms.timelinePostsAtom, [m1, m2]);
-      store.set(atoms.newestSeenKeyAtom, `${m2.published} ${m2.ap_id}`);
+      store.set(cache.timelinePostsAtom, [m1, m2]);
+      store.set(cache.newestSeenKeyAtom, `${m2.published} ${m2.ap_id}`);
       const posting = store.set(composer.createPostAtom, {
         content: m1.content,
         visibility: "public",
       });
       const deleting = store.set(deletePostAtom, m1.ap_id);
-      expect(store.get(atoms.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
+      expect(store.get(cache.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
         m1.ap_id,
         m2.ap_id,
       ]);
@@ -593,11 +598,11 @@ test("rows stay visible until DELETE acknowledgement, then a late create ACK can
         new Response(JSON.stringify({ post: m1 }), { status: 201 }),
       );
       await posting;
-      expect(store.get(atoms.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
+      expect(store.get(cache.timelinePostsAtom).map((p) => p.ap_id)).toEqual([
         m2.ap_id,
       ]);
-      expect(store.get(atoms.followingPostsAtom)).toEqual([]);
-      expect(store.get(atoms.newestSeenKeyAtom)).toBe(
+      expect(store.get(cache.followingPostsAtom)).toEqual([]);
+      expect(store.get(cache.newestSeenKeyAtom)).toBe(
         `${m2.published} ${m2.ap_id}`,
       );
       expect(store.get(composer.postingAtom)).toBe(false);

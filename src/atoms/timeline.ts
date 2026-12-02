@@ -21,51 +21,16 @@ import { scopeQueryAtom } from "./scope.ts";
 import { observedIdentityMarkerAtom } from "./identity-scoped-state.ts";
 import {
   timelinePostsAtom,
-  timelineLoadingAtom,
-  timelineLoadingMoreAtom,
-  timelineHasMoreAtom,
-  timelineCursorAtom,
-  timelineLoadedAtAtom,
-  timelineScrollTopAtom,
-  timelineLoadErrorAtom,
-  followingPostsAtom,
-  followingLoadingAtom,
-  followingLoadingMoreAtom,
-  followingHasMoreAtom,
-  followingCursorAtom,
-  followingLoadedAtAtom,
-  followingScrollTopAtom,
-  followingLoadErrorAtom,
   pendingNewPostsAtom,
   newestSeenKeyAtom,
   MAX_TIMELINE_POSTS,
   deletedTimelinePostIdsAtom,
   postKey,
   bumpNewestSeen,
-  timelineHeadWindowAtom,
-  followingHeadWindowAtom,
   reconcileHeadAcknowledgements,
   projectOptimisticFeedInteractionAtom,
-} from "./feed-cache.ts";
-export {
-  timelinePostsAtom,
-  timelineLoadingAtom,
-  timelineLoadingMoreAtom,
-  timelineHasMoreAtom,
-  timelineCursorAtom,
-  timelineLoadedAtAtom,
-  timelineScrollTopAtom,
-  timelineLoadErrorAtom,
-  followingPostsAtom,
-  followingLoadingAtom,
-  followingLoadingMoreAtom,
-  followingHasMoreAtom,
-  followingCursorAtom,
-  followingLoadedAtAtom,
-  followingScrollTopAtom,
-  followingLoadErrorAtom,
-  pendingNewPostsAtom,
-  newestSeenKeyAtom,
+  homeFeedCache,
+  type HomeFeedTab,
 } from "./feed-cache.ts";
 import {
   type BookmarkMutation,
@@ -84,7 +49,6 @@ import {
 // by the community view filter); "following" = the following-only feed
 // (GET /api/timeline/following). TRANSIENT like the scope filter: it survives
 // route round trips (post detail and back) but resets to "all" on reload.
-export type HomeFeedTab = "all" | "following";
 export const homeFeedTabAtom = atom<HomeFeedTab>("all");
 
 export const toggleHomeFeedInteractionAtom = atom(
@@ -303,20 +267,16 @@ async function loadHeadFeed(
 ): Promise<void> {
   const unified = kind === "all";
   const requestsAtom = unified ? timelineRequestsAtom : followingRequestsAtom;
-  const postsAtom = unified ? timelinePostsAtom : followingPostsAtom;
-  const headWindowAtom = unified
-    ? timelineHeadWindowAtom
-    : followingHeadWindowAtom;
-  const cursorAtom = unified ? timelineCursorAtom : followingCursorAtom;
-  const loadingMoreAtom = unified
-    ? timelineLoadingMoreAtom
-    : followingLoadingMoreAtom;
-  const loadingAtom = unified ? timelineLoadingAtom : followingLoadingAtom;
-  const loadErrorAtom = unified
-    ? timelineLoadErrorAtom
-    : followingLoadErrorAtom;
-  const hasMoreAtom = unified ? timelineHasMoreAtom : followingHasMoreAtom;
-  const loadedAtAtom = unified ? timelineLoadedAtAtom : followingLoadedAtAtom;
+  const {
+    postsAtom,
+    headWindowAtom,
+    cursorAtom,
+    loadingMoreAtom,
+    loadingAtom,
+    loadErrorAtom,
+    hasMoreAtom,
+    loadedAtAtom,
+  } = homeFeedCache[kind];
   const bookmarkReadsAtom = unified
     ? unifiedBookmarkReadsAtom
     : followingBookmarkReadsAtom;
@@ -430,12 +390,8 @@ async function loadOlderFeedPage(
 ): Promise<void> {
   const requestsAtom =
     kind === "all" ? timelineRequestsAtom : followingRequestsAtom;
-  const postsAtom = kind === "all" ? timelinePostsAtom : followingPostsAtom;
-  const loadingMoreAtom =
-    kind === "all" ? timelineLoadingMoreAtom : followingLoadingMoreAtom;
-  const hasMoreAtom =
-    kind === "all" ? timelineHasMoreAtom : followingHasMoreAtom;
-  const cursorAtom = kind === "all" ? timelineCursorAtom : followingCursorAtom;
+  const { postsAtom, loadingMoreAtom, hasMoreAtom, cursorAtom } =
+    homeFeedCache[kind];
   const bookmarkReadsAtom =
     kind === "all" ? unifiedBookmarkReadsAtom : followingBookmarkReadsAtom;
   const requestIdentityMarker = get(observedIdentityMarkerAtom);

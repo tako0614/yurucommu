@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
-import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
+import { useAtom, useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
 import { tAtom } from "../i18n/state.ts";
 import { hydrateScopeAtom, scopeQueryAtom } from "../atoms/scope.ts";
@@ -18,37 +18,26 @@ import {
   toggleTimelineBookmarkAtom,
   applyNewPostsAtom,
   checkNewPostsAtom,
-  followingHasMoreAtom,
-  followingCursorAtom,
-  followingLoadedAtAtom,
-  followingLoadErrorAtom,
-  followingLoadingAtom,
-  followingLoadingMoreAtom,
-  followingPostsAtom,
-  followingScrollTopAtom,
   homeFeedTabAtom,
   loadFollowingTimelineAtom,
   loadMoreFollowingTimelineAtom,
   loadMoreTimelineAtom,
   loadTimelineAtom,
-  pendingNewPostsAtom,
-  timelineHasMoreAtom,
-  timelineCursorAtom,
-  timelineLoadedAtAtom,
-  timelineLoadErrorAtom,
-  timelineLoadingAtom,
-  timelineLoadingMoreAtom,
-  timelinePostsAtom,
-  timelineScrollTopAtom,
-  type HomeFeedTab,
 } from "../atoms/timeline.ts";
 import { deletePostAtom } from "../atoms/posts.ts";
-import { hideFeedAuthorAtom } from "../atoms/feed-cache.ts";
+import {
+  hideFeedAuthorAtom,
+  homeFeedCache,
+  pendingNewPostsAtom,
+  readFeedResumeScroll,
+  type HomeFeedTab,
+} from "../atoms/feed-cache.ts";
 import { blockUser, muteUser, reportContent } from "../lib/api.ts";
 import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import type { ActorStories, Post } from "../types/index.ts";
 
 export function useTimelineState() {
+  const store = useStore();
   const t = useAtomValue(tAtom);
   const currentActor = useAtomValue(actorAtom);
   const toggleHomeFeedInteraction = useSetAtom(toggleHomeFeedInteractionAtom);
@@ -64,26 +53,20 @@ export function useTimelineState() {
   const [loadMoreSentinel, setLoadMoreSentinel] =
     createSignal<HTMLDivElement | null>(null);
 
-  // State atoms — unified ("all") feed
-  const [allPosts, setAllPosts] = useAtom(timelinePostsAtom);
+  const all = homeFeedCache.all;
+  const following = homeFeedCache.following;
+  const [allPosts, setAllPosts] = useAtom(all.postsAtom);
   const scopeQuery = useAtomValue(scopeQueryAtom);
-  const allLoading = useAtomValue(timelineLoadingAtom);
-  const allLoadingMore = useAtomValue(timelineLoadingMoreAtom);
-  const allHasMore = useAtomValue(timelineHasMoreAtom);
-  const allCursor = useAtomValue(timelineCursorAtom);
-  const allLoadError = useAtomValue(timelineLoadErrorAtom);
+  const allLoading = useAtomValue(all.loadingAtom);
+  const allLoadingMore = useAtomValue(all.loadingMoreAtom);
+  const allHasMore = useAtomValue(all.hasMoreAtom);
+  const allLoadError = useAtomValue(all.loadErrorAtom);
 
-  // State atoms — following feed (independent page/cursor/scroll state)
-  const followingPosts = useAtomValue(followingPostsAtom);
-  const followingLoading = useAtomValue(followingLoadingAtom);
-  const followingLoadingMore = useAtomValue(followingLoadingMoreAtom);
-  const followingHasMore = useAtomValue(followingHasMoreAtom);
-  const followingCursor = useAtomValue(followingCursorAtom);
-  const followingLoadError = useAtomValue(followingLoadErrorAtom);
-  const followingLoadedAt = useAtomValue(followingLoadedAtAtom);
-  const [savedFollowingScrollTop, setSavedFollowingScrollTop] = useAtom(
-    followingScrollTopAtom,
-  );
+  const followingPosts = useAtomValue(following.postsAtom);
+  const followingLoading = useAtomValue(following.loadingAtom);
+  const followingLoadingMore = useAtomValue(following.loadingMoreAtom);
+  const followingHasMore = useAtomValue(following.hasMoreAtom);
+  const followingLoadError = useAtomValue(following.loadErrorAtom);
 
   // The home feed tab. Only meaningful on the unfiltered (personal) home: a
   // community view filter replaces the tab bar, so the EFFECTIVE tab snaps to
@@ -138,33 +121,8 @@ export function useTimelineState() {
   const checkNewPosts = useSetAtom(checkNewPostsAtom);
   const applyNewPosts = useSetAtom(applyNewPostsAtom);
 
-  // Freshness window inside which a home re-mount (or a tab switch back)
-  // reuses the in-memory feed instead of resetting it to page 1 (the 30s head
-  // poll keeps the unified feed current). Applies per tab: each feed carries
-  // its own loadedAt/scroll atoms so one tab's reuse never disturbs the other.
-  const TIMELINE_FRESH_MS = 60_000;
-  const timelineLoadedAt = useAtomValue(timelineLoadedAtAtom);
-  const [savedScrollTop, setSavedScrollTop] = useAtom(timelineScrollTopAtom);
-
-  const feedIsFresh = (tab: HomeFeedTab) => {
-    const list = tab === "following" ? followingPosts() : allPosts();
-    const loadedAt =
-      tab === "following" ? followingLoadedAt() : timelineLoadedAt();
-    const olderPage =
-      tab === "following"
-        ? followingHasMore() && followingCursor() !== null
-        : allHasMore() && allCursor() !== null;
-    return (
-      (list.length > 0 || olderPage) &&
-      loadedAt !== null &&
-      Date.now() - loadedAt < TIMELINE_FRESH_MS
-    );
-  };
-  const savedScrollFor = (tab: HomeFeedTab) =>
-    tab === "following" ? savedFollowingScrollTop() : savedScrollTop();
   const saveScrollFor = (tab: HomeFeedTab, offset: number) => {
-    if (tab === "following") setSavedFollowingScrollTop(offset);
-    else setSavedScrollTop(offset);
+    store.set(homeFeedCache[tab].scrollTopAtom, offset);
   };
 
   // Switch between the unified ("all") and following-only home feeds. The
@@ -176,8 +134,8 @@ export function useTimelineState() {
     if (scrollContainerRef)
       saveScrollFor(activeTab(), scrollContainerRef.scrollTop);
     setFeedTab(tab);
-    if (feedIsFresh(tab)) {
-      const offset = savedScrollFor(tab);
+    const offset = readFeedResumeScroll(store.get, tab);
+    if (offset !== null) {
       requestAnimationFrame(() => {
         if (scrollContainerRef) scrollContainerRef.scrollTop = offset;
       });
@@ -209,8 +167,8 @@ export function useTimelineState() {
     // The tab atom survives route round trips, so a return from a post detail
     // lands back on the tab (and reading position) the user left.
     const tab = activeTab();
-    if (feedIsFresh(tab)) {
-      const offset = savedScrollFor(tab);
+    const offset = readFeedResumeScroll(store.get, tab);
+    if (offset !== null) {
       if (offset > 0) {
         // After the current render commits (the <For> list is synchronous, so
         // the content height is already there; images may still stream in).
@@ -252,7 +210,7 @@ export function useTimelineState() {
         setAllPosts([]);
         // The saved reading position belongs to the PREVIOUS scope's feed; a
         // later re-mount must not restore it into this one.
-        setSavedScrollTop(0);
+        saveScrollFor("all", 0);
         loadTimeline();
         // The StoryBar is scope-filtered too (loadStoriesAtom reads the same
         // scope): clear the stale group list and show the skeleton while the

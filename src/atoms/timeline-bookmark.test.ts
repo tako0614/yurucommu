@@ -106,6 +106,7 @@ async function fixture() {
     },
   });
   const atoms = await import("./timeline.ts");
+  const cache = await import("./feed-cache.ts");
   const postActions = await import("./posts.ts");
   const auth = await import("./auth.ts");
   const store = createStore();
@@ -118,17 +119,18 @@ async function fixture() {
     reposted_by: actor("peer"),
     repost_published: "2026-01-02T00:00:00.000Z",
   };
-  store.set(atoms.timelinePostsAtom, [target, unrelated, boost]);
-  store.set(atoms.followingPostsAtom, [boost, unrelated]);
-  store.set(atoms.pendingNewPostsAtom, [target]);
-  store.set(atoms.timelineLoadedAtAtom, 123);
-  store.set(atoms.followingLoadedAtAtom, 456);
-  store.set(atoms.timelineCursorAtom, "unified-cursor");
-  store.set(atoms.followingCursorAtom, "following-cursor");
-  store.set(atoms.timelineScrollTopAtom, 210);
-  store.set(atoms.followingScrollTopAtom, 340);
+  store.set(cache.timelinePostsAtom, [target, unrelated, boost]);
+  store.set(cache.followingPostsAtom, [boost, unrelated]);
+  store.set(cache.pendingNewPostsAtom, [target]);
+  store.set(cache.timelineLoadedAtAtom, 123);
+  store.set(cache.followingLoadedAtAtom, 456);
+  store.set(cache.timelineCursorAtom, "unified-cursor");
+  store.set(cache.followingCursorAtom, "following-cursor");
+  store.set(cache.timelineScrollTopAtom, 210);
+  store.set(cache.followingScrollTopAtom, 340);
   return {
     atoms,
+    cache,
     postActions,
     auth,
     store,
@@ -151,21 +153,21 @@ test("confirmed unsave updates every cached feed entry after ACK without losing 
   const h = await fixture();
   try {
     const before = [
-      h.store.get(h.atoms.timelinePostsAtom),
-      h.store.get(h.atoms.followingPostsAtom),
-      h.store.get(h.atoms.pendingNewPostsAtom),
+      h.store.get(h.cache.timelinePostsAtom),
+      h.store.get(h.cache.followingPostsAtom),
+      h.store.get(h.cache.pendingNewPostsAtom),
     ];
     const saving = h.store.set(
       h.postActions.unbookmarkPostAtom,
       h.target.ap_id,
     );
-    expect(h.store.get(h.atoms.timelinePostsAtom)).toBe(before[0]);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toBe(before[0]);
     h.pending.resolve(new Response(JSON.stringify({ success: true })));
     expect(await saving).toBe(true);
     for (const [index, feed] of [
-      h.atoms.timelinePostsAtom,
-      h.atoms.followingPostsAtom,
-      h.atoms.pendingNewPostsAtom,
+      h.cache.timelinePostsAtom,
+      h.cache.followingPostsAtom,
+      h.cache.pendingNewPostsAtom,
     ].entries()) {
       expect(h.store.get(feed)).toEqual(
         before[index]!.map((row) =>
@@ -173,13 +175,13 @@ test("confirmed unsave updates every cached feed entry after ACK without losing 
         ),
       );
     }
-    expect(h.store.get(h.atoms.timelinePostsAtom)[1]).toBe(h.unrelated);
-    expect(h.store.get(h.atoms.timelineLoadedAtAtom)).toBe(123);
-    expect(h.store.get(h.atoms.followingLoadedAtAtom)).toBe(456);
-    expect(h.store.get(h.atoms.timelineCursorAtom)).toBe("unified-cursor");
-    expect(h.store.get(h.atoms.followingCursorAtom)).toBe("following-cursor");
-    expect(h.store.get(h.atoms.timelineScrollTopAtom)).toBe(210);
-    expect(h.store.get(h.atoms.followingScrollTopAtom)).toBe(340);
+    expect(h.store.get(h.cache.timelinePostsAtom)[1]).toBe(h.unrelated);
+    expect(h.store.get(h.cache.timelineLoadedAtAtom)).toBe(123);
+    expect(h.store.get(h.cache.followingLoadedAtAtom)).toBe(456);
+    expect(h.store.get(h.cache.timelineCursorAtom)).toBe("unified-cursor");
+    expect(h.store.get(h.cache.followingCursorAtom)).toBe("following-cursor");
+    expect(h.store.get(h.cache.timelineScrollTopAtom)).toBe(210);
+    expect(h.store.get(h.cache.followingScrollTopAtom)).toBe(340);
     expect(h.requests).toEqual([
       {
         path: `/api/posts/${encodeURIComponent(h.target.ap_id)}/bookmark`,
@@ -196,9 +198,9 @@ for (const outcome of ["503", "ack-loss"] as const) {
     const h = await fixture();
     try {
       const feeds = [
-        h.atoms.timelinePostsAtom,
-        h.atoms.followingPostsAtom,
-        h.atoms.pendingNewPostsAtom,
+        h.cache.timelinePostsAtom,
+        h.cache.followingPostsAtom,
+        h.cache.pendingNewPostsAtom,
       ];
       const before = feeds.map((feed) => h.store.get(feed));
       const result = h.store.set(
@@ -231,18 +233,18 @@ for (const nextActor of [null, actor("persona")]) {
       );
       h.store.set(h.auth.actorAtom, nextActor);
       const feeds = [
-        h.atoms.timelinePostsAtom,
-        h.atoms.followingPostsAtom,
-        h.atoms.pendingNewPostsAtom,
+        h.cache.timelinePostsAtom,
+        h.cache.followingPostsAtom,
+        h.cache.pendingNewPostsAtom,
       ];
       for (const feed of feeds) expect(h.store.get(feed)).toEqual([]);
       if (nextActor) {
         await h.store.set(h.atoms.loadTimelineAtom);
         await h.store.set(h.atoms.loadFollowingTimelineAtom);
-        expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(
+        expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(
           true,
         );
-        expect(h.store.get(h.atoms.followingPostsAtom)[0]!.bookmarked).toBe(
+        expect(h.store.get(h.cache.followingPostsAtom)[0]!.bookmarked).toBe(
           true,
         );
       }
@@ -251,7 +253,7 @@ for (const nextActor of [null, actor("persona")]) {
       expect(await result).toBe(false);
       for (const [index, feed] of feeds.entries())
         expect(h.store.get(feed)).toBe(before[index]);
-      expect(h.store.get(h.atoms.pendingNewPostsAtom)).toEqual([]);
+      expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual([]);
       expect(
         h.requests.filter((request) => request.method === "DELETE"),
       ).toHaveLength(1);
@@ -264,7 +266,7 @@ for (const nextActor of [null, actor("persona")]) {
 test("same actor profile refresh preserves confirmed unsave while absent feed entries remain absent", async () => {
   const h = await fixture();
   try {
-    h.store.set(h.atoms.pendingNewPostsAtom, [h.unrelated]);
+    h.store.set(h.cache.pendingNewPostsAtom, [h.unrelated]);
     const result = h.store.set(
       h.postActions.unbookmarkPostAtom,
       h.target.ap_id,
@@ -275,8 +277,8 @@ test("same actor profile refresh preserves confirmed unsave while absent feed en
     });
     h.pending.resolve(new Response(JSON.stringify({ success: true })));
     expect(await result).toBe(true);
-    expect(h.store.get(h.atoms.timelinePostsAtom)[0]!.bookmarked).toBe(false);
-    expect(h.store.get(h.atoms.pendingNewPostsAtom)).toEqual([h.unrelated]);
+    expect(h.store.get(h.cache.timelinePostsAtom)[0]!.bookmarked).toBe(false);
+    expect(h.store.get(h.cache.pendingNewPostsAtom)).toEqual([h.unrelated]);
   } finally {
     h.cleanup();
   }
@@ -286,12 +288,12 @@ test("anonymous unsave does not issue a mutation or change cache", async () => {
   const h = await fixture();
   try {
     h.store.set(h.auth.actorAtom, null);
-    const before = h.store.get(h.atoms.timelinePostsAtom);
+    const before = h.store.get(h.cache.timelinePostsAtom);
     expect(
       await h.store.set(h.postActions.unbookmarkPostAtom, h.target.ap_id),
     ).toBe(false);
     expect(h.requests).toEqual([]);
-    expect(h.store.get(h.atoms.timelinePostsAtom)).toBe(before);
+    expect(h.store.get(h.cache.timelinePostsAtom)).toBe(before);
   } finally {
     h.cleanup();
   }
