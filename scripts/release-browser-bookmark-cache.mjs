@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { qualifyPostPreviewLinks } from "./release-browser-post-links.mjs";
+import { qualifySearchRemoteLoading } from "./release-browser-search-remote.mjs";
 
 const TIMEOUT = 15_000;
 
@@ -749,8 +750,10 @@ export async function qualifyBookmarkCache({
       "bookmark-delete-503-preserves-row-and-home-state-without-retry",
     );
 
+    let searchRemote;
     if (mode === "candidate") {
       await qualifyPostPreviewLinks(page, origin, failedDelete, marker, checks);
+      searchRemote = await qualifySearchRemoteLoading(page, origin, checks);
     }
     need(
       outboundBlocked === 0 && pageErrors.length === 0,
@@ -760,6 +763,7 @@ export async function qualifyBookmarkCache({
     return {
       status: mode === "baseline" ? "EXPECTED_BASELINE_RED" : "PASSED",
       mode,
+      searchRemote,
       ownerApId: auth.actor.ap_id,
       session: {
         exactSaltedRowVerified: true,
