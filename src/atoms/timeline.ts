@@ -68,40 +68,47 @@ export const toggleTimelineBookmarkAtom = atom(
   null,
   async (get, set, post: Post) => {
     const actorApId = get(actorAtom)?.ap_id;
-    // toggleBookmark would send even when its optimistic callback declines, so
-    // gate before invoking it while the selected instance is being observed.
+    // Gate the write while the selected instance is being observed.
     if (!actorApId || get(logoutBusyAtom) || get(instancesLoadingAtom)) return;
     const interaction = beginBookmarkRead(get, set);
-    let mutation: BookmarkMutation | null = null;
-    let settled = false;
+    let pendingMutation: BookmarkMutation | null = null;
+    const beginMutation = () => {
+      const mutation = set(beginPostBookmarkMutationAtom, {
+        actorApId,
+        apId: post.ap_id,
+        bookmarked: !post.bookmarked,
+      });
+      pendingMutation = mutation;
+      if (mutation) bindBookmarkReadMutation(get, set, interaction, mutation);
+      return mutation;
+    };
     try {
-      await toggleBookmark(
-        post,
-        (update) => {
-          // toggleBookmark can decline a duplicate before this callback. Start
-          // a ticket only once it actually applies the optimistic update.
-          if (!mutation) {
-            mutation = set(beginPostBookmarkMutationAtom, {
-              actorApId,
-              apId: post.ap_id,
-              bookmarked: !post.bookmarked,
-            });
+      await toggleBookmark(post, () => {
+        let mutation = beginMutation();
+        return {
+          setPosts(update) {
+            if (!mutation || !isBookmarkMutationCurrent(get, mutation)) return;
+            set(projectOptimisticFeedInteractionAtom, "home", update);
+          },
+          onAcknowledged() {
+            pendingMutation = null;
             if (mutation)
-              bindBookmarkReadMutation(get, set, interaction, mutation);
-          }
-          if (!mutation || !isBookmarkMutationCurrent(get, mutation)) return;
-          set(projectOptimisticFeedInteractionAtom, "home", update);
-        },
-        () => {
-          if (!mutation) return;
-          settled = true;
-          set(settlePostBookmarkMutationAtom, { mutation, success: true });
-        },
-        () => !hasBookmarkAcknowledgement(get, interaction, post.ap_id),
-      );
+              set(settlePostBookmarkMutationAtom, { mutation, success: true });
+          },
+          canRollback: () =>
+            !hasBookmarkAcknowledgement(get, interaction, post.ap_id),
+          beforeRollback() {
+            // Preserve the retry when eligibility prevented the first ticket.
+            if (!mutation) mutation = beginMutation();
+          },
+        };
+      });
     } finally {
-      if (mutation && !settled)
-        set(settlePostBookmarkMutationAtom, { mutation, success: false });
+      if (pendingMutation)
+        set(settlePostBookmarkMutationAtom, {
+          mutation: pendingMutation,
+          success: false,
+        });
       finishBookmarkRead(get, set, interaction);
     }
   },
