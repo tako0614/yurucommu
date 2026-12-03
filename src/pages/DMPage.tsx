@@ -26,13 +26,10 @@ import { changeMountedConversationCountAtom } from "../atoms/shell.ts";
 import {
   DMContact,
   DMRequest,
-  archiveDMConversation,
-  fetchArchivedDMConversations,
   fetchDMContact,
   fetchDMContacts,
   fetchDMRequests,
   rejectDMRequest,
-  unarchiveDMConversation,
 } from "../lib/api.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
@@ -41,6 +38,7 @@ import { createHorizontalScrollFade } from "../hooks/useHorizontalScrollFade.ts"
 import { isComposingKey } from "../lib/ime.ts";
 import { DMChatPanel } from "../components/dm/DMChatPanel.tsx";
 import { DMContactItem } from "../components/dm/DMContactItem.tsx";
+import { useDMArchive } from "../components/dm/useDMArchive.ts";
 import { NoteBar } from "../components/notes/NoteBar.tsx";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
@@ -184,15 +182,9 @@ export function DMPage() {
   const [searchQuery, setSearchQuery] = createSignal("");
   let searchInputRef: HTMLInputElement | undefined;
   const tabScrollFade = createHorizontalScrollFade();
-  // Archived one-to-one conversations (lazy-loaded when the archived tab opens).
-  const [archived, setArchived] = createSignal<DMContact[]>([]);
-  const [loadingArchived, setLoadingArchived] = createSignal(false);
   // Requests are also lazy-loaded per tab open; without their own flag the tab
   // renders "no requests" while the fetch is still in flight.
   const [loadingRequests, setLoadingRequests] = createSignal(false);
-  const [archiveBusy, setArchiveBusy] = createSignal<Record<string, boolean>>(
-    {},
-  );
   let tabContainerRef!: HTMLDivElement;
   const { t } = useI18n();
   useDocumentTitle(() => {
@@ -260,6 +252,23 @@ export function DMPage() {
       if (isCurrent()) setLoading(false);
     }
   };
+
+  const {
+    archived,
+    loadingArchived,
+    loadArchived,
+    handleArchive,
+    handleUnarchive,
+  } = useDMArchive({
+    isArchivedTab: () => activeTab() === "archived",
+    isDisposed: () => disposed,
+    removeInboxContact: (contact) =>
+      setContacts((prev) => prev.filter((c) => c.ap_id !== contact.ap_id)),
+    loadContacts,
+    refreshDmUnread,
+    setListError,
+    t,
+  });
 
   const loadRequests = async () => {
     if (disposed) return;
@@ -546,80 +555,12 @@ export function DMPage() {
     return result;
   });
 
-  // Lazy-load archived conversations when the archived tab opens or retries.
-  let archivedRead = 0;
-  const loadArchived = async () => {
-    if (disposed) return;
-    const ticket = ++archivedRead;
-    const isCurrent = () => !disposed && ticket === archivedRead;
-    setLoadingArchived(true);
-    setListError(null);
-    try {
-      const data = await fetchArchivedDMConversations();
-      if (!isCurrent()) return;
-      setArchived(data);
-    } catch (e) {
-      if (!isCurrent()) return;
-      console.error("Failed to load archived conversations:", e);
-      // Surface the failure instead of falling through to the empty-state,
-      // which would wrongly read as "no archived conversations".
-      if (activeTab() === "archived") setListError(t("common.error"));
-    } finally {
-      if (isCurrent()) setLoadingArchived(false);
-    }
-  };
-
   createEffect(
     on(activeTab, (tab) => {
       if (tab !== "archived") return;
       void loadArchived();
     }),
   );
-
-  const handleArchive = async (contact: DMContact) => {
-    if (archiveBusy()[contact.ap_id]) return;
-    setArchiveBusy((p) => ({ ...p, [contact.ap_id]: true }));
-    // Optimistically drop it from the inbox; restore by reloading on failure.
-    setContacts((prev) => prev.filter((c) => c.ap_id !== contact.ap_id));
-    try {
-      await archiveDMConversation(contact.ap_id);
-      void refreshDmUnread();
-    } catch (e) {
-      console.error("Failed to archive conversation:", e);
-      setListError(t("dm.archiveFailed"));
-      void loadContacts();
-    } finally {
-      setArchiveBusy((p) => {
-        const next = { ...p };
-        delete next[contact.ap_id];
-        return next;
-      });
-    }
-  };
-
-  const handleUnarchive = async (contact: DMContact) => {
-    if (archiveBusy()[contact.ap_id]) return;
-    setArchiveBusy((p) => ({ ...p, [contact.ap_id]: true }));
-    setArchived((prev) => prev.filter((c) => c.ap_id !== contact.ap_id));
-    try {
-      await unarchiveDMConversation(contact.ap_id);
-      // It returns to the inbox; refresh both the inbox list and the badge.
-      void loadContacts();
-      void refreshDmUnread();
-    } catch (e) {
-      console.error("Failed to unarchive conversation:", e);
-      setListError(t("dm.unarchiveFailed"));
-      fetchArchivedDMConversations()
-        .then(setArchived)
-        .catch(() => {});
-    } finally {
-      setArchiveBusy((p) => {
-        const next = { ...p };
-        delete next[contact.ap_id];
-        return next;
-      });
-    }
-  };
 
   const tabIndex = () => tabs.indexOf(activeTab());
 
