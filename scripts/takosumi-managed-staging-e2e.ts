@@ -1,6 +1,26 @@
 import { createHash } from "node:crypto";
 
 import {
+  normalizeProviderRequirement,
+  parseInstallPlanResponse,
+  parseProviderRequirements,
+  type InstallPlanResponse,
+  type ProviderRequirement,
+} from "./managed-staging-install-plan.ts";
+import {
+  assertClosedKeys,
+  assertExactKeys,
+  boundedText,
+  boundedTextValue,
+  isRecord,
+  MAX_ID_BYTES,
+  nestedRecord,
+  requiredIdentifier,
+  requiredInteger,
+  requiredString,
+  type JsonRecord,
+} from "./managed-staging-validation.ts";
+import {
   readPrivateFile,
   readPrivateFileForTest,
   readSecretFile,
@@ -17,7 +37,13 @@ import {
   runFunctionalProbe,
 } from "./post-deploy-smoke.ts";
 
-export { readPrivateFile, readPrivateFileForTest, readSecretFile };
+export {
+  parseInstallPlanResponse,
+  readPrivateFile,
+  readPrivateFileForTest,
+  readSecretFile,
+};
+export type { ProviderRequirement };
 
 /** Canonical provider source declared by deploy/takoform/main.tf. */
 export const TAKOFORM_PROVIDER_SOURCE =
@@ -40,7 +66,6 @@ const MAX_MANAGED_BROWSER_CLEANUP_TIMEOUT_MS = 60_000;
 const POLL_DELAY_MS = 1_000;
 const MAX_SOURCE_URL_BYTES = 2_048;
 const MAX_REF_BYTES = 512;
-const MAX_ID_BYTES = 256;
 const MAX_RESPONSE_BYTES = 1_048_576;
 const WORKER_VERSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -180,7 +205,6 @@ const OUTPUT_KEYS = [
 ] as const;
 
 type Environment = Readonly<Record<string, string | undefined>>;
-type JsonRecord = Record<string, unknown>;
 type MutationReconciler = (api: ApiClient) => Promise<JsonRecord | undefined>;
 type MutationValidator<T> = (value: JsonRecord) => T;
 
@@ -335,15 +359,6 @@ export interface RunIdentityContext {
   readonly currentStateVersionId: string | null;
 }
 
-export interface ProviderRequirement {
-  readonly provider: string;
-  /** Run projections call the same field `source`; both are accepted. */
-  readonly source?: string;
-  readonly moduleLocalName: string;
-  readonly childAlias?: string;
-  readonly version?: string;
-}
-
 export interface ProviderBindingSelection {
   readonly provider: string;
   readonly moduleLocalName: string;
@@ -427,13 +442,6 @@ export interface ManagedResourceIdentity {
 export interface DestroyAcknowledgementInterval {
   readonly startedAtMs: number;
   readonly acknowledgedAtMs: number;
-}
-
-interface InstallPlanResponse {
-  readonly installPlan: JsonRecord;
-  readonly nextAction: string;
-  readonly action?: JsonRecord;
-  readonly links?: JsonRecord;
 }
 
 class ApiRequestError extends Error {
@@ -1170,48 +1178,6 @@ export function assertManagedLauncherAbsent(value: unknown): void {
 
 function providerTupleKey(requirement: ProviderRequirement): string {
   return `${requirement.provider}\0${requirement.moduleLocalName}\0${requirement.childAlias ?? ""}`;
-}
-
-function normalizeProviderRequirement(
-  requirement: ProviderRequirement,
-  index: number,
-): ProviderRequirement {
-  if (!isRecord(requirement))
-    throw new Error(`provider requirement ${index + 1} was invalid`);
-  const provider = boundedTextValue(
-    typeof requirement.provider === "string"
-      ? requirement.provider
-      : requirement.source,
-    `provider requirement ${index + 1}.provider`,
-    512,
-  );
-  const moduleLocalName = boundedTextValue(
-    requirement.moduleLocalName,
-    `provider requirement ${index + 1}.moduleLocalName`,
-    128,
-  );
-  const childAlias =
-    requirement.childAlias === undefined
-      ? undefined
-      : boundedTextValue(
-          requirement.childAlias,
-          `provider requirement ${index + 1}.childAlias`,
-          128,
-        );
-  const version =
-    requirement.version === undefined
-      ? undefined
-      : boundedTextValue(
-          requirement.version,
-          `provider requirement ${index + 1}.version`,
-          64,
-        );
-  return {
-    provider,
-    moduleLocalName,
-    ...(childAlias ? { childAlias } : {}),
-    ...(version ? { version } : {}),
-  };
 }
 
 export async function runManagedStagingE2E(
@@ -4878,318 +4844,6 @@ function readLaunchUrl(value: JsonRecord): string {
   return url.origin + (url.pathname === "/" ? "/" : url.pathname);
 }
 
-function parseProviderRequirements(value: unknown): ProviderRequirement[] {
-  if (!Array.isArray(value))
-    throw new Error("configuration plan omitted provider requirements");
-  return value.map((candidate, index) =>
-    normalizeProviderRequirement(candidate as ProviderRequirement, index),
-  );
-}
-
-export function parseInstallPlanResponse(
-  value: JsonRecord,
-  expectedPlanId?: string,
-  expectedActionKind?: "choose_module" | "configure" | "reconcile",
-): InstallPlanResponse {
-  assertClosedKeys(
-    value,
-    ["installPlan", "nextAction", "links"],
-    ["action"],
-    "Takosumi install plan response",
-  );
-  const installPlan = nestedRecord(
-    value.installPlan,
-    "Takosumi install plan response.installPlan",
-  );
-  const planId = requiredIdentifier(
-    typeof installPlan.id === "string" ? installPlan.id : undefined,
-    "Takosumi install plan response.installPlan.id",
-  );
-  if (expectedPlanId !== undefined && planId !== expectedPlanId) {
-    throw new Error("Takosumi install plan response id did not match dispatch");
-  }
-  const phase = requiredString(
-    installPlan.phase,
-    "Takosumi install plan response.installPlan.phase",
-  );
-  if (
-    ![
-      "syncing_source",
-      "compiling_install",
-      "analyzing_compatibility",
-      "awaiting_module",
-      "awaiting_configuration",
-      "creating_capsule",
-      "planning",
-      "reviewable",
-      "failed",
-    ].includes(phase)
-  ) {
-    throw new Error("Takosumi install plan response phase was unsupported");
-  }
-  requiredInteger(
-    installPlan.generation,
-    "Takosumi install plan response.installPlan.generation",
-  );
-  const nextAction = requiredString(
-    value.nextAction,
-    "Takosumi install plan response.nextAction",
-  );
-  if (
-    !["reconcile", "choose_module", "configure", "review_run", "none"].includes(
-      nextAction,
-    )
-  ) {
-    throw new Error(
-      "Takosumi install plan response nextAction was unsupported",
-    );
-  }
-  const action =
-    value.action === undefined
-      ? undefined
-      : nestedRecord(value.action, "Takosumi install plan response.action");
-  if (action) assertInstallPlanAction(action, planId);
-  if (
-    expectedActionKind !== undefined &&
-    expectedActionKind !== "reconcile" &&
-    nextAction === expectedActionKind &&
-    (!action || action.kind !== expectedActionKind)
-  ) {
-    throw new Error(
-      `Takosumi install plan ${expectedActionKind} response omitted its closed action projection`,
-    );
-  }
-  const links = nestedRecord(
-    value.links,
-    "Takosumi install plan response.links",
-  );
-  assertClosedKeys(links, ["self"], ["reconcile", "run"], "install plan links");
-  const self = requiredString(links.self, "install plan links.self");
-  if (self !== `/api/v1/install-plans/${encodeURIComponent(planId)}`) {
-    throw new Error("install plan links.self did not bind its InstallPlan");
-  }
-  if (links.reconcile !== undefined) {
-    if (
-      typeof links.reconcile !== "string" ||
-      links.reconcile !== `${self}/reconcile`
-    ) {
-      throw new Error(
-        "install plan links.reconcile did not bind its InstallPlan",
-      );
-    }
-  }
-  const planRunId =
-    installPlan.planRunId === undefined
-      ? undefined
-      : requiredIdentifier(
-          typeof installPlan.planRunId === "string"
-            ? installPlan.planRunId
-            : undefined,
-          "Takosumi install plan response.installPlan.planRunId",
-        );
-  if (links.run !== undefined) {
-    if (
-      !planRunId ||
-      links.run !== `/api/v1/runs/${encodeURIComponent(planRunId)}`
-    ) {
-      throw new Error("install plan links.run did not bind its PlanRun");
-    }
-  }
-  if (nextAction === "review_run" && (!planRunId || links.run === undefined)) {
-    throw new Error("reviewable install plan omitted its PlanRun link");
-  }
-  return {
-    installPlan,
-    nextAction,
-    ...(action ? { action } : {}),
-    links,
-  };
-}
-
-function assertInstallPlanAction(action: JsonRecord, planId: string): void {
-  const kind = requiredString(action.kind, "install plan action.kind");
-  if (kind === "choose_module") {
-    assertExactKeys(
-      action,
-      ["generation", "href", "id", "kind", "method", "modules"],
-      "choose_module install action",
-    );
-    if (action.method !== "POST")
-      throw new Error("choose_module install action method was not POST");
-    requiredIdentifier(
-      typeof action.id === "string" ? action.id : undefined,
-      "choose_module install action.id",
-    );
-    requiredInteger(
-      action.generation,
-      "choose_module install action.generation",
-    );
-    if (
-      action.href !==
-      `/api/v1/install-plans/${encodeURIComponent(planId)}/actions`
-    )
-      throw new Error(
-        "choose_module install action href did not bind its InstallPlan",
-      );
-    if (!Array.isArray(action.modules) || action.modules.length === 0)
-      throw new Error("choose_module install action omitted module candidates");
-    action.modules.forEach((candidate, index) =>
-      assertInstallModuleCandidate(candidate, index),
-    );
-    return;
-  }
-  if (kind === "configure") {
-    assertExactKeys(
-      action,
-      [
-        "compatibilityReportId",
-        "generation",
-        "href",
-        "id",
-        "installConfigId",
-        "kind",
-        "method",
-        "providerRequirements",
-      ],
-      "configure install action",
-    );
-    if (action.method !== "POST")
-      throw new Error("configure install action method was not POST");
-    requiredIdentifier(
-      typeof action.id === "string" ? action.id : undefined,
-      "configure install action.id",
-    );
-    requiredInteger(action.generation, "configure install action.generation");
-    if (
-      action.href !==
-      `/api/v1/install-plans/${encodeURIComponent(planId)}/actions`
-    )
-      throw new Error(
-        "configure install action href did not bind its InstallPlan",
-      );
-    requiredIdentifier(
-      typeof action.installConfigId === "string"
-        ? action.installConfigId
-        : undefined,
-      "configure install action.installConfigId",
-    );
-    requiredIdentifier(
-      typeof action.compatibilityReportId === "string"
-        ? action.compatibilityReportId
-        : undefined,
-      "configure install action.compatibilityReportId",
-    );
-    if (!Array.isArray(action.providerRequirements))
-      throw new Error("configure install action omitted provider requirements");
-    action.providerRequirements.forEach((candidate, index) => {
-      const requirement = nestedRecord(
-        candidate,
-        `configure install action.providerRequirements[${index}]`,
-      );
-      assertClosedKeys(
-        requirement,
-        ["moduleLocalName", "provider"],
-        ["childAlias"],
-        `configure install action.providerRequirements[${index}]`,
-      );
-      normalizeProviderRequirement(
-        requirement as unknown as ProviderRequirement,
-        index,
-      );
-    });
-    return;
-  }
-  throw new Error(`install plan returned unsupported action kind ${kind}`);
-}
-
-function assertInstallModuleCandidate(value: unknown, index: number): void {
-  const module = nestedRecord(
-    value,
-    `choose_module install action.modules[${index}]`,
-  );
-  assertClosedKeys(
-    module,
-    ["path", "providerPackages", "rootProviderRequirements"],
-    [],
-    `choose_module install action.modules[${index}]`,
-  );
-  boundedTextValue(
-    module.path,
-    `choose_module install action.modules[${index}].path`,
-    4_096,
-  );
-  if (!Array.isArray(module.providerPackages)) {
-    throw new Error(
-      `choose_module install action.modules[${index}].providerPackages was invalid`,
-    );
-  }
-  module.providerPackages.forEach((candidate, packageIndex) => {
-    const providerPackage = nestedRecord(
-      candidate,
-      `choose_module install action.modules[${index}].providerPackages[${packageIndex}]`,
-    );
-    assertClosedKeys(
-      providerPackage,
-      ["source"],
-      ["version"],
-      `choose_module install action.modules[${index}].providerPackages[${packageIndex}]`,
-    );
-    boundedTextValue(
-      providerPackage.source,
-      `choose_module install action.modules[${index}].providerPackages[${packageIndex}].source`,
-      512,
-    );
-    if (providerPackage.version !== undefined) {
-      boundedTextValue(
-        providerPackage.version,
-        `choose_module install action.modules[${index}].providerPackages[${packageIndex}].version`,
-        64,
-      );
-    }
-  });
-  if (!Array.isArray(module.rootProviderRequirements)) {
-    throw new Error(
-      `choose_module install action.modules[${index}].rootProviderRequirements was invalid`,
-    );
-  }
-  module.rootProviderRequirements.forEach((candidate, requirementIndex) => {
-    const requirement = nestedRecord(
-      candidate,
-      `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}]`,
-    );
-    assertClosedKeys(
-      requirement,
-      ["moduleLocalName", "source"],
-      ["childAlias", "version"],
-      `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}]`,
-    );
-    boundedTextValue(
-      requirement.source,
-      `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}].source`,
-      512,
-    );
-    boundedTextValue(
-      requirement.moduleLocalName,
-      `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}].moduleLocalName`,
-      128,
-    );
-    if (requirement.childAlias !== undefined) {
-      boundedTextValue(
-        requirement.childAlias,
-        `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}].childAlias`,
-        128,
-      );
-    }
-    if (requirement.version !== undefined) {
-      boundedTextValue(
-        requirement.version,
-        `choose_module install action.modules[${index}].rootProviderRequirements[${requirementIndex}].version`,
-        64,
-      );
-    }
-  });
-}
-
 /** Validate the owner-published configuration-plan response before using its Run id. */
 export function parseConfigurationPlanResponse(value: JsonRecord): JsonRecord {
   assertExactKeys(
@@ -5911,37 +5565,6 @@ function readCapsuleName(value: string | undefined): string {
   return name;
 }
 
-function boundedText(
-  value: string | undefined,
-  label: string,
-  maxBytes: number,
-): string {
-  const text = value?.trim() ?? "";
-  if (
-    !text ||
-    new TextEncoder().encode(text).byteLength > maxBytes ||
-    /[\u0000-\u001f\u007f]/u.test(text)
-  )
-    throw new Error(`${label} is required and bounded`);
-  return text;
-}
-
-function boundedTextValue(
-  value: unknown,
-  label: string,
-  maxBytes: number,
-): string {
-  if (typeof value !== "string") throw new Error(`${label} must be a string`);
-  return boundedText(value, label, maxBytes);
-}
-
-function requiredIdentifier(value: string | undefined, label: string): string {
-  const text = boundedText(value, label, MAX_ID_BYTES);
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/u.test(text))
-    throw new Error(`${label} must be a bounded identifier`);
-  return text;
-}
-
 function readWorkerVersionId(value: unknown, label: string): string {
   const versionId = boundedText(
     typeof value === "string" ? value : undefined,
@@ -6026,41 +5649,6 @@ function requiredDigest(value: unknown, label: string): string {
   return digest;
 }
 
-function assertExactKeys(
-  value: JsonRecord,
-  expected: readonly string[],
-  label: string,
-): void {
-  const actual = Object.keys(value).sort();
-  const keys = [...expected].sort();
-  if (JSON.stringify(actual) !== JSON.stringify(keys)) {
-    throw new Error(`${label} keys were not the closed contract`);
-  }
-}
-
-function assertClosedKeys(
-  value: JsonRecord,
-  required: readonly string[],
-  optional: readonly string[],
-  label: string,
-): void {
-  const allowed = new Set([...required, ...optional]);
-  const actual = Object.keys(value);
-  const missing = required.filter(
-    (key) => !Object.prototype.hasOwnProperty.call(value, key),
-  );
-  const unexpected = actual.filter((key) => !allowed.has(key));
-  if (missing.length !== 0 || unexpected.length !== 0) {
-    const detail = [
-      ...(missing.length !== 0 ? [`missing ${missing.join(",")}`] : []),
-      ...(unexpected.length !== 0
-        ? [`unexpected ${unexpected.join(",")}`]
-        : []),
-    ].join("; ");
-    throw new Error(`${label} keys were not the closed contract (${detail})`);
-  }
-}
-
 function assertPlatformContainer(value: unknown, label: string): JsonRecord {
   const container = nestedRecord(value, label);
   assertExactKeys(
@@ -6140,18 +5728,6 @@ function boundedInteger(
   return parsed;
 }
 
-function requiredString(value: unknown, label: string): string {
-  if (typeof value !== "string" || !value.trim())
-    throw new Error(`${label} was missing`);
-  return value.trim();
-}
-
-function requiredInteger(value: unknown, label: string): number {
-  if (!Number.isSafeInteger(value))
-    throw new Error(`${label} was not an integer`);
-  return value as number;
-}
-
 function assertCanonicalTimestamp(value: unknown, label: string): string {
   if (
     typeof value !== "string" ||
@@ -6164,17 +5740,8 @@ function assertCanonicalTimestamp(value: unknown, label: string): string {
   return value;
 }
 
-function nestedRecord(value: unknown, label: string): JsonRecord {
-  if (!isRecord(value)) throw new Error(`${label} was not an object`);
-  return value;
-}
-
 function assertRunSucceeded(value: JsonRecord, label: string): void {
   if (value.status !== "succeeded") throw new Error(`${label} did not succeed`);
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function sleep(ms: number): Promise<void> {
