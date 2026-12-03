@@ -100,18 +100,6 @@ export function StoryComposer(props: StoryComposerProps) {
     height: 960,
   });
 
-  // Background state — editable via the background panel (preset swatches +
-  // custom solid/gradient picker). Defaults to the signature purple gradient.
-  const [backgroundType, setBackgroundType] = createSignal<
-    "solid" | "gradient"
-  >("gradient");
-  const [solidColor, setSolidColor] = createSignal("#000000");
-  const [gradientColors, setGradientColors] = createSignal([
-    "#667eea",
-    "#764ba2",
-  ]);
-  const [gradientAngle, setGradientAngle] = createSignal(135);
-
   // Overlay state (interactive poll / note / link elements that federate as
   // StoryOverlay and render over the media — not baked into the canvas image).
   const overlayState = useStoryOverlays();
@@ -382,11 +370,7 @@ export function StoryComposer(props: StoryComposerProps) {
   // seeds the initial background so there is no first-frame flash.
   onMount(() => {
     const canvas = new StoryCanvas();
-    canvas.setBackground({
-      type: "gradient",
-      colors: gradientColors(),
-      angle: gradientAngle(),
-    });
+    background.seedCanvas(canvas);
     setStoryCanvas(canvas);
     canvas.render().then(() => {
       setRenderKey((k) => k + 1);
@@ -433,21 +417,9 @@ export function StoryComposer(props: StoryComposerProps) {
     getSelectedLayer,
   });
 
-  useStoryBackground({
+  const background = useStoryBackground({
     get storyCanvas() {
       return storyCanvas();
-    },
-    get backgroundType() {
-      return backgroundType();
-    },
-    get solidColor() {
-      return solidColor();
-    },
-    get gradientColors() {
-      return gradientColors();
-    },
-    get gradientAngle() {
-      return gradientAngle();
     },
     get keepTransparent() {
       return !!video.videoPreview();
@@ -894,20 +866,13 @@ export function StoryComposer(props: StoryComposerProps) {
 
           <StoryComposerBackgroundPanel
             open={backgroundOpen()}
-            fillType={backgroundType()}
-            solidColor={solidColor()}
-            gradientColors={gradientColors()}
-            gradientAngle={gradientAngle()}
-            onSolidColorChange={(color) => {
-              setBackgroundType("solid");
-              setSolidColor(color);
-            }}
-            onGradientChange={(colors, angle) => {
-              setBackgroundType("gradient");
-              setGradientColors(colors);
-              setGradientAngle(angle);
-            }}
-            onFillTypeChange={setBackgroundType}
+            fillType={background.fillType()}
+            solidColor={background.solidColor()}
+            gradientColors={background.gradientColors()}
+            gradientAngle={background.gradientAngle()}
+            onSolidColorChange={background.setSolid}
+            onGradientChange={background.setGradient}
+            onFillTypeChange={background.setFillType}
             onClose={() => dismissPanel("background")}
           />
 

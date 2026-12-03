@@ -95,10 +95,9 @@ export function StoryComposerBackgroundPanel(
                 <button
                   type="button"
                   role="radio"
-                  onClick={() => {
-                    props.onFillTypeChange("gradient");
-                    props.onGradientChange(preset.colors, preset.angle);
-                  }}
+                  onClick={() =>
+                    props.onGradientChange(preset.colors, preset.angle)
+                  }
                   aria-label={`${t("story.selectGradient")}: ${preset.colors.join("、")}`}
                   aria-checked={active()}
                   tabIndex={swatchTabIndex(active(), index(), anyActive())}
@@ -121,10 +120,7 @@ export function StoryComposerBackgroundPanel(
                 <button
                   type="button"
                   role="radio"
-                  onClick={() => {
-                    props.onFillTypeChange("solid");
-                    props.onSolidColorChange(color);
-                  }}
+                  onClick={() => props.onSolidColorChange(color)}
                   aria-label={t("story.selectColor").replace("{color}", color)}
                   aria-checked={active()}
                   // After the gradients, so never the first swatch.
