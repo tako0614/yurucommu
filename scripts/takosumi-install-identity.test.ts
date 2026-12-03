@@ -84,6 +84,33 @@ async function collectFacts(
   };
 }
 
+// The local cases use the scanned module and recorded Host profile. Each case
+// supplies any publication facts its assertion needs.
+function collectLocalFacts(): InstallIdentityFacts {
+  const repository = readRepositoryIdentity();
+  const installRef = readSiteInstallLinks(
+    repository.siteHtml,
+  )[0]!.url.searchParams.get("ref")!;
+  const module = repository.modules.find(
+    ({ path }) => path === repository.tcs.modulePath,
+  )!;
+  return {
+    repositoryUrl: YURUCOMMU_REPOSITORY,
+    repository,
+    remote: {
+      releaseTags: [],
+      tagCommit: null,
+      installTarget: {
+        ref: installRef,
+        modulePath: module.path,
+        module,
+        appVersion: repository.version,
+      },
+    },
+    hostProfile: readHostSupportProfile(),
+  };
+}
+
 describe("recorded Takoform Host support profile", () => {
   test(
     "projects the published Takoserver declaration it is derived from",
@@ -166,144 +193,132 @@ describe("install identity", () => {
     NETWORK_TEST_TIMEOUT_MS,
   );
 
-  test(
-    "refuses a release.lock.json commit that is not the released tag commit",
-    async () => {
-      const facts = await collectFacts();
-      const pinnedCommit = "0".repeat(40);
-      const publishedCommit = "1".repeat(40);
-      const releaseLock = {
-        ...facts.repository.releaseLock,
-        releases: {
-          ...facts.repository.releaseLock.releases,
-          [facts.repository.tag]: {
-            artifact: {
-              filename: "yurucommu-worker.js",
-              url:
-                `https://github.com/tako0614/yurucommu/releases/download/` +
-                `${facts.repository.tag}/yurucommu-worker.js`,
-              sha256: facts.repository.bundleSha256,
-            },
-            manifest: {
-              url:
-                `https://github.com/tako0614/yurucommu/releases/download/` +
-                `${facts.repository.tag}/takosumi-artifact.json`,
-              sha256: `sha256:${"0".repeat(64)}`,
-            },
-            commit: pinnedCommit,
-            seededFrom: "test fixture",
+  test("refuses a release.lock.json commit that is not the released tag commit", () => {
+    const facts = collectLocalFacts();
+    const pinnedCommit = "0".repeat(40);
+    const publishedCommit = "1".repeat(40);
+    const releaseLock = {
+      ...facts.repository.releaseLock,
+      releases: {
+        ...facts.repository.releaseLock.releases,
+        [facts.repository.tag]: {
+          artifact: {
+            filename: "yurucommu-worker.js",
+            url:
+              `https://github.com/tako0614/yurucommu/releases/download/` +
+              `${facts.repository.tag}/yurucommu-worker.js`,
+            sha256: facts.repository.bundleSha256,
+          },
+          manifest: {
+            url:
+              `https://github.com/tako0614/yurucommu/releases/download/` +
+              `${facts.repository.tag}/takosumi-artifact.json`,
+            sha256: `sha256:${"0".repeat(64)}`,
+          },
+          commit: pinnedCommit,
+          seededFrom: "test fixture",
+        },
+      },
+    };
+    const failures = evaluateInstallIdentity({
+      ...facts,
+      repository: { ...facts.repository, releaseLock },
+      remote: { ...facts.remote, tagCommit: publishedCommit },
+    });
+    expect(failures.join("\n")).toContain(
+      `tag ${facts.repository.tag} resolves to ${publishedCommit} but release.lock.json pins ${pinnedCommit}`,
+    );
+  });
+
+  test("requires the release.lock.json pin as soon as the declared tag is published", () => {
+    const facts = collectLocalFacts();
+    const releaseLock = { releases: {} };
+    const bundleUrl = `https://github.com/takos-inc/yurucommu/releases/download/${facts.repository.tag}/yurucommu-worker.js`;
+    const repository = { ...facts.repository, bundleUrl, releaseLock };
+    const unpublished = evaluateInstallIdentity({
+      ...facts,
+      repository,
+      remote: { ...facts.remote, tagCommit: null },
+    });
+    expect(unpublished).toEqual([]);
+    const legacyWithoutPin = evaluateInstallIdentity({
+      ...facts,
+      repository: {
+        ...repository,
+        bundleUrl: bundleUrl.replace("takos-inc", "tako0614"),
+      },
+      remote: { ...facts.remote, tagCommit: null },
+    });
+    expect(legacyWithoutPin.join("\n")).toContain(`expected ${bundleUrl}`);
+    const publishedCommit = "2".repeat(40);
+    const published = evaluateInstallIdentity({
+      ...facts,
+      repository,
+      remote: { ...facts.remote, tagCommit: publishedCommit },
+    });
+    expect(published.join("\n")).toContain(
+      `tag ${facts.repository.tag} is published at ${publishedCommit} but release.lock.json carries no pin`,
+    );
+  });
+
+  test("refuses a manifest input that names no module variable", () => {
+    const facts = collectLocalFacts();
+    const modules = facts.repository.takosumi.install!.modules!;
+    const manifest = {
+      ...facts.repository.takosumi,
+      install: {
+        ...facts.repository.takosumi.install,
+        modules: {
+          ...modules,
+          "deploy/takoform": {
+            ...modules["deploy/takoform"]!,
+            inputs: [
+              {
+                name: "worker_release_tag",
+                source: { kind: "module_default" },
+              },
+            ],
           },
         },
-      };
-      const failures = evaluateInstallIdentity({
-        ...facts,
-        repository: { ...facts.repository, releaseLock },
-        remote: { ...facts.remote, tagCommit: publishedCommit },
-      });
-      expect(failures.join("\n")).toContain(
-        `tag ${facts.repository.tag} resolves to ${publishedCommit} but release.lock.json pins ${pinnedCommit}`,
-      );
-    },
-    NETWORK_TEST_TIMEOUT_MS,
-  );
+      },
+    };
+    const failures = evaluateInstallIdentity({
+      ...facts,
+      repository: { ...facts.repository, takosumi: manifest },
+    });
+    expect(failures.join("\n")).toContain(
+      "declares input worker_release_tag for deploy/takoform",
+    );
+  });
 
-  test(
-    "requires the release.lock.json pin as soon as the declared tag is published",
-    async () => {
-      const facts = await collectFacts();
-      const releaseLock = { releases: {} };
-      const bundleUrl = `https://github.com/takos-inc/yurucommu/releases/download/${facts.repository.tag}/yurucommu-worker.js`;
-      const repository = { ...facts.repository, bundleUrl, releaseLock };
-      const unpublished = evaluateInstallIdentity({
-        ...facts,
-        repository,
-        remote: { ...facts.remote, tagCommit: null },
-      });
-      expect(unpublished).toEqual([]);
-      const legacyWithoutPin = evaluateInstallIdentity({
-        ...facts,
-        repository: {
-          ...repository,
-          bundleUrl: bundleUrl.replace("takos-inc", "tako0614"),
+  test("refuses a website pin that is not the declared install module", () => {
+    const facts = collectLocalFacts();
+    const rootModule = facts.repository.modules.find(
+      ({ path }) => path === ".",
+    )!;
+    const failures = evaluateInstallIdentity({
+      ...facts,
+      repository: {
+        ...facts.repository,
+        siteHtml: facts.repository.siteHtml.replaceAll(
+          "path=deploy%2Ftakoform",
+          "path=.",
+        ),
+      },
+      remote: {
+        ...facts.remote,
+        installTarget: {
+          ...facts.remote.installTarget!,
+          modulePath: ".",
+          module: rootModule,
         },
-        remote: { ...facts.remote, tagCommit: null },
-      });
-      expect(legacyWithoutPin.join("\n")).toContain(`expected ${bundleUrl}`);
-      const publishedCommit = "2".repeat(40);
-      const published = evaluateInstallIdentity({
-        ...facts,
-        repository,
-        remote: { ...facts.remote, tagCommit: publishedCommit },
-      });
-      expect(published.join("\n")).toContain(
-        `tag ${facts.repository.tag} is published at ${publishedCommit} but release.lock.json carries no pin`,
-      );
-    },
-    NETWORK_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "refuses a manifest input that names no module variable",
-    async () => {
-      const facts = await collectFacts();
-      const modules = facts.repository.takosumi.install!.modules!;
-      const manifest = {
-        ...facts.repository.takosumi,
-        install: {
-          ...facts.repository.takosumi.install,
-          modules: {
-            ...modules,
-            "deploy/takoform": {
-              ...modules["deploy/takoform"]!,
-              inputs: [
-                {
-                  name: "worker_release_tag",
-                  source: { kind: "module_default" },
-                },
-              ],
-            },
-          },
-        },
-      };
-      const failures = evaluateInstallIdentity({
-        ...facts,
-        repository: { ...facts.repository, takosumi: manifest },
-      });
-      expect(failures.join("\n")).toContain(
-        "declares input worker_release_tag for deploy/takoform",
-      );
-    },
-    NETWORK_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "refuses a website pin that is not the declared install module",
-    async () => {
-      const facts = await collectFacts();
-      const failures = evaluateInstallIdentity({
-        ...facts,
-        repository: {
-          ...facts.repository,
-          siteHtml: facts.repository.siteHtml.replaceAll(
-            "path=deploy%2Ftakoform",
-            "path=.",
-          ),
-        },
-        remote: {
-          ...facts.remote,
-          installTarget: await readInstallTarget({
-            ref: facts.remote.installTarget!.ref,
-            modulePath: ".",
-          }),
-        },
-      });
-      const report = failures.join("\n");
-      expect(report).toContain(
-        `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform`,
-      );
-    },
-    NETWORK_TEST_TIMEOUT_MS,
-  );
+      },
+    });
+    const report = failures.join("\n");
+    expect(report).toContain(
+      `install link selects module . instead of ${TCS_PATH} modulePath deploy/takoform`,
+    );
+  });
 });
 
 describe("release identity", () => {
