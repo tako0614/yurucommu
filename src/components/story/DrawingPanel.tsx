@@ -6,14 +6,11 @@
 
 import { ColorPicker } from "./ColorPicker.tsx";
 import { useI18n } from "../../lib/i18n.tsx";
+import type { DrawingSettings } from "./composer/canvas/useCanvasInteraction.ts";
 
 interface DrawingPanelProps {
-  color: string;
-  width: number;
-  opacity: number;
-  onColorChange: (color: string) => void;
-  onWidthChange: (width: number) => void;
-  onOpacityChange: (opacity: number) => void;
+  settings: DrawingSettings;
+  onSettingsChange: (next: DrawingSettings) => void;
   onClear: () => void;
   onUndo: () => void;
   onDone: () => void;
@@ -27,12 +24,14 @@ interface DrawingPanelProps {
 // cutting off the value.
 export function DrawingPanel(props: DrawingPanelProps) {
   const { t } = useI18n();
+  const updateSettings = (change: Partial<DrawingSettings>) =>
+    props.onSettingsChange({ ...props.settings, ...change });
   const thickness = () =>
-    t("story.thickness").replace("{value}", String(props.width));
+    t("story.thickness").replace("{value}", String(props.settings.width));
   const opacity = () =>
     t("story.opacity").replace(
       "{value}",
-      String(Math.round(props.opacity * 100)),
+      String(Math.round(props.settings.opacity * 100)),
     );
   return (
     <div class="@container space-y-3">
@@ -62,7 +61,10 @@ export function DrawingPanel(props: DrawingPanelProps) {
       </div>
 
       <div data-panel-start>
-        <ColorPicker color={props.color} onChange={props.onColorChange} />
+        <ColorPicker
+          color={props.settings.color}
+          onChange={(color) => updateSettings({ color })}
+        />
       </div>
 
       <div class="flex items-center gap-3">
@@ -73,9 +75,9 @@ export function DrawingPanel(props: DrawingPanelProps) {
               type="range"
               min="2"
               max="50"
-              value={props.width}
+              value={props.settings.width}
               onInput={(e) =>
-                props.onWidthChange(parseInt(e.currentTarget.value))
+                updateSettings({ width: parseInt(e.currentTarget.value) })
               }
               class="mt-1 w-full accent-blue-500"
             />
@@ -86,9 +88,11 @@ export function DrawingPanel(props: DrawingPanelProps) {
               type="range"
               min="10"
               max="100"
-              value={props.opacity * 100}
+              value={props.settings.opacity * 100}
               onInput={(e) =>
-                props.onOpacityChange(parseInt(e.currentTarget.value) / 100)
+                updateSettings({
+                  opacity: parseInt(e.currentTarget.value) / 100,
+                })
               }
               class="mt-1 w-full accent-blue-500"
             />
@@ -102,10 +106,10 @@ export function DrawingPanel(props: DrawingPanelProps) {
           <div
             class="rounded-full"
             style={{
-              width: `${props.width}px`,
-              height: `${props.width}px`,
-              "background-color": props.color,
-              opacity: props.opacity,
+              width: `${props.settings.width}px`,
+              height: `${props.settings.width}px`,
+              "background-color": props.settings.color,
+              opacity: props.settings.opacity,
             }}
           />
         </div>

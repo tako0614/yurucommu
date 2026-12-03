@@ -3,6 +3,7 @@ import { DrawingPanel } from "../DrawingPanel.tsx";
 import { StickerPanel } from "../StickerPanel.tsx";
 import { useI18n } from "../../../lib/i18n.tsx";
 import type { OverlayKind } from "./useStoryOverlays.ts";
+import type { DrawingSettings } from "./canvas/useCanvasInteraction.ts";
 
 /**
  * A tool panel takes focus when it opens, on its first enabled control inside
@@ -101,12 +102,6 @@ export function StoryComposerStickerPanel(
   );
 }
 
-interface DrawingSettings {
-  color: string;
-  width: number;
-  opacity: number;
-}
-
 interface StoryComposerDrawingPanelProps {
   isDrawing: boolean;
   drawingSettings: DrawingSettings;
@@ -135,21 +130,8 @@ export function StoryComposerDrawingPanel(
         }}
       >
         <DrawingPanel
-          color={props.drawingSettings.color}
-          width={props.drawingSettings.width}
-          opacity={props.drawingSettings.opacity}
-          onColorChange={(color) =>
-            props.onDrawingSettingsChange({ ...props.drawingSettings, color })
-          }
-          onWidthChange={(width) =>
-            props.onDrawingSettingsChange({ ...props.drawingSettings, width })
-          }
-          onOpacityChange={(opacity) =>
-            props.onDrawingSettingsChange({
-              ...props.drawingSettings,
-              opacity,
-            })
-          }
+          settings={props.drawingSettings}
+          onSettingsChange={props.onDrawingSettingsChange}
           onClear={props.onClear}
           onUndo={props.onUndo}
           onDone={props.onDone}

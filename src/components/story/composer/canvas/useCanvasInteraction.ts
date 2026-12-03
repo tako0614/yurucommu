@@ -38,7 +38,7 @@ interface InteractionState {
   isDrawing: boolean;
 }
 
-interface DrawingSettings {
+export interface DrawingSettings {
   color: string;
   width: number;
   opacity: number;
