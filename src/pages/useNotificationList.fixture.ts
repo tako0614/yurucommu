@@ -36,6 +36,27 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const archiveAllPath = "/api/notifications/archive/all";
+
+function holdArchiveAll() {
+  const originalFetch = globalThis.fetch;
+  const response = deferred<Response>();
+  globalThis.fetch = ((input, init) => {
+    expect(new URL(String(input), "https://example.test").pathname).toBe(
+      archiveAllPath,
+    );
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe("{}");
+    return response.promise;
+  }) as typeof fetch;
+  return {
+    succeed: () => response.resolve(Response.json({ archived_count: 1 })),
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 const page = (...rows: Notification[]) => ({
   notifications: rows,
   hasMore: false,
@@ -250,19 +271,22 @@ test("an archive invalidation retires a pending in-place refresh", async () => {
     requests++;
     return requests === 1 ? page(existing) : refresh.promise;
   });
+  const response = holdArchiveAll();
   try {
     await settle();
     const pendingRefresh = h.owner.refreshInPlace();
-    const archive = h.owner.beginArchiveAll();
-    expect(archive).not.toBeNull();
+    const archive = h.owner.handleArchiveAll();
+    expect(h.owner.notificationMutationPending()).toBe(true);
     refresh.resolve(page(stale));
     await pendingRefresh;
     expect(h.owner.notifications()).toEqual([existing]);
-    archive!.apply();
-    archive!.finish();
+    response.succeed();
+    await archive;
     expect(h.owner.notifications()).toEqual([]);
+    expect(h.owner.notificationMutationPending()).toBe(false);
   } finally {
     h.dispose();
+    response.restore();
   }
 });
 
@@ -289,39 +313,77 @@ test("notification scope compares both ordered URLs and propagates resolver fail
     return activeTransport;
   });
   const existing = notification("existing", "2026-11-30T10:00:00Z", true);
-  const h = harness(async () => page(existing));
+  const fullCheck = ["transport", listPath, readPath];
+
+  async function checkSettlement(
+    moveScope: () => void,
+    expectedCalls: string[],
+    error?: string,
+  ) {
+    const h = harness(async () => page(existing));
+    const response = holdArchiveAll();
+    try {
+      await settle();
+      calls.length = 0;
+      const archive = h.owner.handleArchiveAll();
+      // Capture the attempt, then verify both scopes before requesting the write.
+      expect(calls).toEqual([
+        ...fullCheck,
+        ...fullCheck,
+        ...fullCheck,
+        "transport",
+        archiveAllPath,
+      ]);
+      calls.length = 0;
+      moveScope();
+      response.succeed();
+      if (error) await expect(archive).rejects.toThrow(error);
+      else await archive;
+
+      expect(calls).toEqual(expectedCalls);
+      expect(h.owner.notifications()).toEqual([existing]);
+    } finally {
+      h.dispose();
+      response.restore();
+      activeTransport = transport;
+      listOrigin = "https://example.test";
+      readOrigin = listOrigin;
+      failReadResolution = false;
+    }
+  }
+
   try {
-    await settle();
-    calls.length = 0;
-    const archive = h.owner.beginArchiveAll();
-    expect(archive).not.toBeNull();
-    const current = archive!.current;
-    const fullCheck = ["transport", listPath, readPath];
-    // Capture the attempt, then verify the retained list and current attempt.
-    expect(calls).toEqual([...fullCheck, ...fullCheck, ...fullCheck]);
+    await checkSettlement(() => {
+      activeTransport = { ...transport };
+    }, ["transport", "transport"]);
+    await checkSettlement(() => {
+      readOrigin = "https://changed-read.example.test";
+    }, [...fullCheck, ...fullCheck]);
+    await checkSettlement(() => {
+      listOrigin = "https://changed-list.example.test";
+      failReadResolution = true;
+    }, ["transport", listPath, "transport", listPath]);
+    await checkSettlement(
+      () => {
+        failReadResolution = true;
+      },
+      [...fullCheck, ...fullCheck, ...fullCheck],
+      "read destination is unavailable",
+    );
 
-    calls.length = 0;
-    activeTransport = { ...transport };
-    expect(current()).toBe(false);
-    expect(calls).toEqual(["transport"]);
-    activeTransport = transport;
-
-    calls.length = 0;
-    readOrigin = "https://changed-read.example.test";
-    expect(current()).toBe(false);
-    expect(calls).toEqual(["transport", listPath, readPath]);
-
-    calls.length = 0;
-    listOrigin = "https://changed-list.example.test";
-    failReadResolution = true;
-    expect(current()).toBe(false);
-    expect(calls).toEqual(["transport", listPath]);
-
-    listOrigin = "https://example.test";
-    expect(current).toThrow("read destination is unavailable");
-    expect(h.owner.beginArchiveAll).toThrow("read destination is unavailable");
+    const h = harness(async () => page(existing));
+    try {
+      await settle();
+      calls.length = 0;
+      failReadResolution = true;
+      await expect(h.owner.handleArchiveAll()).rejects.toThrow(
+        "read destination is unavailable",
+      );
+      expect(calls).toEqual(fullCheck);
+    } finally {
+      h.dispose();
+    }
   } finally {
-    h.dispose();
     setYurucommuApiTransportResolver(getApiTransport);
   }
 });

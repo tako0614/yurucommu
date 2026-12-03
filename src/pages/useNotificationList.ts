@@ -1,7 +1,15 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Notification } from "../types/index.ts";
 import type { Translate } from "../lib/i18n.tsx";
-import { fetchNotifications, markNotificationsRead } from "../lib/api.ts";
+import {
+  acceptFollowRequest,
+  archiveAllNotifications,
+  archiveNotifications,
+  fetchNotifications,
+  markNotificationsRead,
+  rejectFollowRequest,
+  unarchiveNotifications,
+} from "../lib/api.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 
 export type NotificationFilter =
@@ -104,7 +112,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
     return listScope?.() && current() ? current : null;
   };
 
-  const beginArchiveToggle = (notification: Notification) => {
+  const handleArchiveToggle = async (notification: Notification) => {
     const current = captureMutation();
     if (
       !current ||
@@ -112,26 +120,45 @@ export function useNotificationList(options: UseNotificationListOptions) {
       archiving()[notification.id] ||
       pendingAction()[notification.id]
     )
-      return null;
+      return;
     const wasArchived = options.archived();
     listVersion++;
     setArchiving((prev) => ({ ...prev, [notification.id]: true }));
     removeNotification(notification);
-    return {
-      current,
-      wasArchived,
+
+    try {
+      if (wasArchived) {
+        await unarchiveNotifications([notification.id]);
+      } else {
+        await archiveNotifications([notification.id]);
+      }
+      if (!current()) return;
+      // Archiving an unread item lowers the count.
+      void options.refreshUnread();
       // An older page may have re-added the row while the write was pending.
-      apply: () => removeNotification(notification),
-      finish: () =>
-        setArchiving((prev) => {
-          const next = { ...prev };
-          delete next[notification.id];
-          return next;
-        }),
-    };
+      removeNotification(notification);
+    } catch (e) {
+      if (!current()) return;
+      console.error("Failed to (un)archive notification:", e);
+      options.onError(
+        options.t(
+          wasArchived
+            ? "notifications.unarchiveFailed"
+            : "notifications.archiveFailed",
+        ),
+      );
+      retryLoad();
+    } finally {
+      if (!current()) return;
+      setArchiving((prev) => {
+        const next = { ...prev };
+        delete next[notification.id];
+        return next;
+      });
+    }
   };
 
-  const beginArchiveAll = () => {
+  const handleArchiveAll = async () => {
     const current = captureMutation();
     if (
       !current ||
@@ -140,17 +167,29 @@ export function useNotificationList(options: UseNotificationListOptions) {
       options.filter() !== "all" ||
       notifications().length === 0
     )
-      return null;
+      return;
     listVersion++;
     setArchivingAll(true);
-    return {
-      current,
-      apply: clearList,
-      finish: () => setArchivingAll(false),
-    };
+
+    try {
+      await archiveAllNotifications();
+      if (!current()) return;
+      void options.refreshUnread();
+      clearList();
+    } catch (e) {
+      if (!current()) return;
+      console.error("Failed to archive all notifications:", e);
+      options.onError(options.t("notifications.archiveAllFailed"));
+      retryLoad();
+    } finally {
+      if (current()) setArchivingAll(false);
+    }
   };
 
-  const beginFollowRequest = (notification: Notification) => {
+  const handleFollowRequest = async (
+    notification: Notification,
+    action: "accept" | "reject",
+  ) => {
     const current = captureMutation();
     if (
       !current ||
@@ -159,18 +198,29 @@ export function useNotificationList(options: UseNotificationListOptions) {
       archivingAll() ||
       archiving()[notification.id]
     )
-      return null;
+      return;
     listVersion++;
     setPendingAction((prev) => ({ ...prev, [notification.id]: true }));
-    return {
-      current,
-      apply: () => {
-        listVersion++;
-        removeNotification(notification);
-      },
-      finish: () =>
-        setPendingAction((prev) => ({ ...prev, [notification.id]: false })),
-    };
+
+    try {
+      if (action === "accept") {
+        await acceptFollowRequest(notification.actor.ap_id);
+      } else {
+        await rejectFollowRequest(notification.actor.ap_id);
+      }
+      if (!current()) return;
+      listVersion++;
+      removeNotification(notification);
+      void options.refreshUnread();
+    } catch (e) {
+      if (!current()) return;
+      console.error("Failed to handle follow request:", e);
+      options.onError(options.t("common.error"));
+    } finally {
+      if (current()) {
+        setPendingAction((prev) => ({ ...prev, [notification.id]: false }));
+      }
+    }
   };
 
   createEffect(() => {
@@ -407,8 +457,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
     pendingAction,
     archiving,
     notificationMutationPending,
-    beginArchiveToggle,
-    beginArchiveAll,
-    beginFollowRequest,
+    handleArchiveToggle,
+    handleArchiveAll,
+    handleFollowRequest,
   };
 }

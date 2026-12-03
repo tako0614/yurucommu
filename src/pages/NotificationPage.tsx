@@ -11,13 +11,6 @@ import {
   logoutBusyAtom,
   selectedInstanceIdAtom,
 } from "../atoms/auth.ts";
-import {
-  acceptFollowRequest,
-  archiveAllNotifications,
-  archiveNotifications,
-  rejectFollowRequest,
-  unarchiveNotifications,
-} from "../lib/api.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { createHorizontalScrollFade } from "../hooks/useHorizontalScrollFade.ts";
 import { useI18n } from "../lib/i18n.tsx";
@@ -150,63 +143,10 @@ export function NotificationPage() {
     pendingAction,
     archiving,
     notificationMutationPending,
-    beginArchiveToggle,
-    beginArchiveAll,
-    beginFollowRequest,
+    handleArchiveToggle,
+    handleArchiveAll,
+    handleFollowRequest,
   } = list;
-
-  // Archive (inbox view) or unarchive (archived view) a single notification.
-  // Optimistically drop the row from the current view; on failure reload to
-  // restore the true state and surface an inline error.
-  const handleArchiveToggle = async (notification: Notification) => {
-    const attempt = beginArchiveToggle(notification);
-    if (!attempt) return;
-    const { current, wasArchived, apply, finish } = attempt;
-    try {
-      if (wasArchived) {
-        await unarchiveNotifications([notification.id]);
-      } else {
-        await archiveNotifications([notification.id]);
-      }
-      if (!current()) return;
-      // Re-sync the badge: archiving an unread item lowers the count.
-      void refreshUnread();
-      apply();
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to (un)archive notification:", e);
-      setError(
-        t(
-          wasArchived
-            ? "notifications.unarchiveFailed"
-            : "notifications.archiveFailed",
-        ),
-      );
-      retryLoad(); // restore the true list
-    } finally {
-      if (!current()) return;
-      finish();
-    }
-  };
-
-  const handleArchiveAll = async () => {
-    const attempt = beginArchiveAll();
-    if (!attempt) return;
-    const { current, apply, finish } = attempt;
-    try {
-      await archiveAllNotifications();
-      if (!current()) return;
-      void refreshUnread();
-      apply();
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to archive all notifications:", e);
-      setError(t("notifications.archiveAllFailed"));
-      retryLoad();
-    } finally {
-      if (current()) finish();
-    }
-  };
 
   createEffect(() => {
     const onVisible = () => {
@@ -220,31 +160,6 @@ export function NotificationPage() {
       globalThis.removeEventListener("focus", onFocus);
     });
   });
-
-  const handleFollowRequest = async (
-    notification: Notification,
-    action: "accept" | "reject",
-  ) => {
-    const attempt = beginFollowRequest(notification);
-    if (!attempt) return;
-    const { current, apply, finish } = attempt;
-    try {
-      if (action === "accept") {
-        await acceptFollowRequest(notification.actor.ap_id);
-      } else {
-        await rejectFollowRequest(notification.actor.ap_id);
-      }
-      if (!current()) return;
-      apply();
-      void refreshUnread();
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to handle follow request:", e);
-      setError(t("common.error"));
-    } finally {
-      if (current()) finish();
-    }
-  };
 
   const getNotificationText = (notification: Notification): JSX.Element => {
     const actorName =
