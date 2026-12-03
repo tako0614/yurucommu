@@ -13,7 +13,10 @@ import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 
 interface QRCodeModalProps {
-  actor: Actor;
+  actor: Pick<
+    Actor,
+    "ap_id" | "username" | "preferred_username" | "name" | "icon_url"
+  >;
   onClose: () => void;
 }
 

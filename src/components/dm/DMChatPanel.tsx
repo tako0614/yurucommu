@@ -35,7 +35,7 @@ import { useCommunityMessageDeletion } from "./useCommunityMessageDeletion.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
-  actor: Actor;
+  actor: Pick<Actor, "ap_id">;
   onBack: () => void;
   onRead?: () => void;
   onUserMessageSent?: () => void;

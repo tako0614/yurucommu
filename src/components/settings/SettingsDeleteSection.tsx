@@ -3,7 +3,7 @@ import type { Translate } from "../../lib/i18n.tsx";
 import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
 
 interface SettingsDeleteSectionProps {
-  actor: Actor;
+  actor: Pick<Actor, "preferred_username">;
   deleteConfirm: string;
   // True while the delete request is in flight.
   deleting?: boolean;

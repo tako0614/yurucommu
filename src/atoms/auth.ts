@@ -27,16 +27,19 @@ export function isHostedDeployment(): boolean {
 }
 
 // --- State atoms ---
+// The session endpoint provides the actor summary used by authenticated UI.
+type SessionActor = Omit<Actor, "created_at">;
+
 // Track observed principal changes per store without treating them as proof
 // of a server session or revocation.
-const actorValueAtom = atom<Actor | null>(null);
+const actorValueAtom = atom<SessionActor | null>(null);
 const actorIdentityVersionAtom = atom(0);
 export const observedActorIdentityVersionAtom = atom((get) =>
   get(actorIdentityVersionAtom),
 );
 export const actorAtom = atom(
   (get) => get(actorValueAtom),
-  (get, set, update: SetStateAction<Actor | null>) => {
+  (get, set, update: SetStateAction<SessionActor | null>) => {
     const previous = get(actorValueAtom);
     const next = typeof update === "function" ? update(previous) : update;
     if ((previous?.ap_id ?? null) !== (next?.ap_id ?? null))

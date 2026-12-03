@@ -5,7 +5,7 @@ import { UserAvatar } from "../UserAvatar.tsx";
 import { WordBreakText } from "../WordBreakText.tsx";
 
 interface StoryBarProps {
-  actor: Actor;
+  actor: Pick<Actor, "ap_id" | "icon_url" | "name" | "username">;
   actorStories: ActorStories[];
   loading?: boolean;
   /** Set when the stories fetch failed; shows an inline error + retry instead

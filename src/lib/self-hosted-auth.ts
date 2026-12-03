@@ -26,7 +26,7 @@ export class DefaultSelfHostedStrategy implements AuthStrategy {
       credentials: "include",
     });
     if (res.ok) {
-      const data = (await res.json()) as { actor?: Actor };
+      const data = (await res.json()) as { actor?: { ap_id?: unknown } };
       if (
         !data.actor ||
         typeof data.actor.ap_id !== "string" ||
@@ -34,7 +34,8 @@ export class DefaultSelfHostedStrategy implements AuthStrategy {
       ) {
         throw new Error("auth check returned no identifiable actor");
       }
-      return { ...EMPTY_RESULT, actor: data.actor };
+      // Preserve the received object at the V1 plugin boundary, which uses Actor.
+      return { ...EMPTY_RESULT, actor: data.actor as Actor };
     }
     // A genuine 401/403 means "not signed in" → fall through to LoginScreen.
     if (res.status === 401 || res.status === 403) {

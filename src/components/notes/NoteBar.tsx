@@ -9,7 +9,7 @@ import { UserAvatar } from "../UserAvatar.tsx";
 import { WordBreakText } from "../WordBreakText.tsx";
 
 interface NoteBarProps {
-  actor: Actor;
+  actor: Pick<Actor, "icon_url" | "name" | "username">;
   notes: ActorNote[];
   loading?: boolean;
   error?: string | null;
