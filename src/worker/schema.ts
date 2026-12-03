@@ -4,17 +4,22 @@ import type {
   IQueueBatch,
 } from "@takosjp/yurucommu-core/server";
 import {
-  resolveYurucommuRuntimeLane,
-  type YurucommuWorkerBindings,
-} from "./yurucommu-worker-bindings.ts";
-import {
   APPLY_BUNDLED_MIGRATIONS_VAR,
   BundledSchemaConfigError,
   createBundledSchemaGate,
   resolveApplyBundledMigrations,
   type BundledD1Migration,
   type D1MigrationDatabase,
-} from "./yurucommu-d1-migrations.ts";
+} from "./d1-migrations.ts";
+import {
+  resolveYurucommuRuntimeLane,
+  type RuntimeLaneBinding,
+} from "./runtime-lane.ts";
+
+type WorkerSchemaBindings = RuntimeLaneBinding & {
+  readonly [APPLY_BUNDLED_MIGRATIONS_VAR]?: unknown;
+  readonly DB: unknown;
+};
 
 type DeliveryMessage = DeliveryQueueMessageV1 | DeliveryDlqMessageV1;
 
@@ -27,10 +32,8 @@ export function createWorkerSchemaPolicy(
   return {
     // Called only after binding validation, so invalid lane/salt still wins
     // before any schema binding effect. Portable Hosts own their own schema.
-    async ensure(env: YurucommuWorkerBindings): Promise<void> {
-      const declared = (env as unknown as Record<string, unknown>)[
-        APPLY_BUNDLED_MIGRATIONS_VAR
-      ];
+    async ensure(env: WorkerSchemaBindings): Promise<void> {
+      const declared = env[APPLY_BUNDLED_MIGRATIONS_VAR];
       if (!resolveApplyBundledMigrations(declared)) return;
       if (resolveYurucommuRuntimeLane(env) !== "cloudflare") {
         throw new BundledSchemaConfigError(
@@ -39,7 +42,7 @@ export function createWorkerSchemaPolicy(
             "lane; a portable Host applies the schema itself.",
         );
       }
-      await bundledSchema.ensure(env.DB as unknown as D1MigrationDatabase);
+      await bundledSchema.ensure(env.DB as D1MigrationDatabase);
     },
 
     // 60 s, 4 min, 16 min, then hourly, by the batch's highest attempt.

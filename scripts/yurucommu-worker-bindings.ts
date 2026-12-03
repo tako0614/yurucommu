@@ -1,5 +1,4 @@
 import {
-  resolveRuntimeLane,
   wrapRuntimeBindings,
   type DeliveryDlqMessageV1,
   type DeliveryQueueMessageV1,
@@ -8,7 +7,6 @@ import {
   type EdgeQueueBinding,
   type EdgeSqlBinding,
   type EnvVars,
-  type RuntimeLane,
 } from "@takosjp/yurucommu-core/server";
 import type {
   D1Database,
@@ -18,6 +16,7 @@ import type {
   R2Bucket,
 } from "@cloudflare/workers-types";
 import type { YurucommuRuntimeEnv } from "../src/worker/runtime-env.ts";
+import { resolveYurucommuRuntimeLane } from "../src/worker/runtime-lane.ts";
 
 /**
  * The one composition every Yurucommu Worker deployment runs through.
@@ -70,6 +69,7 @@ export type YurucommuPortableBindings = YurucommuPlainVars & {
 export type YurucommuWorkerBindings =
   YurucommuCloudflareBindings | YurucommuPortableBindings;
 
+export { resolveYurucommuRuntimeLane };
 export type { YurucommuRuntimeEnv };
 
 const DEVELOPMENT_SESSION_HASH_SALT = "yurucommu:dev-only-session-hash-salt";
@@ -84,19 +84,6 @@ function requireSessionHashSalt(value: unknown): asserts value is string {
       "YURUCOMMU_SESSION_HASH_SALT must be configured with a non-development value",
     );
   }
-}
-
-/**
- * Read the declared lane off the deployment's plain variables.
- *
- * The queue handler needs it separately from the bindings, because the batch it
- * is handed is the other half of the lane's shape and has to be adapted with
- * the same answer the bindings were.
- */
-export function resolveYurucommuRuntimeLane(
-  bindings: Pick<YurucommuPlainVars, "YURUCOMMU_RUNTIME_LANE">,
-): RuntimeLane {
-  return resolveRuntimeLane(bindings.YURUCOMMU_RUNTIME_LANE);
 }
 
 /**
