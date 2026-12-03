@@ -31,8 +31,6 @@ export function SettingsModerationSection(
   const [loading, setLoading] = createSignal(true);
   const [forbidden, setForbidden] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const [domainInput, setDomainInput] = createSignal("");
-  const [actorInput, setActorInput] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   // Per-item in-flight guard. Without it the unblock/resolve buttons stay live
   // during their request and a double-tap fires duplicate DELETE/resolve calls.
@@ -81,21 +79,39 @@ export function SettingsModerationSection(
 
   onMount(loadAll);
 
-  const handleAddDomain = async () => {
-    const value = domainInput().trim();
-    if (!value || busy()) return;
-    setBusy(true);
-    try {
-      await blockDomain(value);
-      setDomainInput("");
-      setDomains(await fetchBlockedDomains());
-    } catch (e) {
-      console.error("Failed to block domain:", e);
-      setError(props.t("common.error"));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const addBlockedTarget =
+    <Item,>(
+      block: (target: string) => Promise<unknown>,
+      read: () => Promise<Item[]>,
+      update: (items: Item[]) => void,
+      errorMessage: string,
+    ) =>
+    async (target: string, clearInput: () => void) => {
+      setBusy(true);
+      try {
+        await block(target);
+        clearInput();
+        update(await read());
+      } catch (e) {
+        console.error(errorMessage, e);
+        setError(props.t("common.error"));
+      } finally {
+        setBusy(false);
+      }
+    };
+
+  const handleAddDomain = addBlockedTarget(
+    blockDomain,
+    fetchBlockedDomains,
+    setDomains,
+    "Failed to block domain:",
+  );
+  const handleAddActor = addBlockedTarget(
+    blockActor,
+    fetchBlockedActors,
+    setActors,
+    "Failed to block actor:",
+  );
 
   const handleUnblockDomain = (domain: string) =>
     withPending(`domain:${domain}`, async () => {
@@ -107,22 +123,6 @@ export function SettingsModerationSection(
         setError(props.t("common.error"));
       }
     });
-
-  const handleAddActor = async () => {
-    const value = actorInput().trim();
-    if (!value || busy()) return;
-    setBusy(true);
-    try {
-      await blockActor(value);
-      setActorInput("");
-      setActors(await fetchBlockedActors());
-    } catch (e) {
-      console.error("Failed to block actor:", e);
-      setError(props.t("common.error"));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleUnblockActor = (apId: string) =>
     withPending(`actor:${apId}`, async () => {
@@ -149,9 +149,6 @@ export function SettingsModerationSection(
         setError(props.t("common.error"));
       }
     });
-
-  const inputClass =
-    "flex-1 min-w-0 min-h-11 md:min-h-0 bg-neutral-800 rounded-lg px-3 py-2 text-white placeholder-neutral-500 outline-none focus:ring-2 focus:ring-accent";
 
   return (
     <div class="flex flex-col h-full">
@@ -187,30 +184,13 @@ export function SettingsModerationSection(
             <div class="px-4 pb-3 text-sm text-neutral-500 uppercase">
               {props.t("settings.blockedDomains")}
             </div>
-            <div class="px-4 flex gap-2 mb-3">
-              <input
-                type="text"
-                value={domainInput()}
-                onInput={(e) => setDomainInput(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isComposingKey(e)) {
-                    e.preventDefault();
-                    void handleAddDomain();
-                  }
-                }}
-                placeholder={props.t("settings.domainPlaceholder")}
-                aria-label={props.t("settings.blockedDomains")}
-                class={inputClass}
-              />
-              <button
-                type="button"
-                onClick={handleAddDomain}
-                disabled={busy() || domainInput().trim().length === 0}
-                class="min-h-11 md:min-h-0 px-4 py-2 bg-accent rounded-lg font-bold disabled:opacity-50"
-              >
-                {props.t("settings.addBlockedDomain")}
-              </button>
-            </div>
+            <ModerationBlockForm
+              label={props.t("settings.blockedDomains")}
+              placeholder={props.t("settings.domainPlaceholder")}
+              addLabel={props.t("settings.addBlockedDomain")}
+              busy={busy()}
+              onSubmit={handleAddDomain}
+            />
             <For each={domains()}>
               {(d) => (
                 <div class="flex items-center justify-between px-4 py-2">
@@ -233,30 +213,13 @@ export function SettingsModerationSection(
             <div class="px-4 pb-3 text-sm text-neutral-500 uppercase">
               {props.t("settings.blockedActors")}
             </div>
-            <div class="px-4 flex gap-2 mb-3">
-              <input
-                type="text"
-                value={actorInput()}
-                onInput={(e) => setActorInput(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isComposingKey(e)) {
-                    e.preventDefault();
-                    void handleAddActor();
-                  }
-                }}
-                placeholder={props.t("settings.actorPlaceholder")}
-                aria-label={props.t("settings.blockedActors")}
-                class={inputClass}
-              />
-              <button
-                type="button"
-                onClick={handleAddActor}
-                disabled={busy() || actorInput().trim().length === 0}
-                class="min-h-11 md:min-h-0 px-4 py-2 bg-accent rounded-lg font-bold disabled:opacity-50"
-              >
-                {props.t("settings.addBlockedActor")}
-              </button>
-            </div>
+            <ModerationBlockForm
+              label={props.t("settings.blockedActors")}
+              placeholder={props.t("settings.actorPlaceholder")}
+              addLabel={props.t("settings.addBlockedActor")}
+              busy={busy()}
+              onSubmit={handleAddActor}
+            />
             <For each={actors()}>
               {(a) => (
                 <div class="flex items-center justify-between px-4 py-2">
@@ -335,6 +298,51 @@ export function SettingsModerationSection(
           </div>
         </Show>
       </div>
+    </div>
+  );
+}
+
+interface ModerationBlockFormProps {
+  label: string;
+  placeholder: string;
+  addLabel: string;
+  busy: boolean;
+  onSubmit: (target: string, clearInput: () => void) => Promise<void>;
+}
+
+function ModerationBlockForm(props: ModerationBlockFormProps) {
+  const [input, setInput] = createSignal("");
+  const clearInput = () => setInput("");
+  const submit = () => {
+    const target = input().trim();
+    if (!target || props.busy) return;
+    return props.onSubmit(target, clearInput);
+  };
+
+  return (
+    <div class="px-4 flex gap-2 mb-3">
+      <input
+        type="text"
+        value={input()}
+        onInput={(e) => setInput(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !isComposingKey(e)) {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+        placeholder={props.placeholder}
+        aria-label={props.label}
+        class="flex-1 min-w-0 min-h-11 md:min-h-0 bg-neutral-800 rounded-lg px-3 py-2 text-white placeholder-neutral-500 outline-none focus:ring-2 focus:ring-accent"
+      />
+      <button
+        type="button"
+        onClick={submit}
+        disabled={props.busy || input().trim().length === 0}
+        class="min-h-11 md:min-h-0 px-4 py-2 bg-accent rounded-lg font-bold disabled:opacity-50"
+      >
+        {props.addLabel}
+      </button>
     </div>
   );
 }
