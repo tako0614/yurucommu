@@ -4,7 +4,7 @@ import { fetchActor, follow, searchRemote } from "../../lib/api.ts";
 import type { Translate } from "../../lib/i18n.tsx";
 
 interface ProfileQrActionsOptions {
-  actor: Accessor<Actor>;
+  actor: Accessor<Pick<Actor, "ap_id" | "preferred_username" | "name">>;
   t: Translate;
 }
 

@@ -47,7 +47,7 @@ export type DraftRecoveryControls = {
 
 interface TimelinePostModalProps {
   isOpen: boolean;
-  actor: Actor;
+  actor: Pick<Actor, "icon_url" | "name" | "username">;
   postContent: string;
   onPostContentChange: (value: string) => void;
   postSummary: string;
