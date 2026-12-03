@@ -24,8 +24,6 @@ type AuthScope = {
 };
 
 type UseNotificationListOptions = {
-  filter: Accessor<NotificationFilter>;
-  archived: Accessor<boolean>;
   refreshUnread: () => unknown;
   onError: (message: string) => void;
   t: Translate;
@@ -49,6 +47,9 @@ export function useNotificationList(options: UseNotificationListOptions) {
   const { actor, authEpoch, hostedUser, logoutBusy, instance } = options.auth;
   const readNotifications = options.readNotifications ?? fetchNotifications;
   const markRead = options.markRead ?? markNotificationsRead;
+  const [filter, selectFilter] = createSignal<NotificationFilter>("all");
+  const [viewArchived, setViewArchived] = createSignal(false);
+  const toggleArchived = () => setViewArchived((archived) => !archived);
 
   let mounted = true;
   let scopeGeneration = 0;
@@ -121,7 +122,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       pendingAction()[notification.id]
     )
       return;
-    const wasArchived = options.archived();
+    const wasArchived = viewArchived();
     listVersion++;
     setArchiving((prev) => ({ ...prev, [notification.id]: true }));
     removeNotification(notification);
@@ -158,15 +159,13 @@ export function useNotificationList(options: UseNotificationListOptions) {
     }
   };
 
+  // The bulk endpoint archives every type, including rows hidden by a filter.
+  const archiveAllAvailable = () =>
+    !viewArchived() && filter() === "all" && notifications().length > 0;
+
   const handleArchiveAll = async () => {
     const current = captureMutation();
-    if (
-      !current ||
-      notificationMutationPending() ||
-      options.archived() ||
-      options.filter() !== "all" ||
-      notifications().length === 0
-    )
+    if (!current || notificationMutationPending() || !archiveAllAvailable())
       return;
     listVersion++;
     setArchivingAll(true);
@@ -193,7 +192,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
     const current = captureMutation();
     if (
       !current ||
-      options.archived() ||
+      viewArchived() ||
       pendingAction()[notification.id] ||
       archivingAll() ||
       archiving()[notification.id]
@@ -224,8 +223,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
   };
 
   createEffect(() => {
-    const currentFilter = options.filter();
-    const archived = options.archived();
+    const currentFilter = filter();
+    const archived = viewArchived();
     reloadKey();
     listVersion++;
 
@@ -305,8 +304,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
     if (loadingOlder() || notificationMutationPending()) return;
     const before = nextCursor();
     if (!before) return;
-    const currentFilter = options.filter();
-    const archived = options.archived();
+    const currentFilter = filter();
+    const archived = viewArchived();
     const key = reloadKey();
     const version = listVersion;
     const request = ++olderRequest;
@@ -324,8 +323,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
       if (
         !current() ||
         listVersion !== version ||
-        options.filter() !== currentFilter ||
-        options.archived() !== archived ||
+        filter() !== currentFilter ||
+        viewArchived() !== archived ||
         reloadKey() !== key
       )
         return;
@@ -346,8 +345,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
           if (
             current() &&
             listVersion === version &&
-            options.filter() === currentFilter &&
-            options.archived() === archived &&
+            filter() === currentFilter &&
+            viewArchived() === archived &&
             reloadKey() === key
           ) {
             const marked = new Set(ids);
@@ -367,8 +366,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
       if (
         current() &&
         listVersion === version &&
-        options.filter() === currentFilter &&
-        options.archived() === archived &&
+        filter() === currentFilter &&
+        viewArchived() === archived &&
         reloadKey() === key
       ) {
         options.onError(options.t("common.error"));
@@ -386,8 +385,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
       return;
     }
     if (loading() || loadError() || notificationMutationPending()) return;
-    const currentFilter = options.filter();
-    const archived = options.archived();
+    const currentFilter = filter();
+    const archived = viewArchived();
     const version = listVersion;
     try {
       const { notifications: data } = await readNotifications({
@@ -396,8 +395,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
       });
       if (
         !current() ||
-        options.filter() !== currentFilter ||
-        options.archived() !== archived ||
+        filter() !== currentFilter ||
+        viewArchived() !== archived ||
         listVersion !== version
       )
         return;
@@ -423,8 +422,8 @@ export function useNotificationList(options: UseNotificationListOptions) {
           await markRead(unread.map((n) => n.id));
           if (
             current() &&
-            options.filter() === currentFilter &&
-            options.archived() === archived &&
+            filter() === currentFilter &&
+            viewArchived() === archived &&
             listVersion === version
           ) {
             const marked = new Set(unread.map((n) => n.id));
@@ -445,6 +444,10 @@ export function useNotificationList(options: UseNotificationListOptions) {
   };
 
   return {
+    filter,
+    selectFilter,
+    viewArchived,
+    toggleArchived,
     notifications,
     loading,
     loadError,
@@ -457,6 +460,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
     pendingAction,
     archiving,
     notificationMutationPending,
+    archiveAllAvailable,
     handleArchiveToggle,
     handleArchiveAll,
     handleFollowRequest,

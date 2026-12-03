@@ -119,19 +119,11 @@ export function NotificationPage() {
   const instance = useAtomValue(selectedInstanceIdAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
-  const [filter, setFilter] = createSignal<NotificationFilter>("all");
-  // Inbox vs the archived view. Archived notifications are read-only history.
-  const [viewArchived, setViewArchived] = createSignal(false);
-
-  const list = useNotificationList({
-    filter,
-    archived: viewArchived,
-    refreshUnread,
-    auth: { actor, authEpoch, hostedUser, logoutBusy, instance },
-    onError: setError,
-    t,
-  });
   const {
+    filter,
+    selectFilter,
+    viewArchived,
+    toggleArchived,
     notifications,
     loading,
     loadError,
@@ -143,10 +135,16 @@ export function NotificationPage() {
     pendingAction,
     archiving,
     notificationMutationPending,
+    archiveAllAvailable,
     handleArchiveToggle,
     handleArchiveAll,
     handleFollowRequest,
-  } = list;
+  } = useNotificationList({
+    refreshUnread,
+    auth: { actor, authEpoch, hostedUser, logoutBusy, instance },
+    onError: setError,
+    t,
+  });
 
   createEffect(() => {
     const onVisible = () => {
@@ -311,16 +309,7 @@ export function NotificationPage() {
         <div class="flex items-center justify-between gap-2 px-4 py-3">
           <h1 class="text-xl font-bold">{t("notifications.title")}</h1>
           <div class="flex items-center gap-1">
-            {/* Only on the unfiltered inbox: "archive all" archives EVERY type
-                (the backend has no type predicate), so showing it under a single
-                type filter would silently archive the hidden types too. */}
-            <Show
-              when={
-                !viewArchived() &&
-                filter() === "all" &&
-                notifications().length > 0
-              }
-            >
+            <Show when={archiveAllAvailable()}>
               <button
                 type="button"
                 onClick={handleArchiveAll}
@@ -332,7 +321,7 @@ export function NotificationPage() {
             </Show>
             <button
               type="button"
-              onClick={() => setViewArchived((v) => !v)}
+              onClick={toggleArchived}
               disabled={notificationMutationPending()}
               aria-pressed={viewArchived()}
               class={`flex min-h-11 md:min-h-0 items-center gap-1.5 px-3 py-2 md:py-1.5 text-sm rounded-full transition-colors disabled:opacity-50 ${
@@ -362,7 +351,7 @@ export function NotificationPage() {
               const tabs = filterTabs();
               const cur = tabs.findIndex((tb) => tb.key === filter());
               handleTablistKeydown(e, tabs.length, cur < 0 ? 0 : cur, (i) =>
-                setFilter(tabs[i].key),
+                selectFilter(tabs[i].key),
               );
             }}
           >
@@ -374,7 +363,7 @@ export function NotificationPage() {
                   aria-selected={filter() === tab.key}
                   tabindex={filter() === tab.key ? 0 : -1}
                   disabled={notificationMutationPending()}
-                  onClick={() => setFilter(tab.key)}
+                  onClick={() => selectFilter(tab.key)}
                   class={`flex min-h-11 md:min-h-0 items-center gap-1.5 px-4 py-2.5 text-sm whitespace-nowrap transition-colors border-b-2 ${
                     filter() === tab.key
                       ? "text-white border-accent"
