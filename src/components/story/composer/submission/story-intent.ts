@@ -437,17 +437,16 @@ export function createStoryIntentCoordinator(
       return undefined;
     }
   };
-  const unchanged = (): boolean => {
+  const checkStorage = (): "unchanged" | "unreadable" | "conflict" => {
     const saved = current();
-    if (saved === undefined || saved !== raw) {
-      failed = true;
-      if (saved !== undefined && saved !== raw) conflict = true;
-      return false;
-    }
-    return true;
+    if (saved !== undefined && saved === raw) return "unchanged";
+    failed = true;
+    if (saved !== undefined) conflict = true;
+    // A known conflict still blocks staging when a later read is unavailable.
+    return conflict ? "conflict" : "unreadable";
   };
   const save = (next: CurrentStoryIntentRecord): boolean => {
-    if (!backing || failed || !unchanged()) return false;
+    if (!backing || failed || checkStorage() !== "unchanged") return false;
     const nextRaw = JSON.stringify(next);
     try {
       backing.setItem(key, nextRaw);
@@ -464,7 +463,7 @@ export function createStoryIntentCoordinator(
     return true;
   };
   const remove = (): boolean => {
-    if (!backing || failed || !unchanged()) return false;
+    if (!backing || failed || checkStorage() !== "unchanged") return false;
     try {
       backing.removeItem(key);
     } catch {
@@ -500,7 +499,7 @@ export function createStoryIntentCoordinator(
   } else if (initial === undefined) failed = true;
 
   const read = (): StoryIntentSnapshot => {
-    if (!failed) unchanged();
+    if (!failed) checkStorage();
     return snapshot();
   };
   const stage = (
@@ -509,7 +508,7 @@ export function createStoryIntentCoordinator(
   ): StoryIntentSnapshot => {
     if (busy || (record && record.status !== "ready") || (record && !failed))
       return snapshot();
-    if (!failed && !unchanged() && conflict) return snapshot();
+    if (!failed && checkStorage() === "conflict") return snapshot();
     let captured: StoryCreatePayload;
     try {
       captured = captureStoryIntentPayload(payload, scope, mediaExpiresAt);
@@ -583,7 +582,7 @@ export function createStoryIntentCoordinator(
       busy ||
       failed ||
       !record ||
-      !unchanged() ||
+      checkStorage() !== "unchanged" ||
       canonical(record) !== canonical(expected) ||
       !canRenewStoryMedia(record, now) ||
       attachment.r2_key === record.payload.attachment.r2_key
@@ -625,7 +624,13 @@ export function createStoryIntentCoordinator(
     create: (payload: StoryCreatePayload) => Promise<unknown>,
     retry: boolean,
   ): Promise<StoryIntentOutcome> => {
-    if (busy || failed || !record || !unchanged() || storyMediaExpired(record))
+    if (
+      busy ||
+      failed ||
+      !record ||
+      checkStorage() !== "unchanged" ||
+      storyMediaExpired(record)
+    )
       return blocked();
     if (
       retry
