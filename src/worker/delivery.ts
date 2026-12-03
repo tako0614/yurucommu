@@ -5,7 +5,7 @@ import {
   type Env,
   type IQueueBatch,
 } from "@takosjp/yurucommu-core/server";
-import type { YurucommuRuntimeEnv } from "./yurucommu-worker-bindings.ts";
+import type { YurucommuRuntimeEnv } from "./runtime-env.ts";
 
 type DeliveryMessage = DeliveryQueueMessageV1 | DeliveryDlqMessageV1;
 

@@ -7,7 +7,6 @@ import {
   type EdgeObjectsBinding,
   type EdgeQueueBinding,
   type EdgeSqlBinding,
-  type Env,
   type EnvVars,
   type RuntimeLane,
 } from "@takosjp/yurucommu-core/server";
@@ -18,6 +17,7 @@ import type {
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
+import type { YurucommuRuntimeEnv } from "../src/worker/runtime-env.ts";
 
 /**
  * The one composition every Yurucommu Worker deployment runs through.
@@ -70,9 +70,7 @@ export type YurucommuPortableBindings = YurucommuPlainVars & {
 export type YurucommuWorkerBindings =
   YurucommuCloudflareBindings | YurucommuPortableBindings;
 
-export type YurucommuRuntimeEnv = Omit<Env, "APP_URL"> & {
-  readonly APP_URL?: string;
-};
+export type { YurucommuRuntimeEnv };
 
 const DEVELOPMENT_SESSION_HASH_SALT = "yurucommu:dev-only-session-hash-salt";
 

@@ -23,7 +23,7 @@ import { createEmbeddedAssetsFetcher } from "../scripts/yurucommu-embedded-asset
 import { BundledMigrationError } from "../scripts/yurucommu-d1-migrations.ts";
 import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
 import { createWorkerSchemaPolicy } from "../scripts/yurucommu-worker-schema.ts";
-import { prepareYurucommuDeliveryEnv } from "../scripts/yurucommu-worker-delivery.ts";
+import { prepareYurucommuDeliveryEnv } from "../src/worker/delivery.ts";
 import type {
   MessageBatch,
   ScheduledController,
