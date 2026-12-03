@@ -30,6 +30,8 @@ export function useSearchCommunityDiscovery({
     null,
   );
   let discoverReadGen = 0;
+  let previousScope: symbol | undefined;
+  let previousLoading = false;
 
   const invalidateDiscoverRead = () => {
     discoverReadGen++;
@@ -62,11 +64,6 @@ export function useSearchCommunityDiscovery({
       ),
     );
     return true;
-  };
-
-  const clearDiscoverCommunities = () => {
-    setCommunities([]);
-    setCommunitiesError(null);
   };
 
   const refreshDiscoverCommunities = () => {
@@ -120,12 +117,30 @@ export function useSearchCommunityDiscovery({
       });
   };
 
+  const updateDiscoveryScope = (scope: symbol, loading: boolean) => {
+    if (previousScope === undefined) {
+      previousScope = scope;
+      previousLoading = loading;
+      return;
+    }
+    const changed = scope !== previousScope;
+    const wasLoading = previousLoading;
+    previousScope = scope;
+    previousLoading = loading;
+    if (changed || loading) invalidateDiscoverRead();
+    if (changed) {
+      setCommunities([]);
+      setCommunitiesError(null);
+    }
+    if (!loading && (changed || wasLoading)) refreshDiscoverCommunities();
+  };
+
   return {
     communities,
     communitiesError,
     applyJoinAcknowledgement,
     invalidateDiscoverRead,
-    clearDiscoverCommunities,
+    updateDiscoveryScope,
     refreshDiscoverCommunities,
   };
 }

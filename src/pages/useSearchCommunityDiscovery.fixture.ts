@@ -38,6 +38,7 @@ mock.module("../lib/plugin.ts", () => ({
 
 const { useSearchCommunityDiscovery } =
   await import("./useSearchCommunityDiscovery.ts");
+const { searchLikeScopeAtom } = await import("./searchLikeFollowRegistry.ts");
 
 afterEach(() => {
   fetchCommunities.mockClear();
@@ -94,11 +95,17 @@ function harness() {
       isMounted: () => mounted,
       t: (key) => key,
     });
+    const updateScope = () =>
+      discovery.updateDiscoveryScope(
+        store.get(searchLikeScopeAtom),
+        store.get(instancesLoadingAtom),
+      );
+    updateScope();
     onCleanup(() => {
       mounted = false;
       discovery.invalidateDiscoverRead();
     });
-    return { dispose, store, discovery };
+    return { dispose, store, discovery, updateScope };
   });
 }
 
@@ -139,8 +146,7 @@ test("scope change retires the previous read before its result can publish", asy
   fetchCommunities.mockImplementationOnce(async () => latest);
   h.discovery.refreshDiscoverCommunities();
   h.store.set(actorAtom, { ap_id: "actor:b" } as Actor);
-  h.discovery.invalidateDiscoverRead();
-  h.discovery.refreshDiscoverCommunities();
+  h.updateScope();
   await flush();
   stale.resolve([community("actor-a")]);
   await flush();
@@ -162,11 +168,24 @@ test("selection loading suppresses stale failure and preserves existing rows", a
   try {
     h.discovery.refreshDiscoverCommunities();
     h.store.set(instancesLoadingAtom, true);
+    h.updateScope();
     stale.reject(new Error("retired read"));
     await flush();
     expect(h.discovery.communities()).toEqual(rows);
     expect(h.discovery.communitiesError()).toBeNull();
     expect(log).toHaveBeenCalledTimes(0);
+
+    h.store.set(actorAtom, { ap_id: "actor:b" } as Actor);
+    h.updateScope();
+    expect(h.discovery.communities()).toEqual([]);
+    expect(fetchCommunities).toHaveBeenCalledTimes(2);
+
+    const next = [community("new-scope")];
+    fetchCommunities.mockImplementationOnce(async () => next);
+    h.store.set(instancesLoadingAtom, false);
+    h.updateScope();
+    await flush();
+    expect(h.discovery.communities()).toEqual(next);
   } finally {
     console.error = originalError;
     h.dispose();
@@ -278,8 +297,9 @@ test("current read failure is reported and cleanup fences pending results", asyn
 
     const pending = deferred<CommunityDetail[]>();
     fetchCommunities.mockImplementationOnce(() => pending.promise);
-    h.discovery.clearDiscoverCommunities();
-    h.discovery.refreshDiscoverCommunities();
+    h.store.set(actorAtom, { ap_id: "actor:b" } as Actor);
+    h.updateScope();
+    expect(h.discovery.communitiesError()).toBeNull();
     h.dispose();
     disposed = true;
     pending.resolve([community("after-cleanup")]);

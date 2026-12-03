@@ -117,7 +117,7 @@ export function SearchPage() {
     communitiesError,
     applyJoinAcknowledgement,
     invalidateDiscoverRead,
-    clearDiscoverCommunities,
+    updateDiscoveryScope,
     refreshDiscoverCommunities,
   } = useSearchCommunityDiscovery({
     store,
@@ -214,24 +214,7 @@ export function SearchPage() {
   >([]);
   const [trendingError, setTrendingError] = createSignal<string | null>(null);
 
-  let previousDiscoveryScope: symbol | undefined;
-  let previousDiscoveryLoading = false;
-  createEffect(() => {
-    const nextScope = searchScope();
-    const loading = instancesLoading();
-    if (previousDiscoveryScope === undefined) {
-      previousDiscoveryScope = nextScope;
-      previousDiscoveryLoading = loading;
-      return;
-    }
-    const changed = nextScope !== previousDiscoveryScope;
-    const wasLoading = previousDiscoveryLoading;
-    previousDiscoveryScope = nextScope;
-    previousDiscoveryLoading = loading;
-    if (changed || loading) invalidateDiscoverRead();
-    if (changed) clearDiscoverCommunities();
-    if (!loading && (changed || wasLoading)) refreshDiscoverCommunities();
-  });
+  createEffect(() => updateDiscoveryScope(searchScope(), instancesLoading()));
 
   // Trending fetch failure is surfaced with a retry — a swallowed error made
   // an outage indistinguishable from "nothing is trending".
