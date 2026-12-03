@@ -1,27 +1,14 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-} from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { Actor, DMMessage } from "../../types/index.ts";
 import {
   CommunityMessage,
   DMContact,
-  fetchCommunityMessages,
-  fetchUserDMMessages,
-  markCommunityAsRead,
-  markDMAsRead,
   sendCommunityMessage,
   sendUserDMMessage,
 } from "../../lib/api.ts";
 import { ApiError } from "../../lib/api.ts";
 import { classifyWriteFailure } from "../../lib/write-outcome.ts";
-import { createDMHistory, type DMHistoryToken } from "../../lib/dm-history.ts";
 import { formatTime } from "../../lib/datetime.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
@@ -32,6 +19,7 @@ import { UserAvatar } from "../UserAvatar.tsx";
 import { formatMessageDay, messageDayKey } from "./message-day.ts";
 import { useDMTypingPresence } from "./useDMTypingPresence.ts";
 import { useCommunityMessageDeletion } from "./useCommunityMessageDeletion.ts";
+import { useDMConversationHistory } from "./useDMConversationHistory.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
@@ -41,31 +29,26 @@ interface DMChatPanelProps {
   onUserMessageSent?: () => void;
 }
 
-type ChatMessage = DMMessage | CommunityMessage;
-
-// Poll interval for re-fetching incoming messages on the open conversation.
-const MESSAGE_POLL_MS = 4000;
-
 export function DMChatPanel(props: DMChatPanelProps) {
-  // The history first publishes on activation, after the signal is initialized.
-  const history = createDMHistory<ChatMessage>((snapshot) => {
-    setHistorySnapshot(snapshot);
-  });
-  const [historySnapshot, setHistorySnapshot] = createSignal(
-    history.snapshot(),
+  const {
+    messages,
+    loading,
+    hasMoreOlder,
+    loadingOlder,
+    historyError,
+    retryingHistory,
+    deletionContext,
+    observeConversation,
+    loadOlder: loadOlderHistory,
+    retryHistory,
+    captureActiveWrite,
+  } = useDMConversationHistory(
+    () => props.contact,
+    () => props.onRead?.(),
   );
-  // Preserve message reference equality so metadata updates do not rerun the
-  // scroll and focus effects.
-  const messages = createMemo(() => historySnapshot().messages);
-  const loading = createMemo(() => historySnapshot().loading);
-  const hasMoreOlder = createMemo(() => historySnapshot().hasMore);
-  const loadingOlder = createMemo(() => historySnapshot().loadingOlder);
-  const historyError = createMemo(() => historySnapshot().error);
   const [input, setInput] = createSignal("");
   const [sending, setSending] = createSignal(false);
   const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
-  const [retryingHistory, setRetryingHistory] = createSignal(false);
-  let activation: DMHistoryToken | null = null;
   let messagesEndRef!: HTMLDivElement;
   let scrollContainerRef!: HTMLDivElement;
   // Scroll-tracking: remember the previous last-message id and count so the
@@ -78,120 +61,34 @@ export function DMChatPanel(props: DMChatPanelProps) {
 
   const deletion = useCommunityMessageDeletion({
     messages,
-    activation: () => activation,
+    ...deletionContext,
     contact: () => props.contact,
-    history,
     scrollContainer: () => scrollContainerRef,
     composer: () => composerRef,
     reportFailure: () => setErrorMessage(t("common.error")),
   });
 
-  const refreshMessages = async (
-    token: DMHistoryToken,
-    contactApId: string,
-    contactType: DMContact["type"],
-    mode: "initial" | "poll",
-  ) => {
-    const result = await history.readNewest(token, mode, () =>
-      contactType === "community"
-        ? fetchCommunityMessages(contactApId)
-        : fetchUserDMMessages(contactApId),
-    );
-    if (
-      !history.owns(token) ||
-      !result.applied ||
-      (mode !== "initial" && !result.changed)
-    )
-      return;
-    try {
-      if (contactType === "community") await markCommunityAsRead(contactApId);
-      else await markDMAsRead(contactApId);
-      if (history.owns(token)) props.onRead?.();
-    } catch {
-      // Read marking does not change the accepted history.
-    }
-  };
-
-  // The oldest canonical (published, apId) tuple owns the older-page cursor.
-  const loadOlder = async () => {
-    const token = activation;
-    if (!token || !history.owns(token)) return;
-    const contactApId = props.contact.ap_id;
-    const contactType = props.contact.type;
-    const el = scrollContainerRef;
-    const prevHeight = el?.scrollHeight ?? 0;
-    const applied = await history.readOlder(token, (cursor) =>
-      contactType === "community"
-        ? fetchCommunityMessages(contactApId, { before: cursor })
-        : fetchUserDMMessages(contactApId, { before: cursor }),
-    );
-    if (!applied) return;
-    queueMicrotask(() => {
-      if (applied.isCurrent() && el && el === scrollContainerRef) {
-        el.scrollTop += el.scrollHeight - prevHeight;
-      }
+  const loadOlder = () =>
+    loadOlderHistory(() => {
+      const el = scrollContainerRef;
+      const prevHeight = el?.scrollHeight ?? 0;
+      return () => {
+        if (el && el === scrollContainerRef) {
+          el.scrollTop += el.scrollHeight - prevHeight;
+        }
+      };
     });
-  };
 
-  // Re-run the conversation's first read after it failed. The 4s poll cannot
-  // clear that failure for an empty conversation (it ignores empty replies), so
-  // without this the thread stays on the error until it is reopened.
-  const retryHistory = async () => {
-    const token = activation;
-    if (!token || !history.owns(token) || retryingHistory()) return;
-    setRetryingHistory(true);
-    try {
-      await refreshMessages(
-        token,
-        props.contact.ap_id,
-        props.contact.type,
-        "initial",
-      );
-    } finally {
-      // A retry still in flight for the previous conversation must not
-      // clear (or hold) this one's flag; the switch already reset it.
-      if (activation === token) setRetryingHistory(false);
-    }
-  };
-
-  // Key the (re)load strictly on the conversation IDENTITY (ap_id + type), NOT
-  // the whole `contact` object. The parent re-derives `selectedContact` from a
-  // polled contacts list, so it hands us a fresh object reference every few
-  // seconds with the SAME ap_id. Tracking the object would re-run this effect on
-  // every poll, cancelling the in-flight initial load before its `finally` can
-  // clear `loading()` — leaving the panel stuck on "Loading..." forever.
-  createEffect(
-    on(
-      () =>
-        [props.contact.ap_id, props.contact.type, props.actor.ap_id] as const,
-      ([contactApId, contactType]) => {
-        const token = history.activate();
-        activation = token;
-        setRetryingHistory(false);
-        deletion.reset();
-        setErrorMessage(null);
-
-        // Reset scroll tracking so the new conversation jumps to its bottom once.
-        prevLastId = null;
-        prevCount = 0;
-        didInitialScroll = false;
-        void refreshMessages(token, contactApId, contactType, "initial");
-
-        // Re-fetch incoming messages while the conversation is open so messages
-        // sent by the other side appear without leaving and re-entering the thread.
-        const intervalId = window.setInterval(() => {
-          // Skip polling while the tab is backgrounded (wasted requests); the
-          // contact-change / focus path refreshes when the user returns.
-          if (document.hidden) return;
-          void refreshMessages(token, contactApId, contactType, "poll");
-        }, MESSAGE_POLL_MS);
-
-        onCleanup(() => {
-          history.invalidate(token);
-          window.clearInterval(intervalId);
-        });
-      },
-    ),
+  observeConversation(
+    () => props.actor.ap_id,
+    () => {
+      deletion.reset();
+      setErrorMessage(null);
+      // Reset scroll tracking so the new conversation jumps to its bottom once.
+      prevLastId = null;
+      prevCount = 0;
+      didInitialScroll = false;
+    },
   );
 
   createEffect(() => {
@@ -228,8 +125,9 @@ export function DMChatPanel(props: DMChatPanelProps) {
   const handleSend = async (e: SubmitEvent) => {
     e.preventDefault();
     const text = input().trim();
-    const token = activation;
-    if (!text || sending() || !token || !history.owns(token)) return;
+    if (!text || sending()) return;
+    const write = captureActiveWrite();
+    if (!write) return;
 
     setSending(true);
     setErrorMessage(null);
@@ -243,19 +141,19 @@ export function DMChatPanel(props: DMChatPanelProps) {
     const sentType = props.contact.type;
     const notifyUserMessageSent = props.onUserMessageSent;
     let userMessageSent = false;
-    const stillOnConversation = () => history.owns(token);
+    const stillOnConversation = write.isCurrent;
     try {
       if (sentType === "community") {
         const newMsg = await sendCommunityMessage(sentApId, text);
         // Dedupe by id: a concurrent poll may have already merged this message.
         if (stillOnConversation()) {
-          history.acknowledge(token, newMsg);
+          write.acknowledge(newMsg);
         }
       } else {
         const { message } = await sendUserDMMessage(sentApId, text);
         userMessageSent = true;
         if (stillOnConversation()) {
-          history.acknowledge(token, message);
+          write.acknowledge(message);
         }
       }
     } catch (e) {
