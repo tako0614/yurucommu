@@ -20,9 +20,11 @@ import type {
 } from "../scripts/yurucommu-worker-bindings.ts";
 import { PRODUCT_WIRE_IDENTITY } from "../src/product-identity.ts";
 import { createEmbeddedAssetsFetcher } from "../scripts/yurucommu-embedded-assets.ts";
-import { BundledMigrationError } from "../scripts/yurucommu-d1-migrations.ts";
-import type { BundledD1Migration } from "../scripts/yurucommu-d1-migrations.ts";
-import { createWorkerSchemaPolicy } from "../scripts/yurucommu-worker-schema.ts";
+import {
+  BundledMigrationError,
+  type BundledD1Migration,
+} from "../src/worker/d1-migrations.ts";
+import { createWorkerSchemaPolicy } from "../src/worker/schema.ts";
 import { prepareYurucommuDeliveryEnv } from "../src/worker/delivery.ts";
 import type {
   MessageBatch,
