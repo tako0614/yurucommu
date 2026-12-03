@@ -16,7 +16,6 @@ import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
-import { decodeApIdParam } from "../lib/routeApId.ts";
 import {
   capturePostDetailWriteScope,
   usePostDetailReply,
@@ -57,17 +56,13 @@ import {
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
-import {
-  createPostDetailInteractions,
-  type InteractionSettlement,
-} from "../lib/post-detail-interactions.ts";
+import { createPostDetailInteractions } from "../lib/post-detail-interactions.ts";
 import {
   mediaAttachmentUrl,
   MediaLightbox,
   useMediaLightbox,
 } from "../components/MediaLightbox.tsx";
 
-type InteractionKind = "like" | "repost" | "bookmark";
 const BackIcon = () => (
   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
     <path
@@ -166,7 +161,7 @@ export function PostDetailPage() {
     loadMoreReplies,
     patchVisiblePost,
     capturePostProjection,
-    captureRefreshTarget,
+    findInteractionTarget,
     captureReplyProjection,
     removeReply,
   } = usePostDetailThread({
@@ -225,20 +220,6 @@ export function PostDetailPage() {
     }
   };
 
-  const replaceInteractionFields = (
-    old: Post,
-    fresh: Post,
-    kind: InteractionKind,
-  ): Post =>
-    kind === "like"
-      ? { ...old, liked: fresh.liked, like_count: fresh.like_count }
-      : kind === "repost"
-        ? {
-            ...old,
-            reposted: fresh.reposted,
-            announce_count: fresh.announce_count,
-          }
-        : { ...old, bookmarked: fresh.bookmarked };
   const reportInteractionRefreshFailure = () =>
     pushToast(
       setToasts,
@@ -256,32 +237,6 @@ export function PostDetailPage() {
       { kind: "info", timeout: 0 },
     );
 
-  // The route decides when a settled interaction needs a fresh thread load.
-  // The thread captures the row for any refresh within the current load.
-  const findInteractionTarget = (settlement: InteractionSettlement) => {
-    const routeId = decodeApIdParam(params.postId);
-    if (routeId !== settlement.targetId && routeId !== settlement.parentId)
-      return null;
-    if (settlement.kind === "delete") {
-      retryLoad();
-      return null;
-    }
-    const kind = settlement.kind;
-    if (loading() || !post()) {
-      retryLoad();
-      return null;
-    }
-    const target = captureRefreshTarget(
-      settlement.targetId,
-      settlement.parentId,
-    );
-    if (!target) return null;
-    return {
-      isCurrent: target.isCurrent,
-      apply: (fresh: Post) =>
-        target.patch((old) => replaceInteractionFields(old, fresh, kind)),
-    };
-  };
   onCleanup(
     interactions.observe({
       isMounted: () => mounted,

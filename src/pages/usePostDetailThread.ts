@@ -1,6 +1,7 @@
 import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import { ApiError, fetchPost, fetchReplies } from "../lib/api.ts";
 import { decodeApIdParam } from "../lib/routeApId.ts";
+import type { InteractionSettlement } from "../lib/post-detail-interactions.ts";
 import type { Post } from "../types/index.ts";
 
 type PostDetailThreadOptions = {
@@ -14,6 +15,21 @@ type PostDetailThreadOptions = {
 
 type PostPatch = (post: Post) => Post;
 type ThreadRow = "main" | "reply";
+
+const replaceInteractionFields = (
+  old: Post,
+  fresh: Post,
+  kind: Exclude<InteractionSettlement["kind"], "delete">,
+): Post =>
+  kind === "like"
+    ? { ...old, liked: fresh.liked, like_count: fresh.like_count }
+    : kind === "repost"
+      ? {
+          ...old,
+          reposted: fresh.reposted,
+          announce_count: fresh.announce_count,
+        }
+      : { ...old, bookmarked: fresh.bookmarked };
 
 export function usePostDetailThread({
   routePostId,
@@ -167,7 +183,20 @@ export function usePostDetailThread({
     };
   };
 
-  const captureRefreshTarget = (targetId: string, parentId: string) => {
+  const findInteractionTarget = (settlement: InteractionSettlement) => {
+    const routeId = decodeApIdParam(routePostId());
+    if (routeId !== settlement.targetId && routeId !== settlement.parentId)
+      return null;
+    if (settlement.kind === "delete") {
+      retryLoad();
+      return null;
+    }
+    const kind = settlement.kind;
+    if (loading() || !post()) {
+      retryLoad();
+      return null;
+    }
+    const { targetId, parentId } = settlement;
     const currentId = post()?.ap_id;
     const isMain = currentId === targetId;
     if (
@@ -179,8 +208,12 @@ export function usePostDetailThread({
     const { isCurrent } = captureLoad();
     return {
       isCurrent,
-      patch: (update: PostPatch) =>
-        patchVisiblePost(targetId, update, isMain ? "main" : "reply"),
+      apply: (fresh: Post) =>
+        patchVisiblePost(
+          targetId,
+          (old) => replaceInteractionFields(old, fresh, kind),
+          isMain ? "main" : "reply",
+        ),
     };
   };
 
@@ -242,7 +275,7 @@ export function usePostDetailThread({
     loadMoreReplies,
     patchVisiblePost,
     capturePostProjection,
-    captureRefreshTarget,
+    findInteractionTarget,
     captureReplyProjection,
     removeReply,
   };
