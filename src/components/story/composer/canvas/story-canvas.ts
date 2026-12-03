@@ -356,24 +356,4 @@ export class StoryCanvas {
       paths: [],
     };
   }
-
-  // Serialize state for saving
-  serialize(): string {
-    return JSON.stringify({
-      version: 1,
-      layers: this.layers,
-    });
-  }
-
-  // Deserialize state
-  deserialize(data: string): void {
-    try {
-      const parsed = JSON.parse(data);
-      if (parsed.version === 1 && Array.isArray(parsed.layers)) {
-        this.layers = parsed.layers;
-      }
-    } catch (e) {
-      console.error("Failed to deserialize canvas state:", e);
-    }
-  }
 }
