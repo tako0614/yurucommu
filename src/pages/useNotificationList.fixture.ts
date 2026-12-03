@@ -67,10 +67,6 @@ function harness(
   readNotifications: (options: Record<string, unknown>) => Promise<unknown>,
   markRead: (ids: string[]) => Promise<void> = async () => {},
 ) {
-  const [filter, setFilter] = createSignal<
-    "all" | "follow" | "like" | "announce" | "mention" | "reply"
-  >("all");
-  const [archived, setArchived] = createSignal(false);
   const [actor, setActor] = createSignal<{ ap_id: string } | null>({
     ap_id: "https://example.test/users/alice",
   });
@@ -82,8 +78,6 @@ function harness(
   const owner = createRoot((release) => {
     dispose = release;
     return useNotificationList({
-      filter,
-      archived,
       refreshUnread: () => {},
       onError: () => {},
       t: (key) => key,
@@ -94,8 +88,6 @@ function harness(
   });
   return {
     owner,
-    setFilter,
-    setArchived,
     setActor,
     setAuthEpoch,
     dispose,
@@ -134,13 +126,13 @@ test("initial read keeps the list when mark-read fails; archived reads skip ACK"
     expect(h.owner.loadError()).toBeNull();
     expect(h.owner.loading()).toBe(false);
 
-    h.setArchived(true);
+    h.owner.toggleArchived();
     await settle();
     expect(requests[1]).toEqual({ type: undefined, archived: true });
     expect(h.owner.notifications()).toEqual([b]);
     expect(ackCalls).toBe(1);
 
-    h.setFilter("follow");
+    h.owner.selectFilter("follow");
     await settle();
     expect(requests[2]).toEqual({ type: "follow", archived: true });
   } finally {
