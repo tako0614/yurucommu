@@ -1,6 +1,8 @@
 import { atom, type Getter, type WritableAtom } from "jotai/vanilla";
 
-export type PostVisibility = "public" | "unlisted" | "followers" | "direct";
+import type { Post } from "../lib/api.ts";
+
+export type PostVisibility = Post["visibility"];
 export type PostDraft = {
   content: string;
   summary: string;
@@ -18,14 +20,29 @@ const legacyKeys = {
   visibility: "compose.draft.visibility",
 };
 
-function storageKeys(namespace?: string) {
-  return namespace
-    ? {
-        content: `${namespace}.content`,
-        summary: `${namespace}.summary`,
-        visibility: `${namespace}.visibility`,
-      }
-    : legacyKeys;
+type DraftKeys = Record<keyof PostDraft, string>;
+
+const postVisibilities = Object.keys({
+  public: true,
+  unlisted: true,
+  followers: true,
+  direct: true,
+} satisfies Record<PostVisibility, true>);
+
+function isPostVisibility(value: string): value is PostVisibility {
+  return postVisibilities.includes(value);
+}
+
+function namespacedDraftKeys(namespace: string): DraftKeys {
+  return {
+    content: `${namespace}.content`,
+    summary: `${namespace}.summary`,
+    visibility: `${namespace}.visibility`,
+  };
+}
+
+function compatibleDraftKeys(namespace?: string): DraftKeys {
+  return namespace ? namespacedDraftKeys(namespace) : legacyKeys;
 }
 
 // Preserve the three-field JSON format within an explicitly selected namespace.
@@ -34,7 +51,13 @@ export function readStoredPostDraft(
   storage: Pick<Storage, "getItem">,
   namespace?: string,
 ): PostDraft | null {
-  const keys = storageKeys(namespace);
+  return decodeStoredPostDraft(storage, compatibleDraftKeys(namespace));
+}
+
+function decodeStoredPostDraft(
+  storage: Pick<Storage, "getItem">,
+  keys: DraftKeys,
+): PostDraft | null {
   try {
     const read = (field: keyof PostDraft): unknown => {
       const raw = storage.getItem(keys[field]);
@@ -46,9 +69,7 @@ export function readStoredPostDraft(
     if (
       typeof content !== "string" ||
       typeof summary !== "string" ||
-      !["public", "unlisted", "followers", "direct"].includes(
-        String(visibility),
-      ) ||
+      !isPostVisibility(String(visibility)) ||
       typeof visibility !== "string"
     )
       return null;
@@ -71,7 +92,20 @@ export function createPostDraftAtoms(
     : window,
   namespace?: string,
 ) {
-  const keys = storageKeys(namespace);
+  return createDraftAtoms(
+    getStorage,
+    events,
+    compatibleDraftKeys(namespace),
+    (storage) => readStoredPostDraft(storage, namespace),
+  );
+}
+
+function createDraftAtoms(
+  getStorage: () => DraftStorage,
+  events: DraftEventSource | undefined,
+  keys: DraftKeys,
+  readDraft: (storage: Pick<Storage, "getItem">) => PostDraft | null,
+) {
   const state = atom({ draft: { ...emptyDraft }, writeFailed: false });
   const equal = (a: PostDraft, b: PostDraft) =>
     a.content === b.content &&
@@ -79,7 +113,7 @@ export function createPostDraftAtoms(
     a.visibility === b.visibility;
   const read = (): PostDraft | null => {
     try {
-      return readStoredPostDraft(getStorage(), namespace);
+      return readDraft(getStorage());
     } catch {
       return null;
     }
@@ -93,8 +127,7 @@ export function createPostDraftAtoms(
           raw === null ? emptyDraft[field] : JSON.parse(raw);
         if (typeof value !== "string") continue;
         if (field === "visibility") {
-          if (["public", "unlisted", "followers", "direct"].includes(value))
-            recovered.visibility = value as PostVisibility;
+          if (isPostVisibility(value)) recovered.visibility = value;
         } else recovered[field] = value;
       } catch {
         // A damaged field must not hide the other recoverable text/audience.
@@ -256,10 +289,7 @@ export function createScopedPostDraftAtoms(
 ) {
   // Only atom configurations are cached here. Draft values, dirty state and
   // subscriptions stay in the caller's Jotai store, as in the base helper.
-  const configurations = new Map<
-    string,
-    ReturnType<typeof createPostDraftAtoms>
-  >();
+  const configurations = new Map<string, ReturnType<typeof createDraftAtoms>>();
   const resolveNamespace = (get: Getter) => {
     try {
       const scope = resolveScope(get);
@@ -274,12 +304,15 @@ export function createScopedPostDraftAtoms(
     if (!namespace || namespace !== resolveNamespace(get)) return null;
     let draft = configurations.get(namespace);
     if (!draft) {
-      draft = createPostDraftAtoms(getStorage, events, namespace);
+      const keys = namespacedDraftKeys(namespace);
+      draft = createDraftAtoms(getStorage, events, keys, (storage) =>
+        decodeStoredPostDraft(storage, keys),
+      );
       configurations.set(namespace, draft);
     }
     return draft;
   };
-  type DraftAtoms = ReturnType<typeof createPostDraftAtoms>;
+  type DraftAtoms = ReturnType<typeof createDraftAtoms>;
   const field = <T>(
     select: (draft: DraftAtoms) => WritableAtom<T, [T], void>,
     fallback: T,
@@ -318,7 +351,7 @@ export function createScopedPostDraftAtoms(
       const fields = Object.fromEntries(
         Object.values(legacyKeys).map((key) => [key, storage.getItem(key)]),
       );
-      const parsed = readStoredPostDraft(storage);
+      const parsed = decodeStoredPostDraft(storage, legacyKeys);
       const present = parsed
         ? parsed.content !== "" ||
           parsed.summary !== "" ||
