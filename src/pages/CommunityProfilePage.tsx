@@ -5,8 +5,6 @@ import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { useDialog } from "../lib/useDialog.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
-import { leaveCommunityScopeAtom, refreshScopesAtom } from "../atoms/scope.ts";
-import { CommunityDetail, joinCommunity, leaveCommunity } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useSetAtom } from "solid-jotai";
 import { toastsAtom } from "../atoms/toast.ts";
@@ -26,21 +24,15 @@ import { useCommunityMemberActions } from "../components/community/useCommunityM
 import { useCommunityInvites } from "../components/community/useCommunityInvites.ts";
 import { useCommunityJoinRequests } from "../components/community/useCommunityJoinRequests.ts";
 import { useCommunityProfileData } from "../components/community/useCommunityProfileData.ts";
-import type { CommunityMember } from "../lib/api.ts";
+import { useCommunityMembership } from "../components/community/useCommunityMembership.ts";
+import type { CommunityDetail, CommunityMember } from "../lib/api.ts";
 
 export function CommunityProfilePage() {
   const actor = useRequiredActor();
   const { t } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
-  const refreshScopes = useSetAtom(refreshScopesAtom);
-  const leaveCommunityScope = useSetAtom(leaveCommunityScopeAtom);
   const [error, setError] = createSignal<string | null>(null);
   const clearError = () => setError(null);
-  // Styled invite-code prompt (replaces window.prompt for invite-only joins).
-  const [invitePromptOpen, setInvitePromptOpen] = createSignal(false);
-  const [inviteInput, setInviteInput] = createSignal("");
-  // Leave action staged so the shared ConfirmSheet can gate the destructive op.
-  const [confirmLeave, setConfirmLeave] = createSignal(false);
   const params = useParams();
   const navigate = useNavigate();
   const [community, setCommunity] = createSignal<CommunityDetail | null>(null);
@@ -53,7 +45,19 @@ export function CommunityProfilePage() {
   const [activeTab, setActiveTab] = createSignal<
     "about" | "members" | "settings"
   >("about");
-  const [joining, setJoining] = createSignal(false);
+  const {
+    joining,
+    invitePromptOpen,
+    closeInvitePrompt,
+    inviteInput,
+    setInviteInput,
+    confirmLeave,
+    requestLeave,
+    cancelLeave,
+    handleJoin,
+    submitInviteJoin,
+    handleLeave,
+  } = useCommunityMembership({ community, setCommunity, setError, t });
   const {
     joinRequests,
     loadingRequests,
@@ -191,7 +195,7 @@ export function CommunityProfilePage() {
   let invitePromptRef: HTMLFormElement | undefined;
   useDialog({
     isOpen: () => invitePromptOpen(),
-    onClose: () => setInvitePromptOpen(false),
+    onClose: closeInvitePrompt,
     container: () => invitePromptRef,
   });
 
@@ -219,85 +223,6 @@ export function CommunityProfilePage() {
       },
     ),
   );
-
-  const handleJoin = async () => {
-    const comm = community();
-    if (!comm || joining()) return;
-    // Invite-only communities need a code: open the styled prompt sheet instead
-    // of a raw window.prompt. The sheet's submit calls runJoin with the code.
-    if (comm.join_policy === "invite") {
-      setInviteInput("");
-      setInvitePromptOpen(true);
-      return;
-    }
-    await runJoin();
-  };
-
-  const submitInviteJoin = async (e: Event) => {
-    e.preventDefault();
-    const code = inviteInput().trim();
-    if (!code || joining()) return;
-    setInvitePromptOpen(false);
-    await runJoin(code);
-  };
-
-  const runJoin = async (inviteId?: string) => {
-    const comm = community();
-    if (!comm || joining()) return;
-    setJoining(true);
-    try {
-      const result = await joinCommunity(comm.name, { inviteId });
-      if (result.status === "pending") {
-        setCommunity((prev) =>
-          prev ? { ...prev, join_status: "pending" } : null,
-        );
-      } else {
-        const updated: CommunityDetail | null = community()
-          ? {
-              ...community()!,
-              is_member: true,
-              member_role: community()!.member_role ?? "member",
-              join_status: null,
-              member_count: community()!.member_count + 1,
-            }
-          : null;
-        setCommunity(updated);
-        // Surface the joined community as a selectable filter pill without
-        // narrowing home to it — joining is a membership action, not a
-        // deliberate view choice (the user is already ON the community page).
-        await refreshScopes();
-      }
-    } catch (e) {
-      console.error("Failed to join:", e);
-      setError(t("common.error"));
-    } finally {
-      setJoining(false);
-    }
-  };
-
-  const handleLeave = async () => {
-    const comm = community();
-    if (!comm || joining()) return;
-    setJoining(true);
-    try {
-      await leaveCommunity(comm.name);
-      setCommunity((prev) =>
-        prev
-          ? { ...prev, is_member: false, member_count: prev.member_count - 1 }
-          : null,
-      );
-      // Parity with the join path: refresh the scope picker so this community
-      // drops out of the switcher, and clear the home filter if it was narrowed
-      // to it — otherwise both stay stale until a full reload.
-      await leaveCommunityScope(comm.ap_id);
-    } catch (e) {
-      console.error("Failed to leave:", e);
-      setError(t("common.error"));
-    } finally {
-      setJoining(false);
-      setConfirmLeave(false);
-    }
-  };
 
   const isOwner = () => community()?.member_role === "owner";
 
@@ -366,7 +291,7 @@ export function CommunityProfilePage() {
             community={community()!}
             joining={joining()}
             onJoin={handleJoin}
-            onLeave={() => setConfirmLeave(true)}
+            onLeave={requestLeave}
             chatPath={`/dm?c=${encodeURIComponent(community()!.ap_id)}`}
           />
           {/* Tabs */}
@@ -559,7 +484,7 @@ export function CommunityProfilePage() {
         destructive
         busy={joining()}
         onConfirm={handleLeave}
-        onCancel={() => setConfirmLeave(false)}
+        onCancel={cancelLeave}
       />
       <ConfirmSheet
         open={pendingOwnerPromotion() !== null}
@@ -597,7 +522,7 @@ export function CommunityProfilePage() {
           <div
             class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
             onClick={(e) => {
-              if (e.target === e.currentTarget) setInvitePromptOpen(false);
+              if (e.target === e.currentTarget) closeInvitePrompt();
             }}
           >
             <form
@@ -634,7 +559,7 @@ export function CommunityProfilePage() {
               <div class="mt-5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setInvitePromptOpen(false)}
+                  onClick={closeInvitePrompt}
                   disabled={joining()}
                   class="flex-1 min-h-11 md:min-h-0 rounded-full bg-neutral-800 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 disabled:opacity-50"
                 >
