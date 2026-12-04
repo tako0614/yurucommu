@@ -1,8 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Dynamic } from "solid-js/web";
 import { useNavigate } from "@solidjs/router";
 import { useAtomValue, useSetAtom } from "solid-jotai";
-import type { Notification } from "../types/index.ts";
 import { refreshNotificationUnreadAtom } from "../atoms/notifications.ts";
 import {
   actorAtom,
@@ -15,8 +13,6 @@ import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { createHorizontalScrollFade } from "../hooks/useHorizontalScrollFade.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
-import { formatRelativeTime } from "../lib/datetime.ts";
-import { UserAvatar } from "../components/UserAvatar.tsx";
 import {
   HeartIcon,
   ReplyIcon,
@@ -25,6 +21,12 @@ import {
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { EmptyState } from "../components/EmptyState.tsx";
+import { NotificationItem } from "../components/notifications/NotificationItem.tsx";
+import {
+  ArchiveIcon,
+  FollowIcon,
+  MentionIcon,
+} from "../components/notifications/NotificationIcons.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 import type { JSX } from "solid-js";
 import {
@@ -47,64 +49,6 @@ const BellIcon = (props: { class?: string; strokeWidth?: number }) => (
     />
   </svg>
 );
-
-const ArchiveIcon = (props: { class?: string }) => (
-  <svg
-    class={props.class ?? "w-4 h-4"}
-    fill="none"
-    stroke="currentColor"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-  >
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"
-    />
-  </svg>
-);
-
-// SVG Icons
-const FollowIcon = () => (
-  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"
-    />
-  </svg>
-);
-
-const MentionIcon = () => (
-  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M16 12a4 4 0 10-8 0 4 4 0 008 0zm0 0v1.5a2.5 2.5 0 005 0V12a9 9 0 10-9 9m4.5-1.206a8.959 8.959 0 01-4.5 1.207"
-    />
-  </svg>
-);
-
-const FollowRequestIcon = () => (
-  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
-    />
-  </svg>
-);
-
-function targetsStory(notification: Notification): boolean {
-  return (
-    notification.target_kind === "story" ||
-    !!notification.object_ap_id?.includes("/ap/stories/")
-  );
-}
 
 export function NotificationPage() {
   const tabScrollFade = createHorizontalScrollFade();
@@ -158,106 +102,6 @@ export function NotificationPage() {
       globalThis.removeEventListener("focus", onFocus);
     });
   });
-
-  const getNotificationText = (notification: Notification): JSX.Element => {
-    const actorName =
-      notification.actor.name || notification.actor.preferred_username;
-    switch (notification.type) {
-      case "follow":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t("notifications.follow")}
-          </>
-        );
-      case "follow_request":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t("notifications.followRequest")}
-          </>
-        );
-      case "like":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t(
-              targetsStory(notification)
-                ? "notifications.likeStory"
-                : "notifications.like",
-            )}
-          </>
-        );
-      case "announce":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t("notifications.repost")}
-          </>
-        );
-      case "mention":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t("notifications.mention")}
-          </>
-        );
-      case "reply":
-        return (
-          <>
-            <span class="font-bold text-white">{actorName}</span>
-            {t("notifications.reply")}
-          </>
-        );
-      default:
-        return <>{t("notifications.new")}</>;
-    }
-  };
-
-  const getNotificationIcon = (
-    type: Notification["type"],
-  ): JSX.Element | null => {
-    switch (type) {
-      case "follow":
-        return (
-          <div class="p-1 bg-accent rounded-full text-white">
-            <FollowIcon />
-          </div>
-        );
-      case "follow_request":
-        return (
-          <div class="p-1 bg-yellow-500 rounded-full text-white">
-            <FollowRequestIcon />
-          </div>
-        );
-      case "like":
-        return (
-          <div class="p-1 bg-pink-500 rounded-full text-white">
-            <HeartIcon class="w-4 h-4" filled stroke={false} />
-          </div>
-        );
-      case "announce":
-        return (
-          <div class="p-1 bg-green-500 rounded-full text-white">
-            <RepostIcon class="w-4 h-4" />
-          </div>
-        );
-      case "mention":
-        return (
-          <div class="p-1 bg-purple-500 rounded-full text-white">
-            <MentionIcon />
-          </div>
-        );
-      case "reply":
-        return (
-          <div class="p-1 bg-sky-500 rounded-full text-white">
-            <ReplyIcon class="w-4 h-4" />
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
 
   // Notifications are already filtered by the server
   const filteredNotifications = () => notifications();
@@ -431,112 +275,21 @@ export function NotificationPage() {
               }
             >
               <For each={filteredNotifications()}>
-                {(notification) => {
-                  const target = notification.target_url;
-                  return (
-                    <div
-                      class={`flex items-start gap-3 px-4 py-3 border-b border-neutral-800 transition-colors ${
-                        !notification.read ? "bg-accent/10" : ""
-                      }`}
-                    >
-                      <Dynamic
-                        component={target ? "a" : "div"}
-                        href={target ?? undefined}
-                        onClick={
-                          target
-                            ? (e: MouseEvent) => {
-                                if (
-                                  e.button !== 0 ||
-                                  e.metaKey ||
-                                  e.ctrlKey ||
-                                  e.shiftKey ||
-                                  e.altKey
-                                ) {
-                                  return;
-                                }
-                                e.preventDefault();
-                                navigate(target);
-                              }
-                            : undefined
-                        }
-                        class={`flex items-start gap-3 flex-1 min-w-0 rounded-md hover:bg-neutral-800/50 transition-colors ${
-                          target ? "cursor-pointer" : ""
-                        }`}
-                      >
-                        <div class="relative shrink-0">
-                          <UserAvatar
-                            avatarUrl={notification.actor.icon_url}
-                            name={
-                              notification.actor.name ||
-                              notification.actor.preferred_username
-                            }
-                            size={40}
-                          />
-                          <span class="absolute -bottom-1 -right-1">
-                            {getNotificationIcon(notification.type)}
-                          </span>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                          <p class="text-[15px] text-neutral-400">
-                            {getNotificationText(notification)}
-                          </p>
-                          <p class="text-sm text-neutral-500 mt-1">
-                            {formatRelativeTime(notification.created_at, {
-                              locale: language(),
-                            })}
-                          </p>
-                        </div>
-                      </Dynamic>
-                      <Show
-                        when={
-                          !viewArchived() &&
-                          notification.type === "follow_request"
-                        }
-                      >
-                        <div class="flex gap-2 shrink-0 self-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleFollowRequest(notification, "accept")
-                            }
-                            disabled={pendingAction()[notification.id]}
-                            class="min-h-11 md:min-h-0 px-3.5 py-2 md:px-3 md:py-1 text-xs bg-accent text-white rounded-full transition-colors disabled:opacity-50"
-                          >
-                            {t("dm.accept")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleFollowRequest(notification, "reject")
-                            }
-                            disabled={pendingAction()[notification.id]}
-                            class="min-h-11 md:min-h-0 px-3.5 py-2 md:px-3 md:py-1 text-xs bg-neutral-800 text-neutral-200 rounded-full hover:bg-neutral-700 transition-colors disabled:opacity-50"
-                          >
-                            {t("dm.reject")}
-                          </button>
-                        </div>
-                      </Show>
-                      <button
-                        type="button"
-                        onClick={() => handleArchiveToggle(notification)}
-                        disabled={archiving()[notification.id]}
-                        aria-label={t(
-                          viewArchived()
-                            ? "notifications.unarchive"
-                            : "notifications.archive",
-                        )}
-                        title={t(
-                          viewArchived()
-                            ? "notifications.unarchive"
-                            : "notifications.archive",
-                        )}
-                        class="shrink-0 self-center flex min-h-11 min-w-11 items-center justify-center p-2.5 md:min-h-10 md:min-w-10 rounded-full text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors disabled:opacity-50"
-                      >
-                        <ArchiveIcon />
-                      </button>
-                    </div>
-                  );
-                }}
+                {(notification) => (
+                  <NotificationItem
+                    notification={notification}
+                    archived={viewArchived()}
+                    archiveBusy={archiving()[notification.id]}
+                    followRequestBusy={pendingAction()[notification.id]}
+                    onNavigate={navigate}
+                    onArchive={() => handleArchiveToggle(notification)}
+                    onFollowRequest={(action) =>
+                      handleFollowRequest(notification, action)
+                    }
+                    t={t}
+                    language={language()}
+                  />
+                )}
               </For>
               <Show when={hasMoreOlder()}>
                 <div class="flex justify-center py-4">
