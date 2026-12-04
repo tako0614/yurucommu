@@ -7,11 +7,19 @@ import {
 } from "jotai/vanilla";
 import {
   applyPostEdit,
-  preserveNewerPostEdit,
   type PostEditResult,
 } from "../lib/post-edit-projection.ts";
+import {
+  excludeVisibleHomeFeedEntries,
+  feedEntryOrderKey,
+  mergeStagedHomeFeedEntries,
+  newestFeedEntryOrderKey,
+  reconcileHomeFeedHead,
+  selectFreshHomeFeedEntries,
+  type HomeFeedHeadAcknowledgement,
+} from "../lib/home-feed-entries.ts";
 import type { TimelinePage } from "../lib/api.ts";
-import { feedItemKey, type Post, type PostWithRepost } from "../types/index.ts";
+import { feedItemKey, type Post } from "../types/index.ts";
 import { reconcileBookmarkRead, type BookmarkRead } from "./bookmark-reads.ts";
 import type { PostVisibility } from "./post-draft.ts";
 import { identityScopedAtom } from "./identity-scoped-state.ts";
@@ -241,11 +249,6 @@ export const acknowledgeFeedReplyAtom = atom(
 // feed cap (MAX_TIMELINE_POSTS) evicts the newest head once the user scrolls
 // deep; without this watermark, checkNewPosts would re-stage already-seen head
 // posts (they fall out of the known-id set) and the "N new" pill would lie.
-// A boost entry (forward-compat, see PostWithRepost) sorts at the ANNOUNCE's
-// timestamp on the server, so its sort key uses repost_published when present
-// — identical to `published` for every entry the current server emits.
-const postKey = (p: Post): string =>
-  `${(p as PostWithRepost).repost_published ?? p.published} ${p.ap_id}`;
 export const newestSeenKeyAtom = identityScopedAtom<string | null>(null);
 // Advance the watermark to the newest of its current value and the given post.
 const bumpNewestSeen = (
@@ -254,18 +257,10 @@ const bumpNewestSeen = (
   head: Post | undefined,
 ): void => {
   if (!head) return;
-  const k = postKey(head);
+  const k = feedEntryOrderKey(head);
   const cur = get(newestSeenKeyAtom);
   if (cur === null || k > cur) set(newestSeenKeyAtom, k);
 };
-
-function compareNewestFirst(left: Post, right: Post): number {
-  return postKey(left) > postKey(right)
-    ? -1
-    : postKey(left) < postKey(right)
-      ? 1
-      : 0;
-}
 
 // Stage only fresh entries from an accepted home poll and preserve the visible
 // feed until the user applies them.
@@ -288,27 +283,12 @@ export function stageNewTimelinePosts(
   // than the watermark. The watermark gate is what keeps an evicted-then-
   // refetched head post (no longer in knownIds, but not actually new) from
   // being re-staged as "new".
-  const fresh = head.filter(
-    (p) =>
-      !get(deletedTimelinePostIdsAtom).has(p.ap_id) &&
-      !knownIds.has(feedItemKey(p)) &&
-      (watermark === null || postKey(p) > watermark),
+  const fresh = selectFreshHomeFeedEntries(head, knownIds, watermark, (post) =>
+    get(deletedTimelinePostIdsAtom).has(post.ap_id),
   );
   if (fresh.length === 0) return;
 
-  set(pendingNewPostsAtom, (prev) => {
-    const prevIds = new Set(prev.map(feedItemKey));
-    const merged = [
-      ...fresh.filter((p) => !prevIds.has(feedItemKey(p))),
-      ...prev,
-    ];
-    // Concurrent polls can return partially different head windows. Keep
-    // their union in server key order even if the older snapshot settles
-    // last; the first applied entry also owns the watermark advancement.
-    merged.sort(compareNewestFirst);
-    // Bound the staged buffer so a busy timeline can't grow it unbounded.
-    return merged.slice(0, 100);
-  });
+  set(pendingNewPostsAtom, (prev) => mergeStagedHomeFeedEntries(fresh, prev));
 }
 
 // Prepend staged posts to the visible timeline and clear the indicator.
@@ -316,10 +296,7 @@ export function applyPendingTimelinePosts(get: Getter, set: Setter): void {
   const pending = get(pendingNewPostsAtom);
   if (pending.length === 0) return;
   const current = get(timelinePostsAtom);
-  // Feed-ENTRY identity, so a staged boost is not dropped just because the
-  // boosted post is already visible (they are distinct feed entries).
-  const currentIds = new Set(current.map(feedItemKey));
-  const deduped = pending.filter((p) => !currentIds.has(feedItemKey(p)));
+  const deduped = excludeVisibleHomeFeedEntries(pending, current);
   set(timelinePostsAtom, [...deduped, ...current]);
   set(pendingNewPostsAtom, []);
   // The applied posts are now incorporated at the head; advance the watermark.
@@ -330,21 +307,14 @@ export function applyPendingTimelinePosts(get: Getter, set: Setter): void {
 // behind a fresher server row, so find the newest surviving key.
 function resetTimelineNewPosts(get: Getter, set: Setter): void {
   set(pendingNewPostsAtom, []);
-  set(
-    newestSeenKeyAtom,
-    get(timelinePostsAtom).reduce<string | null>((newest, post) => {
-      const key = postKey(post);
-      return newest === null || key > newest ? key : newest;
-    }, null),
-  );
+  set(newestSeenKeyAtom, newestFeedEntryOrderKey(get(timelinePostsAtom)));
 }
 
-type HeadAcknowledgement = { post: Post; shown: boolean };
 type HeadWindow = {
   ticket: object;
   community?: string;
   actorApId?: string;
-  acknowledged: HeadAcknowledgement[];
+  acknowledged: HomeFeedHeadAcknowledgement[];
 };
 // Only ACKs received during this full request may supplement its earlier
 // snapshot. The next full request starts empty; no persistent overlay is kept.
@@ -436,46 +406,6 @@ function acknowledgeFeedPost(
   });
 }
 
-function reconcileHeadAcknowledgements(
-  server: Post[],
-  current: Post[],
-  window: HeadWindow,
-  deleted: ReadonlySet<string>,
-): Post[] {
-  const currentRows = new Map(current.map((post) => [feedItemKey(post), post]));
-  const acknowledged = new Map<string, Post>();
-  const displayed = new Set<string>();
-  const removed = new Set<string>();
-  for (const entry of window.acknowledged) {
-    const key = feedItemKey(entry.post);
-    const visible = currentRows.get(key);
-    if (deleted.has(entry.post.ap_id) || (entry.shown && !visible)) {
-      removed.add(key);
-    } else {
-      acknowledged.set(key, visible ?? entry.post);
-      if (visible) displayed.add(key);
-    }
-  }
-  const seen = new Set<string>();
-  const merged: Post[] = [];
-  for (const post of server) {
-    const key = feedItemKey(post);
-    if (seen.has(key) || removed.has(key) || deleted.has(post.ap_id)) continue;
-    seen.add(key);
-    // Keep server order and the normal create acknowledgement projection.
-    const row = displayed.has(key) ? acknowledged.get(key)! : post;
-    const visible = currentRows.get(key);
-    merged.push(preserveNewerPostEdit(row, visible));
-  }
-  const missing = [...acknowledged].filter(([key]) => !seen.has(key));
-  missing.sort(([, left], [, right]) => compareNewestFirst(left, right));
-  for (const [, post] of missing) {
-    const position = merged.findIndex((row) => postKey(row) < postKey(post));
-    merged.splice(position < 0 ? merged.length : position, 0, post);
-  }
-  return merged.slice(0, MAX_TIMELINE_POSTS);
-}
-
 // The reader still owns admission and cleanup. Publish its accepted page in
 // one store turn, including the window used for subsequent paging and resume.
 export function publishAcceptedHomeFeedHead(
@@ -489,11 +419,12 @@ export function publishAcceptedHomeFeedHead(
     homeFeedCache[kind];
   set(
     postsAtom,
-    reconcileHeadAcknowledgements(
+    reconcileHomeFeedHead(
       reconcileBookmarkRead(get, bookmarkRead, page.posts, get(postsAtom))!,
       get(postsAtom),
       get(headWindowAtom)!,
       get(deletedTimelinePostIdsAtom),
+      MAX_TIMELINE_POSTS,
     ),
   );
   set(cursorAtom, page.nextCursor);
