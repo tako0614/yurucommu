@@ -6,6 +6,7 @@ import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
 import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
+import { applyPostEdit } from "../lib/post-edit-projection.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { usePostDetailReply } from "./usePostDetailReply.ts";
 import { usePostDetailThread } from "./usePostDetailThread.ts";
@@ -199,7 +200,9 @@ export function PostDetailPage() {
   const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
     usePostEditor(t, setToasts, (target, updated) => {
       // A confirmed edit also patches a matching row in a newly loaded thread.
-      patchVisiblePost(target.ap_id, (current) => ({ ...current, ...updated }));
+      patchVisiblePost(target.ap_id, (current) =>
+        applyPostEdit(current, updated),
+      );
     });
 
   const confirmDelete = async () => {
