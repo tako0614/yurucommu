@@ -1,18 +1,13 @@
 import {
-  batch,
   createEffect,
   createMemo,
   createSignal,
   on,
   onCleanup,
   type Accessor,
-  type Setter,
 } from "solid-js";
 import type { ActorStories } from "../../../types/index.ts";
-import {
-  parseStoryDuration,
-  previousStoryPosition,
-} from "./storyViewerUtils.ts";
+import { parseStoryDuration } from "./storyViewerUtils.ts";
 
 type Story = ActorStories["stories"][number];
 type PlaybackClock = {
@@ -30,17 +25,14 @@ type PlaybackClock = {
 };
 
 interface StoryPlaybackOptions {
-  actorStories: Accessor<ActorStories[]>;
   actorIndex: Accessor<number>;
-  setActorIndex: Setter<number>;
   storyIndex: Accessor<number>;
-  setStoryIndex: Setter<number>;
-  currentActorStories: Accessor<ActorStories | undefined>;
   currentStory: Accessor<Story | undefined>;
+  goNext: () => void;
+  goToPreviousStory: () => boolean;
   showDeletePrompt: Accessor<boolean>;
   showInsights: Accessor<boolean>;
   onStoryReset: () => void;
-  onClose: () => void;
   clock?: PlaybackClock;
 }
 
@@ -56,7 +48,7 @@ const systemClock: PlaybackClock = {
   clearInterval: (timer) => globalThis.clearInterval(timer),
 };
 
-/** Owns StoryViewer progress, pause state, media events, and story advancement. */
+/** Owns StoryViewer progress, pause state, media events, and advancement triggers. */
 export function useStoryPlayback(options: StoryPlaybackOptions) {
   const clock = options.clock ?? systemClock;
   const [progress, setProgress] = createSignal(0);
@@ -79,39 +71,13 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
     setPaused(focused || holdActive);
   };
 
-  const goNext = () => {
-    const cas = options.currentActorStories();
-    if (!cas?.stories) return;
-    if (options.storyIndex() < cas.stories.length - 1) {
-      options.setStoryIndex(options.storyIndex() + 1);
-      return;
-    }
-    if (options.actorIndex() < options.actorStories().length - 1) {
-      batch(() => {
-        options.setActorIndex(options.actorIndex() + 1);
-        options.setStoryIndex(0);
-      });
-      return;
-    }
-    options.onClose();
-  };
-
+  const goNext = options.goNext;
   const goPrev = () => {
-    const previous = previousStoryPosition(
-      options.actorStories().map((actor) => actor.stories?.length ?? 0),
-      options.actorIndex(),
-      options.storyIndex(),
-    );
-    if (!previous) {
+    if (!options.goToPreviousStory()) {
       setProgress(0);
       if (isVideo() && videoRef) videoRef.currentTime = 0;
       else startTimer();
-      return;
     }
-    batch(() => {
-      options.setActorIndex(previous.actorIndex);
-      options.setStoryIndex(previous.storyIndex);
-    });
   };
 
   const startTimer = () => {
