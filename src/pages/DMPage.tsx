@@ -23,13 +23,7 @@ import {
   saveNoteAtom,
 } from "../atoms/notes.ts";
 import { changeMountedConversationCountAtom } from "../atoms/shell.ts";
-import {
-  DMContact,
-  DMRequest,
-  fetchDMContacts,
-  fetchDMRequests,
-  rejectDMRequest,
-} from "../lib/api.ts";
+import type { DMContact, DMRequest } from "../lib/api.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -40,6 +34,7 @@ import { DMChatPanel } from "../components/dm/DMChatPanel.tsx";
 import { DMContactItem } from "../components/dm/DMContactItem.tsx";
 import { useDMArchive } from "../components/dm/useDMArchive.ts";
 import { createDMContactSelection } from "./createDMContactSelection.ts";
+import { createDMInbox } from "./createDMInbox.ts";
 import { NoteBar } from "../components/notes/NoteBar.tsx";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
@@ -120,10 +115,6 @@ export function DMPage() {
   const loadNotes = useSetAtom(loadNotesAtom);
   const saveNote = useSetAtom(saveNoteAtom);
   const deleteMyNote = useSetAtom(deleteMyNoteAtom);
-  const [contacts, setContacts] = createSignal<DMContact[]>([]);
-  const [communities, setCommunities] = createSignal<DMContact[]>([]);
-  const [requests, setRequests] = createSignal<DMRequest[]>([]);
-  const [requestCount, setRequestCount] = createSignal(0);
   const {
     selectedContact,
     resolving,
@@ -132,33 +123,36 @@ export function DMPage() {
     clearSelection,
     bindRoute,
   } = createDMContactSelection();
-  const [loading, setLoading] = createSignal(true);
-  const [listError, setListError] = createSignal<string | null>(null);
   const [activeTab, setActiveTab] = createSignal<TabType>("all");
   const [searchQuery, setSearchQuery] = createSignal("");
   let searchInputRef: HTMLInputElement | undefined;
   const tabScrollFade = createHorizontalScrollFade();
-  // Requests are also lazy-loaded per tab open; without their own flag the tab
-  // renders "no requests" while the fetch is still in flight.
-  const [loadingRequests, setLoadingRequests] = createSignal(false);
   let tabContainerRef!: HTMLDivElement;
   const { t } = useI18n();
   useDocumentTitle(() => {
     const contact = selectedContact();
     return contact ? contact.name || contact.preferred_username : t("dm.talks");
   });
-  let disposed = false;
-  let contactsRead = 0;
-  let requestsRead = 0;
-  // A post-ACK refresh retires older reads before they can restore a pending
-  // row/count. Each finalizer also belongs to its exact read, not the page.
-  const invalidateListReads = () => {
-    contactsRead++;
-    requestsRead++;
-  };
-  onCleanup(() => {
-    disposed = true;
-    invalidateListReads();
+  const {
+    contacts,
+    communities,
+    requests,
+    requestCount,
+    loading,
+    loadingRequests,
+    listError,
+    setListError,
+    isDisposed,
+    loadContacts,
+    loadRequests,
+    refreshInbox,
+    handleUserMessageSent,
+    handleRejectRequest,
+    removeInboxContact,
+    clearContactUnread,
+  } = createDMInbox({
+    showingRequests: () => activeTab() === "requests",
+    errorMessage: () => errorMessage(),
   });
 
   const { validContactId, showDeepLinkState, observeRoute } = bindRoute({
@@ -178,31 +172,6 @@ export function DMPage() {
   // Memoize error message to prevent unnecessary re-renders
   const errorMessage = createMemo(() => t("common.error"));
 
-  // Load contacts - no dependencies on contactId to prevent reloading
-  const loadContacts = async () => {
-    if (disposed) return null;
-    const ticket = ++contactsRead;
-    const isCurrent = () => !disposed && ticket === contactsRead;
-    // Only show loading if no cached data
-    if (contacts().length === 0 && communities().length === 0) setLoading(true);
-    setListError(null);
-    try {
-      const data = await fetchDMContacts();
-      if (!isCurrent()) return null;
-      setContacts(data.mutual_followers);
-      setCommunities(data.communities);
-      setRequestCount(data.request_count);
-      return data;
-    } catch (e) {
-      if (!isCurrent()) return null;
-      console.error("Failed to load contacts:", e);
-      setListError(errorMessage());
-      return null;
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  };
-
   const {
     archived,
     loadingArchived,
@@ -211,33 +180,13 @@ export function DMPage() {
     handleUnarchive,
   } = useDMArchive({
     isArchivedTab: () => activeTab() === "archived",
-    isDisposed: () => disposed,
-    removeInboxContact: (contact) =>
-      setContacts((prev) => prev.filter((c) => c.ap_id !== contact.ap_id)),
+    isDisposed,
+    removeInboxContact,
     loadContacts,
     refreshDmUnread,
     setListError,
     t,
   });
-
-  const loadRequests = async () => {
-    if (disposed) return;
-    const ticket = ++requestsRead;
-    const isCurrent = () => !disposed && ticket === requestsRead;
-    setListError(null);
-    setLoadingRequests(true);
-    try {
-      const data = await fetchDMRequests();
-      if (!isCurrent()) return;
-      setRequests(data);
-    } catch (e) {
-      if (!isCurrent()) return;
-      console.error("Failed to load requests:", e);
-      setListError(errorMessage());
-    } finally {
-      if (isCurrent()) setLoadingRequests(false);
-    }
-  };
 
   // Initial load of contacts. Deep-link contact selection is handled solely by
   // the createEffect below (which fires once `loading()` flips to false), so we
@@ -291,30 +240,6 @@ export function DMPage() {
       last_message: { content: request.content, is_mine: false },
       last_message_at: request.created_at,
     });
-  };
-
-  const handleUserMessageSent = () => {
-    if (disposed) return;
-    invalidateListReads();
-    // The contacts endpoint owns the count; the bounded Requests list does not.
-    void loadContacts();
-    if (activeTab() === "requests") void loadRequests();
-  };
-
-  const handleRejectRequest = async (senderApId: string) => {
-    try {
-      await rejectDMRequest(senderApId);
-      if (disposed) return;
-      invalidateListReads();
-      setRequests((prev) => prev.filter((r) => r.sender.ap_id !== senderApId));
-      setRequestCount((prev) => Math.max(0, prev - 1));
-      void loadContacts();
-      if (activeTab() === "requests") void loadRequests();
-    } catch (e) {
-      if (disposed) return;
-      console.error("Failed to reject request:", e);
-      setListError(errorMessage());
-    }
   };
 
   // Swipe handlers
@@ -437,15 +362,7 @@ export function DMPage() {
     // Clear unread count locally for this contact (user or community).
     const sc = selectedContact();
     if (!sc) return;
-    if (sc.type === "user") {
-      setContacts((prev) =>
-        prev.map((c) => (c.ap_id === sc.ap_id ? { ...c, unread_count: 0 } : c)),
-      );
-    } else {
-      setCommunities((prev) =>
-        prev.map((c) => (c.ap_id === sc.ap_id ? { ...c, unread_count: 0 } : c)),
-      );
-    }
+    clearContactUnread(sc);
     // Refresh the shared nav badge so it drops promptly instead of waiting for
     // the next 30s poll.
     void refreshDmUnread();
@@ -724,8 +641,7 @@ export function DMPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        void loadContacts();
-                        if (activeTab() === "requests") void loadRequests();
+                        refreshInbox();
                         if (activeTab() === "archived") void loadArchived();
                       }}
                       class="inline-flex min-h-11 md:min-h-0 items-center shrink-0 px-4 py-2 md:px-3 md:py-1 rounded-full bg-red-500/20 text-red-200 hover:bg-red-500/30 transition-colors text-xs"
