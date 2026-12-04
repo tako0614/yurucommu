@@ -9,7 +9,8 @@ import {
 } from "solid-js";
 import type { Actor } from "../../types/index.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
-import { CloseIcon, CloseIconLarge, ImageIcon } from "./TimelineIcons.tsx";
+import { CloseIcon, ImageIcon } from "./TimelineIcons.tsx";
+import { CloseIconLarge } from "../icons/NavigationIcons.tsx";
 import type { PostVisibility } from "../../atoms/post-draft.ts";
 import { EmojiPicker } from "../story/EmojiPicker.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";

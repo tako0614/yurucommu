@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { Post } from "../../types/index.ts";
-import { CloseIconLarge } from "./TimelineIcons.tsx";
+import { CloseIconLarge } from "../icons/NavigationIcons.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
 import { isComposingKey } from "../../lib/ime.ts";
 import { submitShortcutLabel } from "../../lib/shortcuts.ts";
@@ -14,8 +14,7 @@ const MAX_CONTENT_LENGTH = 5000;
 const MAX_SUMMARY_LENGTH = 500;
 
 interface EditPostModalProps {
-  // The post being edited. The modal is mounted fresh per open (keyed <Show> in
-  // the parent), so initialising local signals from these props is safe.
+  // The editor mounts the modal fresh for each target.
   post: Post;
   saving: boolean;
   onClose: () => void;

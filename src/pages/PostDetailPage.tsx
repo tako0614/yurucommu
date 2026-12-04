@@ -2,8 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { MediaAttachment, Post } from "../types/index.ts";
-import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
-import { usePostEditor } from "../components/timeline/usePostEditor.ts";
+import { usePostEditor } from "../components/post-edit/usePostEditor.tsx";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { applyPostEdit } from "../lib/post-edit-projection.ts";
@@ -192,13 +191,16 @@ export function PostDetailPage() {
     });
   };
 
-  const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
-    usePostEditor(t, setToasts, (target, updated) => {
+  const { openEdit, EditDialog } = usePostEditor(
+    t,
+    setToasts,
+    (target, updated) => {
       // A confirmed edit also patches a matching row in a newly loaded thread.
       patchVisiblePost(target.ap_id, (current) =>
         applyPostEdit(current, updated),
       );
-    });
+    },
+  );
 
   const confirmDelete = async () => {
     const pending = pendingDelete();
@@ -320,7 +322,7 @@ export function PostDetailPage() {
               <Show when={post()!.author.ap_id === actor.ap_id}>
                 <div class="flex items-center gap-1">
                   <button
-                    onClick={() => setEditingPost(post()!)}
+                    onClick={() => openEdit(post()!)}
                     aria-label={t("posts.edit")}
                     class="flex min-h-11 min-w-11 items-center justify-center p-2 md:min-h-0 md:min-w-0 text-neutral-500 hover:text-accent hover:bg-[var(--accent)]/10 rounded-full transition-colors"
                   >
@@ -594,7 +596,7 @@ export function PostDetailPage() {
                       <div class="ml-auto flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setEditingPost(reply)}
+                          onClick={() => openEdit(reply)}
                           aria-label={t("posts.edit")}
                           class="flex min-h-11 min-w-11 items-center justify-center p-2 md:min-h-0 md:min-w-0 md:p-1 text-neutral-500 hover:text-accent hover:bg-[var(--accent)]/10 rounded-full transition-colors"
                         >
@@ -718,18 +720,7 @@ export function PostDetailPage() {
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />
-      {/* Edit modal — keyed so re-opening on a different post/reply re-mounts it
-          and re-initialises its content/CW signals from that target. */}
-      <Show when={editingPost()} keyed>
-        {(target) => (
-          <EditPostModal
-            post={target}
-            saving={savingEdit()}
-            onClose={() => setEditingPost(null)}
-            onSave={handleSaveEdit}
-          />
-        )}
-      </Show>
+      <EditDialog />
     </div>
   );
 }
