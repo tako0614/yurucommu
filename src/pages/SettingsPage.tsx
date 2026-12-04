@@ -1,6 +1,5 @@
 import { createEffect, createSignal, on, onMount, Show } from "solid-js";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import type { Actor } from "../types/index.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { useAtomValue, useSetAtom } from "solid-jotai";
@@ -25,6 +24,7 @@ import { SettingsModerationSection } from "../components/settings/SettingsModera
 import { SettingsFiltersSection } from "../components/settings/SettingsFiltersSection.tsx";
 import { SettingsDeleteSection } from "../components/settings/SettingsDeleteSection.tsx";
 import { SettingsUserList } from "../components/settings/SettingsUserList.tsx";
+import { createPersonalModerationLists } from "../components/settings/createPersonalModerationLists.ts";
 import {
   ChevronRightIcon,
   MigrateIcon,
@@ -34,14 +34,10 @@ import {
   disableBrowserNotificationPush,
   deleteAccount,
   enableBrowserNotificationPush,
-  fetchBlockedUsers,
-  fetchMutedUsers,
   getBrowserNotificationPushState,
   refreshBrowserNotificationPush,
   type BrowserNotificationPushConfig,
   type BrowserNotificationPushState,
-  unblockUser,
-  unmuteUser,
 } from "../lib/api.ts";
 import {
   clearYurucommuBrowserPushBeforeSignOut,
@@ -90,13 +86,11 @@ export function SettingsPage() {
   // The first actor created on an instance is the owner; only they get the
   // federation moderation surface (the backend also enforces this with 403).
   const isOwner = () => actor.role === "owner";
-  const [blockedUsers, setBlockedUsers] = createSignal<Actor[]>([]);
-  const [mutedUsers, setMutedUsers] = createSignal<Actor[]>([]);
-  // Per-section loading flags: blocked/muted previously shared one signal, so
-  // a quick section switch let the other fetch's `finally` clear the flag
-  // early and flash the wrong ("no users") empty state.
-  const [loadingBlocked, setLoadingBlocked] = createSignal(false);
-  const [loadingMuted, setLoadingMuted] = createSignal(false);
+  const personalModeration = createPersonalModerationLists({
+    onLoadFailure: () => setError(t("common.error")),
+    onRemoveFailure: () =>
+      pushToast(setToasts, t("feedback.actionFailed"), { kind: "error" }),
+  });
   const [deleteConfirm, setDeleteConfirm] = createSignal("");
   // True while the irreversible delete request is in flight, to show progress
   // and prevent a double-submit.
@@ -204,34 +198,11 @@ export function SettingsPage() {
     }
   };
 
-  // Track ONLY activeSection via on(): the body reads blockedUsers()/mutedUsers()
-  // for the loading decision AND writes them via setBlockedUsers/setMutedUsers, so
-  // a bare createEffect would re-run on its own writes → an unbounded refetch loop
-  // that hammers the API while the user sits on the Blocked/Muted section (the same
-  // write-read loop class that 429-stormed CommunityProfilePage). on() isolates the
-  // dependency to activeSection, so the in-body signal reads are untracked.
+  // Track the section only so updates to the lists do not trigger another read.
   createEffect(
     on(activeSection, (section) => {
-      if (section === "blocked") {
-        // Only show loading if no cached data
-        if (blockedUsers().length === 0) setLoadingBlocked(true);
-        fetchBlockedUsers()
-          .then(setBlockedUsers)
-          .catch((err) => {
-            console.error("Failed to load blocked users:", err);
-            setError(t("common.error"));
-          })
-          .finally(() => setLoadingBlocked(false));
-      } else if (section === "muted") {
-        // Only show loading if no cached data
-        if (mutedUsers().length === 0) setLoadingMuted(true);
-        fetchMutedUsers()
-          .then(setMutedUsers)
-          .catch((err) => {
-            console.error("Failed to load muted users:", err);
-            setError(t("common.error"));
-          })
-          .finally(() => setLoadingMuted(false));
+      if (section === "blocked" || section === "muted") {
+        personalModeration[section].refresh();
       } else if (section === "accounts") {
         // Shared atom owns the fetch + loading/error state; this just triggers it.
         doLoadAccounts();
@@ -282,26 +253,6 @@ export function SettingsPage() {
     }
   };
 
-  const handleUnblock = async (userApId: string) => {
-    try {
-      await unblockUser(userApId);
-      setBlockedUsers((prev) => prev.filter((u) => u.ap_id !== userApId));
-    } catch (e) {
-      console.error("Failed to unblock:", e);
-      pushToast(setToasts, t("feedback.actionFailed"), { kind: "error" });
-    }
-  };
-
-  const handleUnmute = async (userApId: string) => {
-    try {
-      await unmuteUser(userApId);
-      setMutedUsers((prev) => prev.filter((u) => u.ap_id !== userApId));
-    } catch (e) {
-      console.error("Failed to unmute:", e);
-      pushToast(setToasts, t("feedback.actionFailed"), { kind: "error" });
-    }
-  };
-
   const handleDeleteAccount = () => {
     if (deleteConfirm() !== actor.preferred_username) {
       setError(t("settings.usernameMismatch"));
@@ -346,10 +297,10 @@ export function SettingsPage() {
           title={t("settings.blockedUsers")}
           emptyLabel={t("settings.noBlockedUsers")}
           actionLabel={t("settings.unblock")}
-          loading={loadingBlocked()}
-          users={blockedUsers()}
+          loading={personalModeration.blocked.loading()}
+          users={personalModeration.blocked.users()}
           onBack={() => setActiveSection("main")}
-          onAction={handleUnblock}
+          onAction={personalModeration.blocked.remove}
           t={t}
         />
       </Show>
@@ -359,10 +310,10 @@ export function SettingsPage() {
           title={t("settings.mutedUsers")}
           emptyLabel={t("settings.noMutedUsers")}
           actionLabel={t("settings.unmute")}
-          loading={loadingMuted()}
-          users={mutedUsers()}
+          loading={personalModeration.muted.loading()}
+          users={personalModeration.muted.users()}
           onBack={() => setActiveSection("main")}
-          onAction={handleUnmute}
+          onAction={personalModeration.muted.remove}
           t={t}
         />
       </Show>
