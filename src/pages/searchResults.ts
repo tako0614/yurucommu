@@ -294,7 +294,7 @@ export function createSearchResults({
   // so routing a sort change through it silently collapsed the untouched tab
   // back to its first page (losing the user's loaded history on a tab they
   // didn't touch). These re-query only the affected tab.
-  const resortUsers = async (query: string) => {
+  const resortTab = async (tab: "users" | "posts", query: string) => {
     const trimmedQuery = query.trim();
     if (!trimmedQuery) return;
     const gen = ++searchGen;
@@ -303,49 +303,37 @@ export function createSearchResults({
     setSearching(true);
     setSearchError(null);
     try {
-      const res = await searchActors(trimmedQuery, {
-        sort: usersSort(),
-        offset: 0,
-        limit: SEARCH_PAGE_SIZE,
-      });
-      if (gen !== searchGen) return;
-      setSearchUsersResult(res.items);
-      setUsersOffset(res.items.length);
-      setUsersHasMore(res.hasMore);
-      if (includeRemote() && REMOTE_ACTOR_QUERY_PATTERN.test(trimmedQuery)) {
-        await runRemoteSearch(trimmedQuery);
+      if (tab === "users") {
+        const res = await searchActors(trimmedQuery, {
+          sort: usersSort(),
+          offset: 0,
+          limit: SEARCH_PAGE_SIZE,
+        });
+        if (gen !== searchGen) return;
+        setSearchUsersResult(res.items);
+        setUsersOffset(res.items.length);
+        setUsersHasMore(res.hasMore);
+        if (includeRemote() && REMOTE_ACTOR_QUERY_PATTERN.test(trimmedQuery)) {
+          await runRemoteSearch(trimmedQuery);
+        }
+      } else {
+        const res = await requestPostPage(trimmedQuery, postsSort(), 0);
+        if (gen !== searchGen) return;
+        setSearchPostsResult(res.items);
+        setPostsOffset(res.items.length);
+        setPostsHasMore(res.hasMore);
       }
     } catch (e) {
       if (gen !== searchGen) return;
-      console.error("Re-sort users failed:", e);
+      console.error(`Re-sort ${tab} failed:`, e);
       setSearchError(t("common.loadFailed"));
     } finally {
       if (gen === searchGen) setSearching(false);
     }
   };
 
-  const resortPosts = async (query: string) => {
-    const trimmedQuery = query.trim();
-    if (!trimmedQuery) return;
-    const gen = ++searchGen;
-    setLoadingMore(false);
-    setSearchingRemote(false);
-    setSearching(true);
-    setSearchError(null);
-    try {
-      const res = await requestPostPage(trimmedQuery, postsSort(), 0);
-      if (gen !== searchGen) return;
-      setSearchPostsResult(res.items);
-      setPostsOffset(res.items.length);
-      setPostsHasMore(res.hasMore);
-    } catch (e) {
-      if (gen !== searchGen) return;
-      console.error("Re-sort posts failed:", e);
-      setSearchError(t("common.loadFailed"));
-    } finally {
-      if (gen === searchGen) setSearching(false);
-    }
-  };
+  const resortUsers = (query: string) => resortTab("users", query);
+  const resortPosts = (query: string) => resortTab("posts", query);
 
   // Change the sort for a tab and re-run ONLY that tab's search from the top.
   const changeUsersSort = (sort: string) => {
