@@ -23,7 +23,7 @@ import { CreateScopeModal } from "../scope/CreateScopeModal.tsx";
 import { ScopeSwitcherSheet } from "../scope/ScopeSwitcherSheet.tsx";
 import { ToastLayer } from "../ToastLayer.tsx";
 import { refreshNotificationUnreadAtom } from "../../atoms/notifications.ts";
-import { useUnreadPolling } from "../../hooks/useUnreadPolling.ts";
+import { startVisibilityPolling } from "../../hooks/startVisibilityPolling.ts";
 import { refreshDmUnreadAtom } from "../../atoms/dm-unread.ts";
 import { hydrateScopeAtom } from "../../atoms/scope.ts";
 
@@ -40,8 +40,16 @@ export function AppLayout(props: { children?: JSX.Element }) {
   const [createScopeOpen, setCreateScopeOpen] = useAtom(createScopeOpenAtom);
   rememberHistoryStart();
   // Single mount point for unread polling (both pause when the tab is hidden).
-  useUnreadPolling(refreshNotificationUnreadAtom);
-  useUnreadPolling(refreshDmUnreadAtom);
+  const refreshNotificationUnread = useSetAtom(refreshNotificationUnreadAtom);
+  onMount(() => {
+    void refreshNotificationUnread();
+    startVisibilityPolling(refreshNotificationUnread);
+  });
+  const refreshDmUnread = useSetAtom(refreshDmUnreadAtom);
+  onMount(() => {
+    void refreshDmUnread();
+    startVisibilityPolling(refreshDmUnread);
+  });
 
   // Hydrate the inhabited-scope rail once per authenticated shell: reconcile the
   // stored scope against live membership and populate the ScopeBar / switcher

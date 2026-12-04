@@ -34,6 +34,7 @@ import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { createHorizontalScrollFade } from "../hooks/useHorizontalScrollFade.ts";
+import { startVisibilityPolling } from "../hooks/startVisibilityPolling.ts";
 import { isComposingKey } from "../lib/ime.ts";
 import { DMChatPanel } from "../components/dm/DMChatPanel.tsx";
 import { DMContactItem } from "../components/dm/DMContactItem.tsx";
@@ -246,41 +247,8 @@ export function DMPage() {
     void loadContacts();
     void loadNotes();
 
-    // Keep the contact list fresh. Previously it was fetched exactly once on
-    // mount (only the unread badge polled), so new conversations / reordered
-    // threads never appeared without a full page reload. Same visibility-gated
-    // 30s cadence as useUnreadPolling: pause while hidden, refresh immediately
-    // on return. A background refresh is non-disruptive: loadContacts() only
-    // shows the skeleton when the list is empty, and the selection effect only
-    // swaps the open conversation when its identity actually changes.
-    const POLL_INTERVAL_MS = 30000;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-    const stopPolling = () => {
-      if (intervalId !== null) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
-    const startPolling = () => {
-      if (intervalId !== null) return;
-      intervalId = setInterval(() => {
-        void loadContacts();
-      }, POLL_INTERVAL_MS);
-    };
-    const handleVisibility = () => {
-      if (document.hidden) {
-        stopPolling();
-      } else {
-        void loadContacts();
-        startPolling();
-      }
-    };
-    if (!document.hidden) startPolling();
-    document.addEventListener("visibilitychange", handleVisibility);
-    onCleanup(() => {
-      stopPolling();
-      document.removeEventListener("visibilitychange", handleVisibility);
-    });
+    // Poll without replacing the open conversation's contact identity.
+    startVisibilityPolling(loadContacts);
   });
 
   observeRoute();

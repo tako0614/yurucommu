@@ -1,5 +1,6 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "solid-jotai";
+import { startVisibilityPolling } from "../hooks/startVisibilityPolling.ts";
 import { actorAtom } from "../atoms/auth.ts";
 import { tAtom } from "../i18n/state.ts";
 import { hydrateScopeAtom, scopeQueryAtom } from "../atoms/scope.ts";
@@ -245,39 +246,7 @@ export function useTimelineState() {
   // New-posts polling — check the timeline head every ~30s. Pauses while the
   // tab is hidden and refreshes immediately on return. checkNewPosts() guards
   // on an empty list internally and de-dupes, so this never disrupts scroll.
-  onMount(() => {
-    const NEW_POSTS_POLL_MS = 30000;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-
-    const stop = () => {
-      if (intervalId !== null) {
-        clearInterval(intervalId);
-        intervalId = null;
-      }
-    };
-    const start = () => {
-      if (intervalId !== null) return;
-      intervalId = setInterval(() => {
-        void checkNewPosts();
-      }, NEW_POSTS_POLL_MS);
-    };
-    const handleVisibility = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        void checkNewPosts();
-        start();
-      }
-    };
-
-    if (!document.hidden) start();
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    onCleanup(() => {
-      stop();
-      document.removeEventListener("visibilitychange", handleVisibility);
-    });
-  });
+  onMount(() => startVisibilityPolling(checkNewPosts));
 
   // Prepend staged new posts and scroll the list back to the top.
   const handleShowNewPosts = () => {
