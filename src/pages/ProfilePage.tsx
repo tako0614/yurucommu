@@ -16,8 +16,6 @@ import {
   blockUser,
   fetchActor,
   fetchActorPosts,
-  fetchFollowers,
-  fetchFollowing,
   follow,
   muteUser,
   unfollow,
@@ -38,6 +36,7 @@ import { ProfilePostsSection } from "../components/profile/ProfilePostsSection.t
 import { ProfileEditModal } from "../components/profile/ProfileEditModal.tsx";
 import type { ProfileEditSubmission } from "../components/profile/profileEditDraft.ts";
 import { ProfileFollowModal } from "../components/profile/ProfileFollowModal.tsx";
+import { createProfileFollowList } from "./createProfileFollowList.ts";
 // Lazy: the QR modal (its QR display + scanner-trigger UI, ~static qrcode-
 // generator) is only mounted when the user opens it, so keep it out of the
 // ProfilePage critical chunk.
@@ -92,18 +91,24 @@ export function ProfilePage() {
   const [showEditModal, setShowEditModal] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [showMenu, setShowMenu] = createSignal(false);
-  const [showFollowModal, setShowFollowModal] = createSignal<
-    "followers" | "following" | null
-  >(null);
-  const [followModalActors, setFollowModalActors] = createSignal<Actor[]>([]);
-  const [followModalLoading, setFollowModalLoading] = createSignal(false);
-  const [followModalHasMore, setFollowModalHasMore] = createSignal(false);
-  const [followModalLoadingMore, setFollowModalLoadingMore] =
-    createSignal(false);
-  const [followModalError, setFollowModalError] = createSignal<string | null>(
-    null,
+  const {
+    showFollowModal,
+    followModalActors,
+    followModalLoading,
+    followModalHasMore,
+    followModalLoadingMore,
+    followModalError,
+    openFollowModal,
+    loadMoreFollowModal,
+    retryFollowModal,
+    closeFollowModal,
+    hideFollowModal,
+    invalidateFollowModal,
+  } = createProfileFollowList(
+    () => targetActorId(),
+    () => profileLoadGen,
+    t,
   );
-  const FOLLOW_MODAL_PAGE = 50;
   const [showQr, setShowQr] = createSignal(false);
   // Pending block/mute confirmation for the viewed (other) user.
   const [pendingModeration, setPendingModeration] = createSignal<
@@ -148,22 +153,9 @@ export function ProfilePage() {
   let profileLoadGen = 0;
   // Keep the requested route separate from the returned canonical Actor ID.
   let loadedProfileRouteId: string | null = null;
-  // A modal opening owns both its first page and pagination. Closing, retrying
-  // or reloading the profile retires that ownership even if the actor/type is
-  // the same when an old request eventually settles.
-  let followModalGen = 0;
-  const closeFollowModal = () => {
-    followModalGen += 1;
-    setShowFollowModal(null);
-    setFollowModalActors([]);
-    setFollowModalHasMore(false);
-    setFollowModalLoading(false);
-    setFollowModalLoadingMore(false);
-    setFollowModalError(null);
-  };
   onCleanup(() => {
     profileLoadGen += 1;
-    followModalGen += 1;
+    invalidateFollowModal();
   });
   const loadProfile = async () => {
     const id = targetActorId();
@@ -246,7 +238,7 @@ export function ProfilePage() {
       setError(null);
       setLoading(true);
       setShowEditModal(false);
-      setShowFollowModal(null);
+      hideFollowModal();
       setShowMenu(false);
       setShowQr(false);
       setPendingModeration(null);
@@ -365,82 +357,6 @@ export function ProfilePage() {
       pushToast(setToasts, t("feedback.settingsFailed"), { kind: "error" });
     } finally {
       setSaving(false);
-    }
-  };
-
-  const openFollowModal = async (type: "followers" | "following") => {
-    const target = targetActorId();
-    const profileGen = profileLoadGen;
-    const gen = ++followModalGen;
-    const isCurrent = () =>
-      gen === followModalGen &&
-      profileGen === profileLoadGen &&
-      target === targetActorId() &&
-      type === showFollowModal();
-    setShowFollowModal(type);
-    setFollowModalLoading(true);
-    setFollowModalLoadingMore(false);
-    setFollowModalActors([]);
-    setFollowModalHasMore(false);
-    setFollowModalError(null);
-    try {
-      const fetcher = type === "followers" ? fetchFollowers : fetchFollowing;
-      const data = await fetcher(target, {
-        limit: FOLLOW_MODAL_PAGE,
-        offset: 0,
-      });
-      if (!isCurrent()) return;
-      setFollowModalActors(data.actors);
-      setFollowModalHasMore(data.hasMore);
-    } catch (e) {
-      if (!isCurrent()) return;
-      console.error(`Failed to load ${type}:`, e);
-      // Surface the failure instead of letting the modal show a false
-      // "no followers yet" empty state.
-      setFollowModalError(t("common.loadFailed"));
-    } finally {
-      if (isCurrent()) setFollowModalLoading(false);
-    }
-  };
-
-  // Append the next page in the open follow modal (offset = current length),
-  // deduping by ap_id so the >50 entries are reachable, not just the first page.
-  const loadMoreFollowModal = async () => {
-    const type = showFollowModal();
-    if (
-      !type ||
-      followModalLoading() ||
-      followModalLoadingMore() ||
-      !followModalHasMore()
-    )
-      return;
-    const target = targetActorId();
-    const profileGen = profileLoadGen;
-    const gen = ++followModalGen;
-    const isCurrent = () =>
-      gen === followModalGen &&
-      profileGen === profileLoadGen &&
-      target === targetActorId() &&
-      type === showFollowModal();
-    setFollowModalLoadingMore(true);
-    try {
-      const fetcher = type === "followers" ? fetchFollowers : fetchFollowing;
-      const data = await fetcher(target, {
-        limit: FOLLOW_MODAL_PAGE,
-        offset: followModalActors().length,
-      });
-      if (!isCurrent()) return;
-      setFollowModalActors((prev) => {
-        const seen = new Set(prev.map((a) => a.ap_id));
-        return [...prev, ...data.actors.filter((a) => !seen.has(a.ap_id))];
-      });
-      setFollowModalHasMore(data.hasMore);
-    } catch (e) {
-      if (!isCurrent()) return;
-      console.error(`Failed to load more ${type}:`, e);
-      setFollowModalError(t("common.loadFailed"));
-    } finally {
-      if (isCurrent()) setFollowModalLoadingMore(false);
     }
   };
 
@@ -583,10 +499,7 @@ export function ProfilePage() {
           hasMore={followModalHasMore()}
           loadingMore={followModalLoadingMore()}
           onLoadMore={() => void loadMoreFollowModal()}
-          onRetry={() => {
-            const tp = showFollowModal();
-            if (tp) void openFollowModal(tp);
-          }}
+          onRetry={retryFollowModal}
           onClose={closeFollowModal}
           t={t}
         />
