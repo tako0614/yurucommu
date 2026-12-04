@@ -1,5 +1,5 @@
-// Native Chrome regression for out-of-order DM history reads. The delayed
-// snapshots below always come from the disposable local Worker via route.fetch.
+// Native Chrome regressions for out-of-order DM reads. Delayed history
+// snapshots come from the disposable Worker. The contact lookup case is synthetic.
 
 import { createHash, randomUUID } from "node:crypto";
 
@@ -593,19 +593,27 @@ async function newPage(browser, origin, rootCookie) {
     },
   ]);
   await context.addInitScript(() => {
-    const probe = (window.__dmHistoryOrderProbe = { consumed: [] });
+    const probe = (window.__dmHistoryOrderProbe = {
+      consumed: [],
+      contactLookup: null,
+    });
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (...args) => {
       const requestUrl = new URL(
         typeof args[0] === "string" ? args[0] : args[0].url,
         location.href,
       );
+      const isGet = (args[1]?.method ?? "GET").toUpperCase() === "GET";
       const isHistoryRead =
         requestUrl.pathname.startsWith("/api/dm/user/") &&
         requestUrl.pathname.endsWith("/messages") &&
-        (args[1]?.method ?? "GET").toUpperCase() === "GET";
+        isGet;
+      const contactLookup =
+        isGet && requestUrl.href === probe.contactLookup?.url
+          ? probe.contactLookup
+          : null;
       let record;
-      if (isHistoryRead) {
+      if (isHistoryRead || contactLookup) {
         record = {
           url: requestUrl.href,
           status: null,
@@ -615,7 +623,7 @@ async function newPage(browser, origin, rootCookie) {
           bodyReadDone: false,
           cloneBodyDone: false,
         };
-        probe.consumed.push(record);
+        (contactLookup?.consumed ?? probe.consumed).push(record);
       }
       try {
         const response = await originalFetch(...args);
@@ -628,7 +636,9 @@ async function newPage(browser, origin, rootCookie) {
             response[method] = async (...readArgs) => {
               record.bodyReadStarted = true;
               try {
-                return await originalRead(...readArgs);
+                const body = await originalRead(...readArgs);
+                if (contactLookup) record.bodyReadSucceeded = true;
+                return body;
               } finally {
                 record.bodyReadDone = true;
                 record.done = true;
@@ -773,9 +783,11 @@ function holdHistoryReads(page, origin, pathname, policy) {
     }
   };
   const escaped = `${origin}${pathname}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const installed = page.route(new RegExp(`^${escaped}(?:\\?.*)?$`), handler);
+  const pattern = new RegExp(`^${escaped}(?:\\?.*)?$`);
+  const installed = page.route(pattern, handler);
   return {
     installed,
+    detach: () => page.unroute(pattern, handler),
     ready,
     release,
     completed,
@@ -844,6 +856,195 @@ async function uiSnapshot(page, text) {
     globalAlertCount: await page.getByRole("alert").count(),
     inputValue: await input.inputValue(),
   };
+}
+
+async function runLateContactLookup(page, origin) {
+  const suffix = randomUUID();
+  const contact = (slot, name) => ({
+    type: "user",
+    ap_id: `https://dm-lookup.invalid/ap/users/${slot}-${suffix}`,
+    preferred_username: `${slot}-${suffix}`,
+    name,
+    icon_url: null,
+    unread_count: 0,
+  });
+  const older = contact("older", "Older DM lookup fixture");
+  const current = contact("current", "Current DM lookup fixture");
+  const lookupPath = (id) => `/api/dm/contact/${encodeURIComponent(id)}`;
+  const olderLookup = lookupPath(older.ap_id);
+  const currentLookup = lookupPath(current.ap_id);
+  const threadPaths = [older, current].map(
+    ({ ap_id }) => `/api/dm/user/${encodeURIComponent(ap_id)}/`,
+  );
+  const responses = new Map([
+    [`GET ${olderLookup}`, { status: 200, json: { contact: older } }],
+    [`GET ${currentLookup}`, { status: 200, json: { contact: current } }],
+  ]);
+  for (const path of threadPaths) {
+    responses.set(`GET ${path}messages`, {
+      status: 200,
+      json: { messages: [], has_more: false },
+    });
+    // These contacts do not exist on the Worker. A missing read marker leaves
+    // the history visible without triggering a native write or a roster update.
+    responses.set(`POST ${path}read`, {
+      status: 404,
+      json: { error: "not_found" },
+    });
+  }
+
+  const ready = gate("older contact lookup requested");
+  const release = gate("older contact lookup response");
+  const inFlight = new Set();
+  let routeError;
+  let finishing = false;
+  const match = (url) =>
+    url.origin === origin &&
+    (url.pathname === olderLookup ||
+      url.pathname === currentLookup ||
+      threadPaths.some((path) => url.pathname.startsWith(path)));
+  const respond = async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const reply = responses.get(`${request.method()} ${pathname}`);
+    if (!reply || finishing) {
+      await route.abort("blockedbyclient");
+      return;
+    }
+    if (pathname === olderLookup) {
+      ready.resolve();
+      await bounded(release.promise, release.label);
+      if (finishing) {
+        await route.abort("blockedbyclient");
+        return;
+      }
+    }
+    await route.fulfill(reply);
+  };
+  const handler = async (route) => {
+    const settlement = respond(route).catch(async (error) => {
+      routeError ??= error;
+      ready.reject(error);
+      await route.abort("failed").catch(() => {});
+    });
+    inFlight.add(settlement);
+    try {
+      await settlement;
+    } finally {
+      inFlight.delete(settlement);
+    }
+  };
+  const navigate = (id) =>
+    page.evaluate(
+      (path) => {
+        history.pushState({}, "", path);
+        window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      },
+      `/dm?c=${encodeURIComponent(id)}`,
+    );
+  const heading = (name) =>
+    page.getByRole("heading", { name, level: 1, exact: true });
+  const empty = page.getByRole("log").getByText("メッセージを送信", {
+    exact: true,
+  });
+  const composer = page.getByRole("textbox", {
+    name: "メッセージを入力...",
+    exact: true,
+  });
+  const expectedView = async (timeout) => ({
+    currentId: new URL(page.url()).searchParams.get("c") === current.ap_id,
+    currentHeading: await heading(current.name).isVisible(),
+    olderHeading: await heading(older.name).isVisible(),
+    emptyLog: await empty.isVisible(),
+    usableComposer:
+      (await composer.isVisible()) && (await composer.isEditable({ timeout })),
+  });
+  const requireCurrent = (view, label) =>
+    need(
+      view.currentId &&
+        view.currentHeading &&
+        !view.olderHeading &&
+        view.emptyLog &&
+        view.usableComposer,
+      label,
+      JSON.stringify(view),
+    );
+
+  await page.route(match, handler);
+  let primaryError;
+  try {
+    // Give the SDK's 15-second request deadline room for the held response.
+    const deadline = Date.now() + 10_000;
+    const remaining = () => Math.max(1, deadline - Date.now());
+    await page.evaluate((url) => {
+      window.__dmHistoryOrderProbe.contactLookup = { url, consumed: [] };
+    }, origin + olderLookup);
+    await bounded(
+      navigate(older.ap_id),
+      "navigate-to-older-contact",
+      remaining(),
+    );
+    await bounded(ready.promise, ready.label, remaining());
+    await bounded(
+      navigate(current.ap_id),
+      "navigate-to-current-contact",
+      remaining(),
+    );
+    await heading(current.name).waitFor({
+      state: "visible",
+      timeout: remaining(),
+    });
+    await empty.waitFor({ state: "visible", timeout: remaining() });
+    const before = await expectedView(remaining());
+    requireCurrent(before, "current-contact-visible-before-older-response");
+
+    release.resolve();
+    const processed = await page.waitForFunction(
+      () =>
+        window.__dmHistoryOrderProbe?.contactLookup?.consumed.find(
+          (read) => read.status === 200 && read.bodyReadSucceeded,
+        ),
+      null,
+      { timeout: remaining() },
+    );
+    const consumed = await processed.jsonValue();
+    await bounded(
+      page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      ),
+      "older-contact-response-render",
+      remaining(),
+    );
+    const after = await expectedView(remaining());
+    requireCurrent(after, "late-contact-lookup-replaced-current-conversation");
+    if (routeError) throw routeError;
+    return {
+      consumed,
+      before,
+      after,
+      responsePolicy:
+        "synthetic same-origin contact, messages and read endpoints",
+    };
+  } catch (error) {
+    primaryError = error;
+    throw routeError ?? error;
+  } finally {
+    // The caller closes this dedicated context. Keep its synthetic endpoints
+    // intercepted through teardown, including child reads started by a stale view.
+    finishing = true;
+    release.resolve();
+    try {
+      await bounded(
+        Promise.all([...inFlight]),
+        "contact-lookup-routes-drained",
+      );
+    } catch (cleanupError) {
+      if (!primaryError) throw cleanupError;
+    }
+  }
 }
 
 async function runCase({ browser, worker, db, origin, auth, checks, kind }) {
@@ -1141,6 +1342,10 @@ async function runCase({ browser, worker, db, origin, auth, checks, kind }) {
       }),
     );
     checks.push("browser-dm-history-late-initial-keeps-acknowledged-message");
+    const routeCount = reads.count();
+    await reads.detach();
+    const lateContactLookup = await runLateContactLookup(page, origin);
+    checks.push("browser-dm-stale-contact-lookup-keeps-current-conversation");
     return {
       kind,
       initial: { status: old.status, sha256: old.sha256, ids: old.ids },
@@ -1152,7 +1357,8 @@ async function runCase({ browser, worker, db, origin, auth, checks, kind }) {
       },
       oldDelivered: { sha256: oldDelivered.sha256 },
       ui: { beforeOldRelease, afterOldRelease },
-      routeCount: reads.count(),
+      routeCount,
+      lateContactLookup,
     };
   } catch (caught) {
     error = caught;
