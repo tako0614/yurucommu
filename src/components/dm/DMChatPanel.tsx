@@ -1,4 +1,4 @@
-import { createEffect, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { Actor, DMMessage } from "../../types/index.ts";
 import type { CommunityMessage, DMContact } from "../../lib/api.ts";
@@ -14,6 +14,7 @@ import { useDMTypingPresence } from "./useDMTypingPresence.ts";
 import { useCommunityMessageDeletion } from "./useCommunityMessageDeletion.ts";
 import { useDMConversationHistory } from "./useDMConversationHistory.ts";
 import { createDMMessageComposer } from "./createDMMessageComposer.ts";
+import { createDMConversationViewport } from "./createDMConversationViewport.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
@@ -42,12 +43,10 @@ export function DMChatPanel(props: DMChatPanelProps) {
   );
   let messagesEndRef!: HTMLDivElement;
   let scrollContainerRef!: HTMLDivElement;
-  // Scroll-tracking: remember the previous last-message id and count so the
-  // auto-scroll effect only fires when the conversation actually grows, not on
-  // every 4s poll (which would yank the user away from history they are reading).
-  let prevLastId: string | null = null;
-  let prevCount = 0;
-  let didInitialScroll = false;
+  const viewport = createDMConversationViewport({
+    scrollContainer: () => scrollContainerRef,
+    messagesEnd: () => messagesEndRef,
+  });
   const { t, language } = useI18n();
   const {
     input,
@@ -72,57 +71,18 @@ export function DMChatPanel(props: DMChatPanelProps) {
     reportFailure: () => setErrorMessage(t("common.error")),
   });
 
-  const loadOlder = () =>
-    loadOlderHistory(() => {
-      const el = scrollContainerRef;
-      const prevHeight = el?.scrollHeight ?? 0;
-      return () => {
-        if (el && el === scrollContainerRef) {
-          el.scrollTop += el.scrollHeight - prevHeight;
-        }
-      };
-    });
+  const loadOlder = () => loadOlderHistory(viewport.captureOlderPageAnchor);
 
   observeConversation(
     () => props.actor.ap_id,
     () => {
       deletion.reset();
       setErrorMessage(null);
-      // Reset scroll tracking so the new conversation jumps to its bottom once.
-      prevLastId = null;
-      prevCount = 0;
-      didInitialScroll = false;
+      viewport.reset();
     },
   );
 
-  createEffect(() => {
-    const list = messages();
-    const lastId = list.length > 0 ? list[list.length - 1].id : null;
-    const grewOrChanged = lastId !== prevLastId || list.length !== prevCount;
-
-    // On the very first non-empty render, jump to the bottom regardless of
-    // position. After that, only auto-scroll when the conversation actually
-    // changed (new/optimistic message) AND the user is already near the bottom,
-    // so reading back through history is not interrupted by a poll.
-    if (!grewOrChanged) {
-      return;
-    }
-
-    const isInitial = !didInitialScroll && list.length > 0;
-    const el = scrollContainerRef;
-    const nearBottom =
-      !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-
-    prevLastId = lastId;
-    prevCount = list.length;
-
-    if (isInitial) {
-      didInitialScroll = true;
-      messagesEndRef?.scrollIntoView();
-    } else if (nearBottom) {
-      messagesEndRef?.scrollIntoView({ behavior: "smooth" });
-    }
-  });
+  viewport.observeMessages(messages);
 
   const { isTyping, sendTyping } = useDMTypingPresence(() => props.contact);
 
@@ -141,23 +101,9 @@ export function DMChatPanel(props: DMChatPanelProps) {
   // Enter always sends (an iPad with a keyboard reports a coarse pointer).
   // The Enter that confirms an IME conversion never sends.
   let composerRef: HTMLTextAreaElement | undefined;
-  const COMPOSER_MAX_PX = 5 * 24 + 16 + 2; // 5 lines + py-2 + border
   const coarsePointer = () =>
     typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-  createEffect(() => {
-    input();
-    const el = composerRef;
-    if (!el) return;
-    // Keep the newest messages in view when the composer grows under them.
-    const log = scrollContainerRef;
-    const pinned =
-      !!log && log.scrollHeight - log.scrollTop - log.clientHeight < 120;
-    el.style.height = "auto";
-    // scrollHeight leaves out the border; without it the box always scrolled.
-    const border = el.offsetHeight - el.clientHeight;
-    el.style.height = `${Math.min(el.scrollHeight + border, COMPOSER_MAX_PX)}px`;
-    if (pinned && log) log.scrollTop = log.scrollHeight;
-  });
+  viewport.observeComposerSize(input, () => composerRef);
   const handleComposerKeyDown = (
     e: KeyboardEvent & { currentTarget: HTMLTextAreaElement },
   ) => {
