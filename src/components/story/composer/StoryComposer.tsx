@@ -12,7 +12,6 @@
 
 import {
   createEffect,
-  createMemo,
   createSignal,
   on,
   onCleanup,
