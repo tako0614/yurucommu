@@ -1,16 +1,13 @@
 import { atom } from "jotai/vanilla";
-import type { useStore } from "solid-jotai";
-import {
-  actorAtom,
-  authSessionEpochAtom,
-  hostedUserAtom,
-  instancesLoadingAtom,
-  logoutBusyAtom,
-  selectedInstanceIdAtom,
-} from "../atoms/auth.ts";
+import { instancesLoadingAtom, logoutBusyAtom } from "../atoms/auth.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 
-type SearchJoinStore = ReturnType<typeof useStore>;
+import {
+  createSearchIdentity,
+  type SearchIdentityStore,
+} from "./searchIdentity.ts";
+
+type SearchJoinStore = SearchIdentityStore;
 export type SearchJoinTarget = { id: string; name: string; label: string };
 type SearchJoinOriginal = SearchJoinTarget & {
   token: symbol;
@@ -42,15 +39,8 @@ export const searchJoinReceiptsAtom = atom<
   ReadonlyMap<string, SearchJoinReceipt>
 >(new Map());
 export const searchJoinScopeReadAtom = atom<symbol | null>(null);
-const joinActorIdAtom = atom((get) => get(actorAtom)?.ap_id ?? null);
-const joinHostedUserIdAtom = atom((get) => get(hostedUserAtom)?.id ?? null);
-export const searchJoinScopeAtom = atom((get) => {
-  get(joinActorIdAtom);
-  get(joinHostedUserIdAtom);
-  get(selectedInstanceIdAtom);
-  get(authSessionEpochAtom);
-  return Symbol();
-});
+const joinIdentity = createSearchIdentity();
+export const searchJoinScopeAtom = joinIdentity.scopeAtom;
 const joinSubscriptions = new WeakMap<SearchJoinStore, () => void>();
 
 function trackJoinScope(store: SearchJoinStore) {
@@ -90,12 +80,7 @@ function stopJoinTrackingIfIdle(store: SearchJoinStore) {
 }
 
 export function searchJoinKey(store: SearchJoinStore, id: string) {
-  return JSON.stringify([
-    store.get(joinActorIdAtom),
-    store.get(selectedInstanceIdAtom),
-    store.get(joinHostedUserIdAtom),
-    id,
-  ]);
+  return joinIdentity.keyForTarget(store, id);
 }
 
 export function beginSearchCommunityJoin(
@@ -103,7 +88,7 @@ export function beginSearchCommunityJoin(
   target: SearchJoinTarget,
 ): SearchJoinAttempt | null {
   if (
-    !store.get(joinActorIdAtom) ||
+    !store.get(joinIdentity.actorIdAtom) ||
     store.get(logoutBusyAtom) ||
     store.get(instancesLoadingAtom) ||
     !target.name
