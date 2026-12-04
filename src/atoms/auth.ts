@@ -11,6 +11,7 @@ import {
 import { resetScopeAtom } from "./scope.ts";
 import { clearYurucommuBrowserPushBeforeSignOut } from "../lib/browser-push.ts";
 import { suppressTakosumiOidcAutoStart } from "../lib/auth-config.ts";
+import { createHostedInstanceActions } from "./hosted-instance-actions.ts";
 
 export type { HostedInstance };
 
@@ -264,83 +265,14 @@ export const logoutAtom = atom(null, async (get, set) => {
   }
 });
 
-export const completeSetupAtom = atom(
-  null,
-  async (get, set, username: string) => {
-    if (get(logoutBusyAtom)) return false;
-    const authStrategy = getAuthStrategy();
-    const generation = get(authGenerationAtom);
-    const current = () =>
-      generation === get(authGenerationAtom) &&
-      authStrategy === getAuthStrategy() &&
-      !get(logoutBusyAtom);
-    if (authStrategy.mode !== "hosted" || !authStrategy.completeSetup) {
-      return false;
-    }
-    const success = await authStrategy.completeSetup(username);
-    if (!current()) return false;
-    if (success) await set(checkAuthAtom);
-    return current() ? success : false;
-  },
-);
-
-export const selectInstanceAtom = atom(
-  null,
-  async (get, set, instanceId: string) => {
-    if (get(logoutBusyAtom)) return;
-    const authStrategy = getAuthStrategy();
-    const generation = get(authGenerationAtom);
-    const current = () =>
-      generation === get(authGenerationAtom) &&
-      authStrategy === getAuthStrategy() &&
-      !get(logoutBusyAtom);
-    if (authStrategy.mode !== "hosted" || !authStrategy.selectInstance) return;
-    set(instancesLoadingAtom, true);
-    try {
-      await authStrategy.selectInstance(instanceId);
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to select instance:", e);
-      set(authErrorAtom, get(tAtom)("auth.instanceSelectFailed"));
-    } finally {
-      if (current()) {
-        await set(checkAuthAtom);
-        if (current()) set(instancesLoadingAtom, false);
-      }
-    }
-  },
-);
-
-export const rebuildInstanceAtom = atom(
-  null,
-  async (get, set, instanceId: string) => {
-    if (get(logoutBusyAtom)) return false;
-    const authStrategy = getAuthStrategy();
-    const generation = get(authGenerationAtom);
-    const current = () =>
-      generation === get(authGenerationAtom) &&
-      authStrategy === getAuthStrategy() &&
-      !get(logoutBusyAtom);
-    if (authStrategy.mode !== "hosted" || !authStrategy.rebuildInstance) {
-      return false;
-    }
-    set(instancesLoadingAtom, true);
-    let success = false;
-    try {
-      success = await authStrategy.rebuildInstance(instanceId);
-    } catch (e) {
-      if (!current()) return false;
-      console.error("Failed to rebuild instance:", e);
-      set(authErrorAtom, get(tAtom)("auth.instanceRebuildFailed"));
-    } finally {
-      if (current()) {
-        await set(checkAuthAtom);
-        if (current()) set(instancesLoadingAtom, false);
-      }
-    }
-    return current() ? success : false;
-  },
-);
+export const { completeSetupAtom, selectInstanceAtom, rebuildInstanceAtom } =
+  createHostedInstanceActions({
+    authGenerationAtom,
+    logoutBusyAtom,
+    instancesLoadingAtom,
+    authErrorAtom,
+    checkAuthAtom,
+  });
 
 // Init: extract token from URL on load
 export const initAuthAtom = atom(null, async (_get, set) => {
