@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import { A } from "@solidjs/router";
 import type { Actor } from "../../types/index.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
-import { CloseIcon } from "./ProfileIcons.tsx";
+import { CloseIcon } from "../icons/NavigationIcons.tsx";
 import { InlineErrorRetry } from "../InlineErrorRetry.tsx";
 import { UserListSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { useDialog } from "../../lib/useDialog.ts";

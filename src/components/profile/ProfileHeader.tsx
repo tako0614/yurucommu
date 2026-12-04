@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { A, useNavigate } from "@solidjs/router";
-import { BackIcon } from "./ProfileIcons.tsx";
+import { BackIcon } from "../icons/NavigationIcons.tsx";
 import { useI18n } from "../../lib/i18n.tsx";
 import { canGoBackInApp } from "../layout/routeChrome.ts";
 

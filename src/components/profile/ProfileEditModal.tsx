@@ -1,6 +1,7 @@
 import { createEffect, createSignal, Index, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { CameraIcon, CloseIcon } from "./ProfileIcons.tsx";
+import { CloseIcon } from "../icons/NavigationIcons.tsx";
+import { CameraIcon } from "./ProfileIcons.tsx";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { FileValidationError } from "../../lib/api.ts";
 import { uploadProductMedia } from "../../lib/media-upload.ts";
