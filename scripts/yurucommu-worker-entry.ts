@@ -137,7 +137,7 @@ export function createYurucommuWorkerEntry<
         bindings,
       );
       void ctx;
-      return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);
+      return handleYurucommuQueueBatch(queueBatch, runtimeEnv);
     },
 
     // Cron-triggered retention (delivery/session/call-session purge, media-orphan

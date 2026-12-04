@@ -147,7 +147,7 @@ describe("generated worker entry", () => {
       "wrapRuntimeMessageBatch<DeliveryMessage>(batch, lane)",
     );
     expect(runtimeSource).toContain(
-      "return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env)",
+      "return handleYurucommuQueueBatch(queueBatch, runtimeEnv)",
     );
     // fetch, queue, and scheduled all compose through the same call.
     expect(

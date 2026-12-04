@@ -13,7 +13,7 @@ type DeliveryMessage = DeliveryQueueMessageV1 | DeliveryDlqMessageV1;
 export async function prepareYurucommuDeliveryEnv(
   batch: IQueueBatch<DeliveryMessage>,
   bindings: YurucommuRuntimeEnv,
-): Promise<YurucommuRuntimeEnv> {
+): Promise<Env> {
   // Federation delivery has no request to read an origin from. Preserve the
   // core's APP_URL/pinned-origin failure before checking queue identity.
   const env = await withRequiredBackgroundPublicOrigin(bindings as Env);
