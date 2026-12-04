@@ -14,8 +14,6 @@ import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { Actor, Post } from "../types/index.ts";
 import {
   blockUser,
-  fetchActor,
-  fetchActorPosts,
   follow,
   muteUser,
   unfollow,
@@ -37,6 +35,7 @@ import { ProfileEditModal } from "../components/profile/ProfileEditModal.tsx";
 import type { ProfileEditSubmission } from "../components/profile/profileEditDraft.ts";
 import { ProfileFollowModal } from "../components/profile/ProfileFollowModal.tsx";
 import { createProfileFollowList } from "./createProfileFollowList.ts";
+import { createProfileReadWindow } from "./createProfileReadWindow.ts";
 // Lazy: the QR modal (its QR display + scanner-trigger UI, ~static qrcode-
 // generator) is only mounted when the user opens it, so keep it out of the
 // ProfilePage critical chunk.
@@ -47,8 +46,6 @@ const QRCodeModal = lazy(() =>
 );
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
-
-const PROFILE_POSTS_PAGE = 20;
 
 function ProfileRouteHeader(props: ComponentProps<typeof ProfileHeader>) {
   return (
@@ -71,12 +68,6 @@ export function ProfilePage() {
   const clearError = () => setError(null);
   const params = useParams();
   const location = useLocation();
-  const [profile, setProfile] = createSignal<Actor | null>(null);
-  const [posts, setPosts] = createSignal<Post[]>([]);
-  const [loading, setLoading] = createSignal(true);
-  const [postsHasMore, setPostsHasMore] = createSignal(false);
-  const [postsCursor, setPostsCursor] = createSignal<string | null>(null);
-  const [loadingMorePosts, setLoadingMorePosts] = createSignal(false);
   const [isFollowing, setIsFollowing] = createSignal(false);
   // A private/remote follow can be pending the target's approval; track it so we
   // don't present a pending request as an accepted follow.
@@ -106,7 +97,7 @@ export function ProfilePage() {
     invalidateFollowModal,
   } = createProfileFollowList(
     () => targetActorId(),
-    () => profileLoadGen,
+    () => profileWindow.generation(),
     t,
   );
   const [showQr, setShowQr] = createSignal(false);
@@ -134,6 +125,38 @@ export function ProfilePage() {
   const showBack = () =>
     Boolean(params.actorId) ||
     (!isOwnProfile() && location.pathname.startsWith("/users/"));
+  const profileWindow = createProfileReadWindow({
+    targetActorId,
+    beforeLoad: () => {
+      closeFollowModal();
+      setPendingModeration(null);
+      // A new visit or Retry owns a new follow window. An earlier request may
+      // still commit remotely, but must not keep this profile's button busy.
+      setFollowBusy(false);
+      setFollowPending(false);
+      // Reset transient UI for every (re)load. The state-clearing effect only
+      // runs when targetActorId() changes, so a manual Retry (same id) would
+      // otherwise leave the dismissible top error banner stuck above the
+      // freshly-loaded profile and skip the loading state.
+      setError(null);
+    },
+    onActorLoaded: (profileData) =>
+      setIsFollowing(profileData.is_following || false),
+    onLoadError: () => setError(t("common.error")),
+    t,
+    setToasts,
+  });
+  const {
+    profile,
+    setProfile,
+    posts,
+    setPosts,
+    loading,
+    postsHasMore,
+    loadingMorePosts,
+    loadProfile,
+    loadMorePosts,
+  } = profileWindow;
   // The handle shown in the header. Once the profile is loaded we always use its
   // own username. Before it loads (skeleton / error), only the OWN profile may
   // fall back to the signed-in actor's handle — for another user's profile we
@@ -147,96 +170,18 @@ export function ProfilePage() {
     return `${name} (@${p.username})`;
   });
 
-  // Generation guard: a fast profile→profile navigation must not let a slow
-  // prior load overwrite the new one, and the id is captured ONCE so the actor
-  // and its posts can't come from two different profiles (split-await mismatch).
-  let profileLoadGen = 0;
-  // Keep the requested route separate from the returned canonical Actor ID.
-  let loadedProfileRouteId: string | null = null;
   onCleanup(() => {
-    profileLoadGen += 1;
+    profileWindow.invalidate();
     invalidateFollowModal();
   });
-  const loadProfile = async () => {
-    const id = targetActorId();
-    const gen = ++profileLoadGen;
-    loadedProfileRouteId = null;
-    closeFollowModal();
-    setPendingModeration(null);
-    // A new visit or Retry owns a new follow window. An earlier request may
-    // still commit remotely, but must not keep this profile's button busy.
-    setFollowBusy(false);
-    setFollowPending(false);
-    // Reset transient UI for every (re)load. The state-clearing effect only
-    // runs when targetActorId() changes, so a manual Retry (same id) would
-    // otherwise leave the dismissible top error banner stuck above the
-    // freshly-loaded profile and skip the loading state.
-    setError(null);
-    setLoading(true);
-    try {
-      const profileData = await fetchActor(id);
-      if (gen !== profileLoadGen) return;
-      loadedProfileRouteId = id;
-      setProfile(profileData);
-      setIsFollowing(profileData.is_following || false);
-      const postsData = await fetchActorPosts(id, {
-        limit: PROFILE_POSTS_PAGE,
-      });
-      if (gen !== profileLoadGen) return;
-      setPosts(postsData.posts);
-      setPostsCursor(postsData.nextCursor);
-      setPostsHasMore(postsData.hasMore);
-    } catch (e) {
-      if (gen !== profileLoadGen) return;
-      console.error("Failed to load profile:", e);
-      setError(t("common.error"));
-    } finally {
-      if (gen === profileLoadGen) setLoading(false);
-    }
-  };
-
-  // Older posts: page back via the endpoint's composite (published, apId)
-  // cursor — a bare published cursor skips posts that share a millisecond.
-  const loadMorePosts = async () => {
-    const before = postsCursor();
-    if (loadingMorePosts() || !postsHasMore() || !before) return;
-    // Same generation guard as loadProfile: if the user navigates to another
-    // profile while this page-back is in flight, the targetActorId capture +
-    // post ap_ids would NOT collide (disjoint per profile), so without this the
-    // resolved older posts of the previous profile would be appended onto the
-    // new profile and its cursor would clobber the new one.
-    const gen = profileLoadGen;
-    setLoadingMorePosts(true);
-    try {
-      const more = await fetchActorPosts(targetActorId(), {
-        limit: PROFILE_POSTS_PAGE,
-        before,
-      });
-      if (gen !== profileLoadGen) return;
-      setPosts((prev) => {
-        const seen = new Set(prev.map((p) => p.ap_id));
-        return [...prev, ...more.posts.filter((p) => !seen.has(p.ap_id))];
-      });
-      setPostsCursor(more.nextCursor);
-      setPostsHasMore(more.hasMore);
-    } catch (e) {
-      if (gen !== profileLoadGen) return;
-      console.error("Failed to load more posts:", e);
-      pushToast(setToasts, t("common.loadFailed"), { kind: "error" });
-    } finally {
-      if (gen === profileLoadGen) setLoadingMorePosts(false);
-    }
-  };
 
   createEffect(
     on(targetActorId, () => {
-      setProfile(null);
-      setPosts([]);
-      setPostsHasMore(false);
+      profileWindow.clearRows();
       setIsFollowing(false);
       setFollowPending(false);
       setError(null);
-      setLoading(true);
+      profileWindow.showLoading();
       setShowEditModal(false);
       hideFollowModal();
       setShowMenu(false);
@@ -256,12 +201,8 @@ export function ProfilePage() {
     // In-flight guard: a rapid double-tap would otherwise fire duplicate
     // follow/unfollow requests and drift the optimistic follower_count.
     if (followBusy()) return;
-    const gen = profileLoadGen;
-    const routeId = targetActorId();
-    const isCurrent = () =>
-      gen === profileLoadGen &&
-      routeId === targetActorId() &&
-      profile()?.ap_id === target.ap_id;
+    const sameVisit = profileWindow.captureVisit();
+    const isCurrent = () => sameVisit() && profile()?.ap_id === target.ap_id;
     setFollowBusy(true);
     try {
       if (isFollowing()) {
@@ -327,15 +268,14 @@ export function ProfilePage() {
       currentProfile?.ap_id !== actor.ap_id
     )
       return;
-    const gen = profileLoadGen;
-    const target = targetActorId();
+    const sameVisit = profileWindow.captureVisit();
     setSaving(true);
     // The editor supplies one immutable request snapshot. A late response must
     // not re-read a newer editor or another profile.
     try {
       // Empty name/bio are deliberate clears; keep them in the payload.
       await updateProfile(submitted);
-      if (gen !== profileLoadGen || targetActorId() !== target) return;
+      if (!sameVisit()) return;
       setProfile((prev) =>
         prev?.ap_id === currentProfile.ap_id
           ? {
@@ -352,7 +292,7 @@ export function ProfilePage() {
       setShowEditModal(false);
       pushToast(setToasts, t("feedback.settingsSaved"), { kind: "success" });
     } catch (e) {
-      if (gen !== profileLoadGen || targetActorId() !== target) return;
+      if (!sameVisit()) return;
       console.error("Failed to update profile:", e);
       pushToast(setToasts, t("feedback.settingsFailed"), { kind: "error" });
     } finally {
@@ -365,13 +305,8 @@ export function ProfilePage() {
     const p = profile();
     setPendingModeration(null);
     if (!action || !p) return;
-    const gen = profileLoadGen;
-    const routeId = targetActorId();
-    const isCurrent = () =>
-      gen === profileLoadGen &&
-      loadedProfileRouteId === routeId &&
-      routeId === targetActorId() &&
-      profile()?.ap_id === p.ap_id;
+    const sameVisit = profileWindow.captureVisit({ requireLoaded: true });
+    const isCurrent = () => sameVisit() && profile()?.ap_id === p.ap_id;
     if (!isCurrent()) return;
     try {
       if (action === "block") {
@@ -382,8 +317,7 @@ export function ProfilePage() {
         if (isCurrent()) {
           setIsFollowing(false);
           setFollowPending(false);
-          setPosts([]);
-          setPostsHasMore(false);
+          profileWindow.clearPosts();
           pushToast(setToasts, t("feedback.blocked"), { kind: "success" });
         }
       } else {
