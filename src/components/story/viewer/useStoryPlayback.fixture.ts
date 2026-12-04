@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { createMemo, createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import type { ActorStories } from "../../../types/index.ts";
+import { createStoryViewerPosition } from "./createStoryViewerPosition.ts";
 import { useStoryPlayback } from "./useStoryPlayback.ts";
 
 class FakeClock {
@@ -75,33 +76,29 @@ function harness(initial = groups()) {
   let dispose!: () => void;
   const view = createRoot((release) => {
     dispose = release;
-    const [actorStories, setActorStories] = createSignal(initial);
-    const [actorIndex, setActorIndex] = createSignal(0);
-    const [storyIndex, setStoryIndex] = createSignal(0);
+    let closeCalls = 0;
+    const position = createStoryViewerPosition({
+      actorStories: initial,
+      initialActorIndex: 0,
+      onClose: () => closeCalls++,
+    });
+    const { actorIndex, storyIndex, currentStory, goNext, goToPreviousStory } =
+      position;
     const [showDeletePrompt, setShowDeletePrompt] = createSignal(false);
     const [showInsights, setShowInsights] = createSignal(false);
-    let closeCalls = 0;
-    const currentActorStories = createMemo(() => actorStories()[actorIndex()]);
-    const currentStory = createMemo(
-      () => currentActorStories()?.stories[storyIndex()],
-    );
     const playback = useStoryPlayback({
-      actorStories,
       actorIndex,
-      setActorIndex,
       storyIndex,
-      setStoryIndex,
-      currentActorStories,
       currentStory,
+      goNext,
+      goToPreviousStory,
       showDeletePrompt,
       showInsights,
       onStoryReset: () => setShowDeletePrompt(false),
-      onClose: () => closeCalls++,
       clock: clock as never,
     });
     return {
-      actorStories,
-      setActorStories,
+      setActorStories: position.setLocalActorStories,
       actorIndex,
       storyIndex,
       setShowDeletePrompt,

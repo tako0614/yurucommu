@@ -1,5 +1,4 @@
 import {
-  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -7,7 +6,6 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
-import type { ActorStories } from "../../types/index.ts";
 import {
   deleteStory,
   markStoryViewed,
@@ -25,24 +23,27 @@ import { StoryViewerProgress } from "./viewer/StoryViewerProgress.tsx";
 import { StoryInsightsSheet } from "./viewer/StoryInsightsSheet.tsx";
 import { useStorySocialActions } from "./viewer/useStorySocialActions.ts";
 import { useStoryPlayback } from "./viewer/useStoryPlayback.ts";
+import {
+  createStoryViewerPosition,
+  type StoryViewerPositionProps,
+} from "./viewer/createStoryViewerPosition.ts";
 
-interface StoryViewerProps {
-  actorStories: ActorStories[];
-  initialActorIndex: number;
-  initialStoryIndex?: number;
+interface StoryViewerProps extends StoryViewerPositionProps {
   currentUserApId?: string;
-  onClose: () => void;
 }
 
 export function StoryViewer(props: StoryViewerProps) {
   const { t, language } = useI18n();
-  const [localActorStories, setLocalActorStories] = createSignal(
-    props.actorStories,
-  );
-  const [actorIndex, setActorIndex] = createSignal(props.initialActorIndex);
-  const [storyIndex, setStoryIndex] = createSignal(
-    props.initialStoryIndex ?? 0,
-  );
+  const {
+    setLocalActorStories,
+    actorIndex,
+    storyIndex,
+    currentActorStories,
+    currentStory,
+    goNext,
+    goToPreviousStory,
+    pruneCurrentStory,
+  } = createStoryViewerPosition(props);
   const [containerSize, setContainerSize] = createSignal({
     width: 0,
     height: 0,
@@ -58,12 +59,6 @@ export function StoryViewer(props: StoryViewerProps) {
   let containerRef!: HTMLDivElement;
   let storyContainerRef!: HTMLDivElement;
 
-  const currentActorStories = createMemo(
-    () => localActorStories()[actorIndex()],
-  );
-  const currentStory = createMemo(
-    () => currentActorStories()?.stories[storyIndex()],
-  );
   const isOwnStory = createMemo(
     () =>
       props.currentUserApId != null &&
@@ -146,17 +141,14 @@ export function StoryViewer(props: StoryViewerProps) {
   });
 
   const playback = useStoryPlayback({
-    actorStories: localActorStories,
     actorIndex,
-    setActorIndex,
     storyIndex,
-    setStoryIndex,
-    currentActorStories,
     currentStory,
+    goNext,
+    goToPreviousStory,
     showDeletePrompt: showDeleteConfirm,
     showInsights,
     onStoryReset: () => setShowDeleteConfirm(false),
-    onClose: () => props.onClose(),
   });
 
   const { handleVote, handleLike, handleShare } = useStorySocialActions({
@@ -217,36 +209,9 @@ export function StoryViewer(props: StoryViewerProps) {
 
     try {
       await deleteStory(story.ap_id);
-      // Prune the deleted story from local state — otherwise it lingers in the
-      // array: the progress-bar count is wrong, goPrev returns into the gone
-      // story (404 on view/like), and emptying an actor's group can collapse the
-      // viewer to a blank screen.
-      const ai = actorIndex();
-      const si = storyIndex();
-      const groupSurvives = localActorStories()[ai].stories.length > 1;
-      const groups = localActorStories()
-        .map((g, i) =>
-          i === ai
-            ? { ...g, stories: g.stories.filter((_, j) => j !== si) }
-            : g,
-        )
-        .filter((g) => g.stories.length > 0);
-
-      if (groups.length === 0) {
-        props.onClose();
-        return;
-      }
-      batch(() => {
-        setLocalActorStories(groups);
-        if (groupSurvives) {
-          // Same actor: the next story slid into this index (clamp to new last).
-          setStoryIndex(Math.min(si, groups[ai].stories.length - 1));
-        } else {
-          // The actor's group was removed; move to the next available actor.
-          setActorIndex(Math.min(ai, groups.length - 1));
-          setStoryIndex(0);
-        }
-      });
+      // The request targets the captured story. Pruning follows the current
+      // position when that request finishes.
+      pruneCurrentStory();
     } catch (e) {
       console.error("Failed to delete story:", e);
       setToastMessage(t("common.error"));
