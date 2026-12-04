@@ -6,34 +6,20 @@ import {
 } from "./post-draft.ts";
 import { createPostOutcomeAtoms } from "./post-outcome.ts";
 import { tAtom } from "../i18n/state.ts";
-import {
-  allowedMimeTypes,
-  createPost,
-  maxImageFileSize,
-  maxVideoFileSize,
-  getYurucommuApiTransport,
-  ApiError,
-} from "../lib/api.ts";
-import { uploadProductMedia } from "../lib/media-upload.ts";
-import {
-  mediaNeedsReupload,
-  type MediaUploadScope,
-  type UploadedMedia,
-} from "../lib/staged-media.ts";
-import { getAuthStrategy } from "../lib/plugin.ts";
+import { createPost, ApiError } from "../lib/api.ts";
+import { mediaNeedsReupload } from "../lib/staged-media.ts";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
 import { acknowledgesPost } from "../lib/post-acknowledgement.ts";
-import {
-  actorAtom,
-  authSessionEpochAtom,
-  hostedUserAtom,
-  selectedInstanceIdAtom,
-  logoutBusyAtom,
-} from "./auth.ts";
+import { actorAtom, authSessionEpochAtom } from "./auth.ts";
 import { pushToast, toastWriter } from "./toast.ts";
 import { showPostModalAtom } from "./shell.ts";
 import { acknowledgeCreatedPostAtom } from "./feed-cache.ts";
 import { observedIdentityMarkerAtom } from "./identity-scoped-state.ts";
+import {
+  captureMediaScope,
+  createPostComposerMedia,
+  ownsMediaScope,
+} from "./post-composer-media.ts";
 
 // Mirrors the backend MAX_POST_CONTENT_LENGTH (posts/transformers.ts), used to
 // surface a specific message when the server rejects an over-length post.
@@ -234,57 +220,19 @@ export const recoverPostDraftAtom = atom(null, (get, set) => {
 export const saveRecoveryPostDraftAtom = atom(null, (_get, set) => {
   if (set(postDraft.saveAtom)) set(postDraftRecoveryNeededAtom, false);
 });
-export const uploadedMediaAtom = atom<UploadedMedia[]>([]);
-function captureMediaScope(get: Getter): MediaUploadScope | null {
-  const actorApId = get(actorAtom)?.ap_id;
-  if (!actorApId || get(logoutBusyAtom)) return null;
-  const transport = getYurucommuApiTransport();
-  return {
-    actorApId,
-    authEpoch: get(authSessionEpochAtom),
-    instanceId: get(selectedInstanceIdAtom),
-    hostedUserId: get(hostedUserAtom)?.id ?? null,
-    strategy: getAuthStrategy(),
-    transport,
-    uploadUrl: transport.resolveUrl("/api/media/upload"),
-    postUrl: transport.resolveUrl("/api/posts"),
-  };
-}
-
-function ownsMediaScope(get: Getter, scope: MediaUploadScope): boolean {
-  const transport = getYurucommuApiTransport();
-  return (
-    !get(logoutBusyAtom) &&
-    get(actorAtom)?.ap_id === scope.actorApId &&
-    get(authSessionEpochAtom) === scope.authEpoch &&
-    get(selectedInstanceIdAtom) === scope.instanceId &&
-    (get(hostedUserAtom)?.id ?? null) === scope.hostedUserId &&
-    getAuthStrategy() === scope.strategy &&
-    transport === scope.transport &&
-    transport.resolveUrl("/api/media/upload") === scope.uploadUrl &&
-    transport.resolveUrl("/api/posts") === scope.postUrl
-  );
-}
-
-// Sign-out/instance changes discard local File handles and previews from the
-// previous scope. An outstanding upload checks the same fence before adoption.
-export const discardForeignMediaAtom = atom(null, (get, set) => {
-  const items = get(uploadedMediaAtom);
-  const foreign = items.filter(
-    (item) => item.uploadScope && !ownsMediaScope(get, item.uploadScope),
-  );
-  if (!foreign.length) return;
-  foreign.forEach((item) => item.preview && URL.revokeObjectURL(item.preview));
-  set(
-    uploadedMediaAtom,
-    items.filter((item) => !foreign.includes(item)),
-  );
+const composerMedia = createPostComposerMedia({
+  postingAtom,
+  postDraftRecoveryNeededAtom,
+  canEditPostDraftAtom,
+  postSubmitErrorAtom,
 });
-export const uploadingAtom = atom(false);
-// A selection may upload several files sequentially. Keep the whole batch busy,
-// including the intervals in which the per-file uploading flag is false.
-export const uploadSelectionsPendingAtom = atom(0);
-export const uploadErrorAtom = atom<string | null>(null);
+export const {
+  uploadedMediaAtom,
+  discardForeignMediaAtom,
+  uploadingAtom,
+  uploadSelectionsPendingAtom,
+  uploadErrorAtom,
+} = composerMedia;
 
 export const createPostAtom = atom(
   null,
@@ -424,8 +372,7 @@ export const createPostAtom = atom(
           mayClearSubmittedDraft && set(draft.clearAtom);
         if (canClearSubmittedDraft) {
           set(outcome.finishAtom, { id: durableAttempt, confirmed: false });
-          media.forEach((m) => m.preview && URL.revokeObjectURL(m.preview));
-          set(uploadedMediaAtom, []);
+          composerMedia.releaseSubmitted(set, media);
         } else {
           updateAttempt({
             acknowledged: {
@@ -485,18 +432,7 @@ export const createPostAtom = atom(
       ) {
         // The response identifies no key. All submitted references need an
         // explicit renewal/removal, never a guessed expired row or auto POST.
-        set(uploadedMediaAtom, (current) =>
-          current.map((item) =>
-            media.some((submitted) =>
-              submitted.uploadId
-                ? submitted.uploadId === item.uploadId &&
-                  submitted.r2_key === item.r2_key
-                : submitted === item,
-            )
-              ? { ...item, needsReupload: true }
-              : item,
-          ),
-        );
+        composerMedia.markSubmittedExpired(set, media);
         message = get(tAtom)("compose.mediaExpired");
       } else if (classifyWriteFailure(e) === "unconfirmed") {
         message = get(tAtom)("feedback.postUnconfirmed");
@@ -521,157 +457,10 @@ export const createPostAtom = atom(
   },
 );
 
-export const uploadMediaAtom = atom(null, async (get, set, file: File) => {
-  if (
-    get(postingAtom) ||
-    get(uploadingAtom) ||
-    get(postDraftRecoveryNeededAtom)
-  )
-    return;
-  const scope = captureMediaScope(get);
-  if (!scope) return;
-  if (get(uploadedMediaAtom).length >= 4) {
-    // Selecting more than 4 files at once lands here for the excess — surface
-    // the limit instead of silently dropping them.
-    set(uploadErrorAtom, get(tAtom)("posts.mediaLimit"));
-    return;
-  }
-  // Mirror the server's accept list (JPEG/PNG/GIF/WebP + MP4/WebM) with a
-  // specific message: the file input's `accept` is advisory only, and the
-  // package-level validateFile rejection would otherwise surface as a generic
-  // "upload failed".
-  if (!(allowedMimeTypes as readonly string[]).includes(file.type)) {
-    set(uploadErrorAtom, get(tAtom)("posts.unsupportedMediaType"));
-    return;
-  }
-  // Server-mirrored size caps (video 40MB / image 20MB), surfaced as a
-  // friendly per-kind message before the doomed round-trip.
-  const isVideo = file.type.startsWith("video/");
-  const maxSize = isVideo ? maxVideoFileSize : maxImageFileSize;
-  if (file.size > maxSize) {
-    set(
-      uploadErrorAtom,
-      get(tAtom)(
-        isVideo ? "posts.videoTooLarge" : "story.imageTooLarge",
-      ).replace("{size}", String(maxSize / 1024 / 1024)),
-    );
-    return;
-  }
-
-  set(uploadingAtom, true);
-  set(uploadErrorAtom, null);
-  const current = () => ownsMediaScope(get, scope);
-  try {
-    const result = await uploadProductMedia(file, current);
-    if (!current()) return;
-    if (get(uploadedMediaAtom).length >= 4) {
-      set(uploadErrorAtom, get(tAtom)("posts.mediaLimit"));
-      return;
-    }
-    const preview = URL.createObjectURL(file);
-    set(uploadedMediaAtom, (prev) => [
-      ...prev,
-      {
-        url: result.url,
-        r2_key: result.r2_key,
-        content_type: result.content_type,
-        preview,
-        uploadId: crypto.randomUUID(),
-        sourceFile: file,
-        expires_at: result.expires_at,
-        uploadScope: scope,
-      },
-    ]);
-  } catch (e) {
-    console.error("Failed to upload:", e);
-    if (current()) set(uploadErrorAtom, get(tAtom)("common.uploadFailed"));
-  } finally {
-    set(uploadingAtom, false);
-  }
-});
-
-export const reuploadMediaAtom = atom(null, async (get, set, index: number) => {
-  if (
-    get(postingAtom) ||
-    get(uploadingAtom) ||
-    get(postDraftRecoveryNeededAtom) ||
-    get(uploadSelectionsPendingAtom) > 0
-  )
-    return;
-  const item = get(uploadedMediaAtom)[index];
-  if (!item) return;
-  const scope = item.uploadScope;
-  if (!scope || !ownsMediaScope(get, scope)) {
-    set(uploadErrorAtom, get(tAtom)("compose.mediaScopeChanged"));
-    return;
-  }
-  if (!item.sourceFile || !item.uploadId) {
-    set(uploadErrorAtom, get(tAtom)("compose.mediaReselect"));
-    return;
-  }
-  // Identity+key, not index or object reference: removal/replacement must win,
-  // while a newer alt-text edit to this upload survives the await.
-  const sameUpload = (candidate: UploadedMedia) =>
-    candidate.uploadId === item.uploadId &&
-    candidate.r2_key === item.r2_key &&
-    candidate.sourceFile === item.sourceFile &&
-    candidate.uploadScope === scope;
-  const current = () =>
-    ownsMediaScope(get, scope) && get(uploadedMediaAtom).some(sameUpload);
-  set(uploadingAtom, true);
-  set(uploadErrorAtom, null);
-  try {
-    const result = await uploadProductMedia(item.sourceFile, current);
-    if (!current()) return;
-    set(uploadedMediaAtom, (items) =>
-      items.map((candidate) =>
-        sameUpload(candidate)
-          ? {
-              ...candidate,
-              url: result.url,
-              r2_key: result.r2_key,
-              content_type: result.content_type,
-              expires_at: result.expires_at,
-              needsReupload: false,
-            }
-          : candidate,
-      ),
-    );
-    if (
-      !get(uploadedMediaAtom).some((media) => mediaNeedsReupload(media)) &&
-      get(postSubmitErrorAtom) === get(tAtom)("compose.mediaExpired")
-    ) {
-      set(postSubmitErrorAtom, null);
-    }
-  } catch (error) {
-    console.error("Failed to renew media:", error);
-    if (current()) set(uploadErrorAtom, get(tAtom)("common.uploadFailed"));
-  } finally {
-    set(uploadingAtom, false);
-  }
-});
-
-export const removeMediaAtom = atom(null, (get, set, index: number) => {
-  if (!get(canEditPostDraftAtom)) return;
-  set(uploadedMediaAtom, (prev) => {
-    const media = prev[index];
-    if (media?.preview) URL.revokeObjectURL(media.preview);
-    return prev.filter((_, i) => i !== index);
-  });
-});
-
-// Update the alt text (`name`) of an uploaded attachment. Client-only.
-export const setMediaAltAtom = atom(
-  null,
-  (get, set, payload: { index: number; alt: string }) => {
-    if (!get(canEditPostDraftAtom)) return;
-    set(uploadedMediaAtom, (prev) =>
-      prev.map((m, i) =>
-        i === payload.index ? { ...m, name: payload.alt } : m,
-      ),
-    );
-  },
-);
+export const uploadMediaAtom = atom(null, composerMedia.uploadMedia);
+export const reuploadMediaAtom = atom(null, composerMedia.reuploadMedia);
+export const removeMediaAtom = atom(null, composerMedia.removeMedia);
+export const setMediaAltAtom = atom(null, composerMedia.setMediaAlt);
 
 export const closePostModalAtom = atom(null, (get, set) => {
   if (
@@ -692,10 +481,7 @@ export const closePostModalAtom = atom(null, (get, set) => {
     return;
   }
   set(showPostModalAtom, false);
-  set(uploadedMediaAtom, (prev) => {
-    prev.forEach((m) => m.preview && URL.revokeObjectURL(m.preview));
-    return [];
-  });
+  composerMedia.discardStaged(set);
   set(uploadErrorAtom, null);
   set(postSubmitErrorAtom, null);
   set(postDraftNoticeAtom, null);
