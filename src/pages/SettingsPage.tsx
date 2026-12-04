@@ -5,20 +5,11 @@ import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { useAtomValue, useSetAtom } from "solid-jotai";
 import { logoutAtom, logoutBusyAtom, logoutErrorAtom } from "../atoms/auth.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
-import {
-  accountsAtom,
-  accountsErrorAtom,
-  accountsLoadingAtom,
-  createAccountAtom,
-  currentApIdAtom,
-  loadAccountsAtom,
-  switchAccountAtom,
-} from "../atoms/accounts.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { BackHeaderPresence } from "../components/layout/routeChrome.ts";
-import { SettingsAccountsSection } from "../components/settings/SettingsAccountsSection.tsx";
+import { createSettingsAccountList } from "../components/settings/createSettingsAccountList.tsx";
 import { SettingsAccountSection } from "../components/settings/SettingsAccountSection.tsx";
 import { SettingsModerationSection } from "../components/settings/SettingsModerationSection.tsx";
 import { SettingsFiltersSection } from "../components/settings/SettingsFiltersSection.tsx";
@@ -107,25 +98,10 @@ export function SettingsPage() {
       pushToast(setToasts, t("settings.pushFailed"), { kind: "error" }),
   });
 
-  // Account switching — share the same atoms as the AppMenu switcher so the
-  // list and current selection never go stale across the two surfaces.
-  const accounts = useAtomValue(accountsAtom);
-  const accountsLoading = useAtomValue(accountsLoadingAtom);
-  const accountsError = useAtomValue(accountsErrorAtom);
-  const currentApId = useAtomValue(currentApIdAtom);
-  const doLoadAccounts = useSetAtom(loadAccountsAtom);
-  const doSwitchAccount = useSetAtom(switchAccountAtom);
-  const doCreateAccount = useSetAtom(createAccountAtom);
-  const [showCreateAccount, setShowCreateAccount] = createSignal(false);
-  const [newUsername, setNewUsername] = createSignal("");
-  const [newDisplayName, setNewDisplayName] = createSignal("");
-  const [createError, setCreateError] = createSignal<string | null>(null);
-  const usernamePattern = /^[a-zA-Z0-9_]+$/;
-  const normalizedUsername = () => newUsername().trim();
-  const isUsernameValid = () =>
-    normalizedUsername().length > 0 &&
-    usernamePattern.test(normalizedUsername());
-  const [switching, setSwitching] = createSignal(false);
+  const { loadAccounts, AccountList } = createSettingsAccountList({
+    t,
+    reportSwitchFailure: () => setError(t("common.error")),
+  });
 
   // Logout is confirm-gated (same ConfirmSheet + copy as the AppMenu logout):
   // a single mis-tap in the settings list must not sign the user out.
@@ -135,21 +111,6 @@ export function SettingsPage() {
   const handleLogout = async () => {
     if (loggingOut()) return;
     if (await doLogout()) globalThis.location.href = "/";
-  };
-
-  const resetCreateAccount = () => {
-    setShowCreateAccount(false);
-    setNewUsername("");
-    setNewDisplayName("");
-    setCreateError(null);
-  };
-
-  const handleToggleCreate = (open: boolean) => {
-    if (open) {
-      setShowCreateAccount(true);
-    } else {
-      resetCreateAccount();
-    }
   };
 
   onMount(() => {
@@ -163,54 +124,10 @@ export function SettingsPage() {
       if (section === "blocked" || section === "muted") {
         personalModeration[section].refresh();
       } else if (section === "accounts") {
-        // Shared atom owns the fetch + loading/error state; this just triggers it.
-        doLoadAccounts();
+        loadAccounts();
       }
     }),
   );
-
-  const handleSwitchAccount = async (apId: string) => {
-    if (apId === currentApId()) return;
-    setSwitching(true);
-    try {
-      // switchAccountAtom reloads the page on success; only reached on error.
-      await doSwitchAccount(apId);
-    } catch (e) {
-      console.error("Failed to switch account:", e);
-      setError(t("common.error"));
-    } finally {
-      setSwitching(false);
-    }
-  };
-
-  const [creatingAccount, setCreatingAccount] = createSignal(false);
-  const handleCreateAccount = async () => {
-    // In-flight guard: a double-tap would otherwise create two accounts.
-    if (creatingAccount()) return;
-    if (!normalizedUsername()) {
-      setCreateError(t("settings.usernameRequired"));
-      return;
-    }
-    if (!usernamePattern.test(normalizedUsername())) {
-      setCreateError(t("settings.usernamePatternError"));
-      return;
-    }
-    setCreateError(null);
-    setCreatingAccount(true);
-    try {
-      await doCreateAccount({
-        username: normalizedUsername(),
-        name: newDisplayName().trim() || undefined,
-      });
-      resetCreateAccount();
-    } catch (e: unknown) {
-      setCreateError(
-        e instanceof Error ? e.message : t("settings.createAccountFailed"),
-      );
-    } finally {
-      setCreatingAccount(false);
-    }
-  };
 
   const handleDeleteAccount = () => {
     if (deleteConfirm() !== actor.preferred_username) {
@@ -294,26 +211,7 @@ export function SettingsPage() {
       </Show>
 
       <Show when={activeSection() === "accounts"}>
-        <SettingsAccountsSection
-          accounts={accounts()}
-          loading={accountsLoading()}
-          loadError={accountsError()}
-          onRetry={() => doLoadAccounts()}
-          switching={switching()}
-          showCreateAccount={showCreateAccount()}
-          newUsername={newUsername()}
-          newDisplayName={newDisplayName()}
-          createError={createError()}
-          isUsernameValid={isUsernameValid()}
-          onBack={() => setActiveSection("main")}
-          onSwitchAccount={handleSwitchAccount}
-          onToggleCreate={handleToggleCreate}
-          onChangeUsername={setNewUsername}
-          onChangeDisplayName={setNewDisplayName}
-          onCreate={handleCreateAccount}
-          onResetCreate={resetCreateAccount}
-          t={t}
-        />
+        <AccountList onBack={() => setActiveSection("main")} />
       </Show>
 
       <Show when={activeSection() === "migration"}>
