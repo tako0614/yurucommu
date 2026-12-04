@@ -30,9 +30,6 @@ interface StoryPlaybackOptions {
   currentStory: Accessor<Story | undefined>;
   goNext: () => void;
   goToPreviousStory: () => boolean;
-  showDeletePrompt: Accessor<boolean>;
-  showInsights: Accessor<boolean>;
-  onStoryReset: () => void;
   clock?: PlaybackClock;
 }
 
@@ -48,9 +45,11 @@ const systemClock: PlaybackClock = {
   clearInterval: (timer) => globalThis.clearInterval(timer),
 };
 
-/** Owns StoryViewer progress, pause state, media events, and advancement triggers. */
+/** Owns StoryViewer progress, pause state, blocking overlays, and advance triggers. */
 export function useStoryPlayback(options: StoryPlaybackOptions) {
   const clock = options.clock ?? systemClock;
+  const [showDeletePrompt, setShowDeletePrompt] = createSignal(false);
+  const [showInsights, setShowInsights] = createSignal(false);
   const [progress, setProgress] = createSignal(0);
   const [isPaused, setPaused] = createSignal(false);
   const [videoActivityTick, setVideoActivityTick] = createSignal(0);
@@ -69,6 +68,24 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
   const handleReplyFocusChange = (focused: boolean) => {
     replyFocused = focused;
     setPaused(focused || holdActive);
+  };
+
+  const openDeletePrompt = () => {
+    // Pause on request so the story cannot advance behind its confirmation.
+    setPaused(true);
+    setShowDeletePrompt(true);
+  };
+  const closeDeletePrompt = () => {
+    setShowDeletePrompt(false);
+    setPaused(false);
+  };
+  const openInsights = () => {
+    setPaused(true);
+    setShowInsights(true);
+  };
+  const closeInsights = () => {
+    setShowInsights(false);
+    setPaused(false);
   };
 
   const goNext = options.goNext;
@@ -105,7 +122,8 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
     options.storyIndex();
     setMediaError(false);
     setVideoActivityTick(0);
-    options.onStoryReset();
+    // A story change clears the prompt and keeps the current pause state.
+    setShowDeletePrompt(false);
   });
 
   createEffect(() => {
@@ -144,8 +162,7 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
     if (!video) return;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     if (errored) {
-      if (!options.showDeletePrompt())
-        stallTimer = clock.setTimeout(goNext, 1500);
+      if (!showDeletePrompt()) stallTimer = clock.setTimeout(goNext, 1500);
     } else if (!isPaused()) {
       stallTimer = clock.setTimeout(goNext, VIDEO_STALL_TIMEOUT_MS);
     }
@@ -176,7 +193,7 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
 
   createEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (options.showDeletePrompt() || options.showInsights()) return;
+      if (showDeletePrompt() || showInsights()) return;
       const active = document.activeElement;
       const activeTag = active instanceof HTMLElement ? active.tagName : "";
       if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
@@ -206,11 +223,7 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
     if (!holdActive) return;
     holdActive = false;
     pressWasHold = clock.now() - pressStartedAt >= HOLD_MS;
-    if (
-      !replyFocused &&
-      !options.showInsights() &&
-      !options.showDeletePrompt()
-    ) {
+    if (!replyFocused && !showInsights() && !showDeletePrompt()) {
       setPaused(false);
     }
   };
@@ -236,7 +249,12 @@ export function useStoryPlayback(options: StoryPlaybackOptions) {
   return {
     progress,
     isPaused,
-    setPaused,
+    showDeletePrompt,
+    showInsights,
+    openDeletePrompt,
+    closeDeletePrompt,
+    openInsights,
+    closeInsights,
     handleReplyFocusChange,
     isVideo,
     mediaError,
