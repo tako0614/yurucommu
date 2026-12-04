@@ -1,6 +1,6 @@
 // Native-browser race qualification for creation ACKs crossing a real full-feed
-// response. Every request below reaches the local Worker and is fulfilled with
-// its original response bytes; only browser delivery timing is controlled.
+// response. The creation races preserve native response bytes. A separate
+// interaction race controls only synthetic Like and Unlike settlement.
 
 import { createHash } from "node:crypto";
 import {
@@ -806,6 +806,209 @@ async function runPostBeforeHeadRace({
   );
 }
 
+async function runLateDetailLikeRace(page, origin, support) {
+  await selectLane(page, "unified", origin, support);
+  const actionPath = `/api/posts/${encodeURIComponent(support.apId)}/like`;
+  const entered = gate("detail Like request");
+  const release = gate("detail Like response release");
+  const requests = [];
+  const pending = new Set();
+  let routeError = null;
+  let projectedHeads = 0;
+
+  const matchRoute = (url) =>
+    url.origin === origin &&
+    (url.pathname === "/api/timeline" ||
+      /^\/api\/posts\/[^/]+\/(?:like|repost)$/.test(url.pathname));
+
+  const fulfill = async (route) => {
+    const request = route.request();
+    const method = request.method();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/timeline") {
+      if (
+        method !== "GET" ||
+        searchParams.get("limit") !== "20" ||
+        searchParams.has("before") ||
+        searchParams.has("since") ||
+        requests.length !== 1
+      ) {
+        await route.fallback();
+        return;
+      }
+      const response = await route.fetch({ maxRedirects: 0, timeout: 15_000 });
+      const head = await response.json();
+      const target = head.posts?.filter((row) => row.ap_id === support.apId);
+      requireFeedAck(
+        response.status() === 200 &&
+          target?.length === 1 &&
+          target[0].liked === false &&
+          Number.isInteger(target[0].like_count),
+        "late detail Like requires one real, initially unliked support row",
+      );
+      // Present the first write's committed state before delivering its ACK.
+      await route.fulfill({
+        status: 200,
+        json: {
+          ...head,
+          posts: head.posts.map((row) =>
+            row.ap_id === support.apId
+              ? { ...row, liked: true, like_count: row.like_count + 1 }
+              : row,
+          ),
+        },
+      });
+      projectedHeads += 1;
+      return;
+    }
+
+    requests.push({ method, pathname });
+    requireFeedAck(
+      pathname === actionPath &&
+        ((requests.length === 1 && method === "POST") ||
+          (requests.length === 2 && method === "DELETE")),
+      `unexpected interaction request: ${JSON.stringify(requests)}`,
+    );
+    if (method === "POST") {
+      entered.resolve();
+      await bounded(release.promise, "detail Like ACK gate", 60_000);
+    }
+    await route.fulfill({ status: 200, json: { ok: true } });
+  };
+
+  const handler = async (route) => {
+    const settled = fulfill(route).catch(async (error) => {
+      routeError ??= error;
+      await route.abort("failed").catch(() => {});
+    });
+    pending.add(settled);
+    try {
+      await settled;
+    } finally {
+      pending.delete(settled);
+    }
+  };
+  const responseFor = (method) => {
+    const response = page.waitForResponse(
+      (result) =>
+        result.url() === origin + actionPath &&
+        result.request().method() === method,
+      { timeout: 20_000 },
+    );
+    response.catch(() => {});
+    return response;
+  };
+  const renderAcknowledgement = async (response) => {
+    await bounded(response.finished(), "interaction response body");
+    await bounded(
+      page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }),
+      ),
+      "interaction acknowledgement render",
+    );
+  };
+  const likeName = /^(?:いいね(?:を取り消す)?|Like|Unlike)(?: \d+)?$/u;
+  const status = page.getByRole("status");
+  const conflictNotice = status
+    .getByText(
+      `操作は受け付けられました。表示が更新されているため、最新状態は元の投稿を開き直して確認してください。 (${support.apId})`,
+      { exact: true },
+    )
+    .or(
+      status.getByText(
+        `The action was accepted. This post changed; reopen the original post to check its latest state. (${support.apId})`,
+        { exact: true },
+      ),
+    );
+  let primaryError;
+  await page.route(matchRoute, handler);
+  try {
+    await returnFromSupport(page, support);
+    await page.getByRole("button", { name: likeName, pressed: false }).click();
+    await bounded(entered.promise, "detail Like intercepted");
+    await advanceClientClock(page);
+    await backToHome(page);
+    const row = canonicalPostLinks(
+      page,
+      support.apId,
+      support.content,
+    ).withContent.locator("xpath=ancestor::article[1]");
+    const unlikeAck = responseFor("DELETE");
+    await row.getByRole("button", { name: likeName, pressed: true }).click();
+    const unlike = await unlikeAck;
+    await renderAcknowledgement(unlike);
+    const like = row.getByRole("button", { name: likeName });
+    await row.getByRole("button", { name: likeName, pressed: false }).waitFor();
+    const before = await like.getAttribute("aria-pressed");
+    const noticesBefore = await conflictNotice.count();
+    requireFeedAck(
+      noticesBefore === 0,
+      "detail Like conflict notice appeared before its response",
+    );
+
+    const detailAck = responseFor("POST");
+    release.resolve();
+    const acknowledged = await detailAck;
+    // This persistent notice is emitted by the handled Detail ACK after it
+    // detects a newer Timeline row, so observe it before sampling the row.
+    await conflictNotice.waitFor({ state: "visible", timeout: 15_000 });
+    const after = await like.getAttribute("aria-pressed");
+    const noticesAfter = await conflictNotice.count();
+    requireFeedAck(
+      projectedHeads > 0 &&
+        unlike.status() === 200 &&
+        acknowledged.status() === 200 &&
+        before === "false" &&
+        after === "false" &&
+        noticesAfter === 1 &&
+        requests.length === 2 &&
+        routeError === null,
+      `older detail Like ACK changed newer Timeline Unlike: ${JSON.stringify({
+        projectedHeads,
+        before,
+        after,
+        noticesBefore,
+        noticesAfter,
+        requests,
+        routeError: routeError ? String(routeError) : null,
+      })}`,
+    );
+    await conflictNotice
+      .locator("xpath=..")
+      .getByRole("button", { name: /^(?:閉じる|Close)$/u })
+      .click({ timeout: 10_000 });
+    await conflictNotice.waitFor({ state: "hidden", timeout: 10_000 });
+    return {
+      before,
+      after,
+      noticesBefore,
+      noticesAfter,
+      requests,
+      projectedHeads,
+      responsePolicy:
+        "one synthetic Like and one synthetic Unlike success for the support post; full native unified-feed GETs project only the support row while the older Like response is held",
+    };
+  } catch (error) {
+    primaryError = error;
+    throw routeError ?? error;
+  } finally {
+    release.resolve();
+    try {
+      await page.unroute(matchRoute, handler);
+      await bounded(
+        Promise.all([...pending]),
+        "interaction route handlers idle",
+        20_000,
+      );
+    } catch (cleanupError) {
+      if (!primaryError) throw cleanupError;
+    }
+  }
+}
+
 export async function qualifyBrowserFeedAck({
   page,
   context,
@@ -894,6 +1097,14 @@ export async function qualifyBrowserFeedAck({
     checks.push(`browser-feed-ack-${lane}-head-before-post`);
     checks.push(`browser-feed-ack-${lane}-post-before-head`);
   }
+  const lateDetailLike =
+    mode === "green"
+      ? await runLateDetailLikeRace(page, localOrigin, support)
+      : null;
+  if (lateDetailLike)
+    checks.push(
+      "browser-feed-ack-old-detail-like-preserves-newer-timeline-unlike",
+    );
   const after = await actorSessionCounts(db);
   const sessionAfter = (await context.cookies(localOrigin)).find(
     (cookie) => cookie.name === "session",
@@ -916,6 +1127,7 @@ export async function qualifyBrowserFeedAck({
     sameSession: sessionBefore.value === sessionAfter?.value,
     seededPosts,
     races,
+    ...(lateDetailLike && { lateDetailLike }),
     control: {
       initialClockControl,
       route:
