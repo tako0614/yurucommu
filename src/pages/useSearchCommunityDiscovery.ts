@@ -7,14 +7,10 @@ import {
 import { getAuthStrategy } from "../lib/plugin.ts";
 import type { Translate } from "../i18n/state.ts";
 import { instancesLoadingAtom, logoutBusyAtom } from "../atoms/auth.ts";
-import {
-  searchLikeActorIdAtom,
-  searchLikeScopeAtom,
-  type SearchLikeStore,
-} from "./searchLikeFollowRegistry.ts";
+import { searchIdentity, type SearchIdentityStore } from "./searchIdentity.ts";
 
 interface SearchCommunityDiscoveryOptions {
-  store: SearchLikeStore;
+  store: SearchIdentityStore;
   isMounted: () => boolean;
   t: Translate;
 }
@@ -74,12 +70,12 @@ export function useSearchCommunityDiscovery({
     let url: string;
     try {
       if (
-        !store.get(searchLikeActorIdAtom) ||
+        !store.get(searchIdentity.actorIdAtom) ||
         store.get(logoutBusyAtom) ||
         store.get(instancesLoadingAtom)
       )
         return;
-      scope = store.get(searchLikeScopeAtom);
+      scope = store.get(searchIdentity.scopeAtom);
       strategy = getAuthStrategy();
       transport = getYurucommuApiTransport();
       url = transport.resolveUrl("/api/communities");
@@ -95,7 +91,7 @@ export function useSearchCommunityDiscovery({
           gen === discoverReadGen &&
           !store.get(logoutBusyAtom) &&
           !store.get(instancesLoadingAtom) &&
-          store.get(searchLikeScopeAtom) === scope &&
+          store.get(searchIdentity.scopeAtom) === scope &&
           getAuthStrategy() === strategy &&
           getYurucommuApiTransport() === transport &&
           transport.resolveUrl("/api/communities") === url

@@ -11,7 +11,7 @@ import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { fetchTrendingHashtags } from "../lib/api.ts";
-import { searchLikeScopeAtom } from "./searchLikeFollowRegistry.ts";
+import { searchIdentity } from "./searchIdentity.ts";
 import { createSearchCommunityDiscoverySection } from "./createSearchCommunityDiscoverySection.tsx";
 import { createSearchLikeFollowActions } from "./searchLikeFollowActions.ts";
 import { createSearchResults, type SearchTab } from "./searchResults.ts";
@@ -79,7 +79,7 @@ export function SearchPage() {
   const actor = useRequiredActor();
   const store = useStore();
   const instancesLoading = useAtomValue(instancesLoadingAtom);
-  const searchScope = useAtomValue(searchLikeScopeAtom);
+  const searchScope = useAtomValue(searchIdentity.scopeAtom);
   const { t, language } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
   // The owner's joined communities (single source of truth for membership).

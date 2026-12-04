@@ -1,19 +1,12 @@
 import { atom } from "jotai/vanilla";
-import type { useStore } from "solid-jotai";
-import {
-  actorAtom,
-  authSessionEpochAtom,
-  hostedUserAtom,
-  instancesLoadingAtom,
-  logoutBusyAtom,
-  selectedInstanceIdAtom,
-} from "../atoms/auth.ts";
+import { instancesLoadingAtom, logoutBusyAtom } from "../atoms/auth.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 import { settleSearchWhenReady } from "./searchSettlement.ts";
+import { searchIdentity, type SearchIdentityStore } from "./searchIdentity.ts";
 
 // These locks only prevent a duplicate local send while the original request
 // is pending. They are scoped to the Provider and do not represent a receipt.
-export type SearchLikeStore = ReturnType<typeof useStore>;
+export type SearchLikeStore = SearchIdentityStore;
 export const pendingSearchLikesAtom = atom<ReadonlyMap<string, symbol>>(
   new Map(),
 );
@@ -28,19 +21,8 @@ type SearchFollowReceiptState = {
 export const searchFollowReceiptsAtom = atom<SearchFollowReceiptState | null>(
   null,
 );
-export const searchLikeActorIdAtom = atom(
-  (get) => get(actorAtom)?.ap_id ?? null,
-);
-const searchLikeHostedUserIdAtom = atom(
-  (get) => get(hostedUserAtom)?.id ?? null,
-);
-export const searchLikeScopeAtom = atom((get) => {
-  get(searchLikeActorIdAtom);
-  get(searchLikeHostedUserIdAtom);
-  get(selectedInstanceIdAtom);
-  get(authSessionEpochAtom);
-  return Symbol();
-});
+export const searchLikeActorIdAtom = searchIdentity.actorIdAtom;
+export const searchLikeScopeAtom = searchIdentity.scopeAtom;
 const searchLikeSubscriptions = new WeakMap<SearchLikeStore, () => void>();
 
 function trackSearchLikeScope(store: SearchLikeStore) {
@@ -70,12 +52,7 @@ function stopSearchLikeTrackingIfIdle(store: SearchLikeStore) {
 }
 
 export function searchLikeKey(store: SearchLikeStore, id: string) {
-  return JSON.stringify([
-    store.get(searchLikeActorIdAtom),
-    store.get(selectedInstanceIdAtom),
-    store.get(searchLikeHostedUserIdAtom),
-    id,
-  ]);
+  return searchIdentity.keyForTarget(store, id);
 }
 
 export function beginSearchLike(
