@@ -1,10 +1,8 @@
 import { A, useLocation } from "@solidjs/router";
 import { For, Show } from "solid-js";
-import { useAtomValue, useSetAtom } from "solid-jotai";
+import { useSetAtom } from "solid-jotai";
 import { useRequiredActor } from "../../hooks/useRequiredActor.ts";
 import { useI18n } from "../../lib/i18n.tsx";
-import { notificationUnreadAtom } from "../../atoms/notifications.ts";
-import { dmUnreadCountAtom } from "../../atoms/dm-unread.ts";
 import {
   appMenuOpenAtom,
   createScopeOpenAtom,
@@ -12,6 +10,7 @@ import {
 } from "../../atoms/shell.ts";
 import { NavBadge } from "./NavBadge.tsx";
 import { NAV_ITEMS, type NavItem } from "./navItems.ts";
+import { usePrimaryNavState } from "./usePrimaryNavState.ts";
 
 // Desktop projection of the single nav model (navItems.ts). The mobile
 // BottomNav projects from the same list.
@@ -19,34 +18,13 @@ export function Sidebar() {
   const actor = useRequiredActor();
   const { t } = useI18n();
   const location = useLocation();
-  const unreadCount = useAtomValue(notificationUnreadAtom);
-  const dmUnread = useAtomValue(dmUnreadCountAtom);
+  const { active, badgeCount, badgeLabel, hasBadge } = usePrimaryNavState(
+    () => location.pathname,
+    t,
+  );
   const openComposer = useSetAtom(showPostModalAtom);
   const openMenu = useSetAtom(appMenuOpenAtom);
   const openCreateScope = useSetAtom(createScopeOpenAtom);
-
-  // The badge count source depends on which nav item it is.
-  const badgeCount = (item: NavItem) =>
-    item.id === "messages" ? dmUnread() : unreadCount();
-  // Compose the unread count into the badge's accessible name (NavBadge's
-  // role="img" hides the visible digit from AT).
-  const badgeLabel = (item: NavItem) => {
-    const name =
-      item.id === "messages" ? t("nav.messages") : t("nav.notifications");
-    return t("nav.unreadBadge")
-      .replace("{label}", name)
-      .replace("{count}", String(badgeCount(item)));
-  };
-
-  const isActive = (route: string) => {
-    if (route === "/") return location.pathname === "/";
-    // "/profile" is the OWN profile; foreign profiles live at
-    // "/profile/:actorId" and must not light up the Profile entry.
-    if (route === "/profile") return location.pathname === "/profile";
-    return location.pathname.startsWith(route);
-  };
-  const active = (item: NavItem) =>
-    item.route !== undefined && isActive(item.route);
 
   const rowClass = (item: NavItem) =>
     `flex items-center gap-4 px-4 py-3 rounded-full text-xl transition-colors ${
@@ -75,7 +53,7 @@ export function Sidebar() {
                 <>
                   <span class="relative inline-flex">
                     <Icon active={active(item)} />
-                    <Show when={item.badge && badgeCount(item) > 0}>
+                    <Show when={hasBadge(item)}>
                       <span class="absolute -top-1.5 -right-2">
                         <NavBadge
                           count={badgeCount(item)}
@@ -105,11 +83,7 @@ export function Sidebar() {
                       visible label again. */}
                   <A
                     href={item.route!}
-                    aria-label={
-                      item.badge && badgeCount(item) > 0
-                        ? badgeLabel(item)
-                        : undefined
-                    }
+                    aria-label={hasBadge(item) ? badgeLabel(item) : undefined}
                     aria-current={active(item) ? "page" : undefined}
                     class={rowClass(item)}
                   >

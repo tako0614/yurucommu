@@ -10,8 +10,6 @@ import {
 } from "solid-js";
 import { useAtomValue, useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
-import { notificationUnreadAtom } from "../../atoms/notifications.ts";
-import { dmUnreadCountAtom } from "../../atoms/dm-unread.ts";
 import {
   composeAsideOnScreenAtom,
   conversationOnScreenAtom,
@@ -19,6 +17,7 @@ import {
 } from "../../atoms/shell.ts";
 import { NavBadge } from "./NavBadge.tsx";
 import { MOBILE_NAV_ITEMS, type NavItem } from "./navItems.ts";
+import { usePrimaryNavState } from "./usePrimaryNavState.ts";
 import { CreateNavIcon } from "./NavIcons.tsx";
 
 // X-like mobile bar: keep only core destinations in the bottom rail. Compose is
@@ -26,8 +25,10 @@ import { CreateNavIcon } from "./NavIcons.tsx";
 export function BottomNav() {
   const { t } = useI18n();
   const location = useLocation();
-  const unreadCount = useAtomValue(notificationUnreadAtom);
-  const dmUnread = useAtomValue(dmUnreadCountAtom);
+  const { active, badgeCount, badgeLabel, hasBadge } = usePrimaryNavState(
+    () => location.pathname,
+    t,
+  );
   const openComposer = useSetAtom(showPostModalAtom);
   const conversationOnScreen = useAtomValue(conversationOnScreenAtom);
   const composeAsideOnScreen = useAtomValue(composeAsideOnScreenAtom);
@@ -111,20 +112,6 @@ export function BottomNav() {
     ),
   );
 
-  // The badge count source depends on which nav item it is.
-  const badgeCount = (item: NavItem) =>
-    item.id === "messages" ? dmUnread() : unreadCount();
-  // Compose the unread COUNT into the badge's accessible name — NavBadge is a
-  // role="img" leaf whose visible digit is not exposed, so the bare nav name
-  // would announce "Messages" instead of "Messages (3 unread)".
-  const badgeLabel = (item: NavItem) => {
-    const name =
-      item.id === "messages" ? t("nav.messages") : t("nav.notifications");
-    return t("nav.unreadBadge")
-      .replace("{label}", name)
-      .replace("{count}", String(badgeCount(item)));
-  };
-
   // Not in messages (the composer is the conversation's own) or settings:
   // nobody posts from a form, and the button sat over its last action, such
   // as 「フォロワーを別のアカウントへ移行」 on a 320px phone where the page
@@ -135,16 +122,6 @@ export function BottomNav() {
       (base) => path === base || path.startsWith(`${base}/`),
     );
   };
-
-  const isActive = (route: string) => {
-    if (route === "/") return location.pathname === "/";
-    // "/profile" is the OWN profile; foreign profiles live at
-    // "/profile/:actorId" and must not light up the Profile tab.
-    if (route === "/profile") return location.pathname === "/profile";
-    return location.pathname.startsWith(route);
-  };
-  const active = (item: NavItem) =>
-    item.route !== undefined && isActive(item.route);
 
   const itemClass = (item: NavItem) =>
     `flex min-h-11 min-w-11 flex-col items-center justify-center rounded-full transition-colors ${
@@ -181,7 +158,7 @@ export function BottomNav() {
             {(item) => {
               const Icon = item.icon;
               const badge = () => (
-                <Show when={item.badge && badgeCount(item) > 0}>
+                <Show when={hasBadge(item)}>
                   <span class="absolute -top-1 -right-2">
                     <NavBadge
                       count={badgeCount(item)}
@@ -197,9 +174,7 @@ export function BottomNav() {
                 <A
                   href={item.route!}
                   aria-label={
-                    item.badge && badgeCount(item) > 0
-                      ? badgeLabel(item)
-                      : t(item.labelKey)
+                    hasBadge(item) ? badgeLabel(item) : t(item.labelKey)
                   }
                   aria-current={active(item) ? "page" : undefined}
                   class={itemClass(item)}

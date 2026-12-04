@@ -28,62 +28,54 @@ export interface NavItem {
   badge?: boolean;
 }
 
-export const NAV_ITEMS: NavItem[] = [
-  { id: "home", icon: HomeNavIcon, labelKey: "nav.home", route: "/" },
-  {
+const NAV_ITEM = {
+  home: { id: "home", icon: HomeNavIcon, labelKey: "nav.home", route: "/" },
+  search: {
     id: "search",
     icon: SearchNavIcon,
     labelKey: "nav.search",
     route: "/search",
   },
-  {
+  create: {
     id: "create",
     icon: CreateNavIcon,
     labelKey: "posts.post",
     onAction: "create",
   },
-  {
+  messages: {
     id: "messages",
     icon: MessagesNavIcon,
     labelKey: "nav.messages",
     route: "/dm",
     badge: true,
   },
-  {
+  activity: {
     id: "activity",
     icon: ActivityNavIcon,
     labelKey: "nav.notifications",
     route: "/notifications",
     badge: true,
   },
-  {
+  profile: {
     id: "profile",
     icon: ProfileNavIcon,
     labelKey: "nav.profile",
     route: "/profile",
   },
+} satisfies Record<NavItem["id"], NavItem>;
+
+export const NAV_ITEMS: NavItem[] = [
+  NAV_ITEM.home,
+  NAV_ITEM.search,
+  NAV_ITEM.create,
+  NAV_ITEM.messages,
+  NAV_ITEM.activity,
+  NAV_ITEM.profile,
 ];
 
 export const MOBILE_NAV_ITEMS: NavItem[] = [
-  { id: "home", icon: HomeNavIcon, labelKey: "nav.home", route: "/" },
-  {
-    id: "search",
-    icon: SearchNavIcon,
-    labelKey: "nav.search",
-    route: "/search",
-  },
-  {
-    id: "activity",
-    icon: ActivityNavIcon,
-    labelKey: "nav.notifications",
-    route: "/notifications",
-    badge: true,
-  },
-  {
-    id: "messages",
-    icon: MessagesNavIcon,
-    labelKey: "nav.messages",
-    route: "/dm",
-    badge: true,
-  },
+  NAV_ITEM.home,
+  NAV_ITEM.search,
+  NAV_ITEM.activity,
+  NAV_ITEM.messages,
 ];
