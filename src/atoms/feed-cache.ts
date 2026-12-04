@@ -5,6 +5,11 @@ import {
   type PrimitiveAtom,
   type SetStateAction,
 } from "jotai/vanilla";
+import {
+  applyPostEdit,
+  preserveNewerPostEdit,
+  type PostEditResult,
+} from "../lib/post-edit-projection.ts";
 import { feedItemKey, type Post, type PostWithRepost } from "../types/index.ts";
 import type { PostVisibility } from "./post-draft.ts";
 import { identityScopedAtom } from "./identity-scoped-state.ts";
@@ -120,14 +125,11 @@ export const acknowledgeFeedBookmarkAtom = atom(
 
 export const acknowledgeFeedEditAtom = atom(
   null,
-  (
-    _get,
-    set,
-    apId: string,
-    edit: Pick<Post, "content" | "summary" | "edited_at">,
-  ) => {
+  (_get, set, apId: string, edit: PostEditResult) => {
     updateAllFeedPosts(set, (posts) =>
-      posts.map((post) => (post.ap_id === apId ? { ...post, ...edit } : post)),
+      posts.map((post) =>
+        post.ap_id === apId ? applyPostEdit(post, edit) : post,
+      ),
     );
   },
 );
@@ -381,21 +383,7 @@ export function reconcileHeadAcknowledgements(
     // Keep server order and the normal create acknowledgement projection.
     const row = displayed.has(key) ? acknowledged.get(key)! : post;
     const visible = currentRows.get(key);
-    // A head request may have read the post before a PATCH was acknowledged.
-    // Preserve the newer edit without replacing the server's other fields.
-    if (
-      visible?.edited_at &&
-      Date.parse(visible.edited_at) > Date.parse(row.edited_at ?? row.published)
-    ) {
-      merged.push({
-        ...row,
-        content: visible.content,
-        summary: visible.summary,
-        edited_at: visible.edited_at,
-      });
-    } else {
-      merged.push(row);
-    }
+    merged.push(preserveNewerPostEdit(row, visible));
   }
   const missing = [...acknowledged].filter(([key]) => !seen.has(key));
   missing.sort(([, left], [, right]) =>

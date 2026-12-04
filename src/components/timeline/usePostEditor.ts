@@ -8,16 +8,15 @@ import {
 import { acknowledgeFeedEditAtom } from "../../atoms/feed-cache.ts";
 import { observedIdentityMarkerAtom } from "../../atoms/identity-scoped-state.ts";
 import { pushToast, type ToastWriter } from "../../atoms/toast.ts";
+import { apiPatch, assertOk } from "../../lib/api.ts";
+import { captureConnectionEndpoints } from "../../lib/connection-endpoints.ts";
+import type { Translate } from "../../lib/i18n.tsx";
 import {
-  apiPatch,
-  assertOk,
   projectPostEditAcknowledgement,
   type PostEdit,
   type PostEditResponse,
   type PostEditResult,
-} from "../../lib/api.ts";
-import { captureConnectionEndpoints } from "../../lib/connection-endpoints.ts";
-import type { Translate } from "../../lib/i18n.tsx";
+} from "../../lib/post-edit-projection.ts";
 import type { Post } from "../../types/index.ts";
 
 export function usePostEditor(
