@@ -24,12 +24,11 @@ import {
   pendingNewPostsAtom,
   MAX_TIMELINE_POSTS,
   deletedTimelinePostIdsAtom,
-  reconcileHeadAcknowledgements,
+  publishAcceptedHomeFeedHead,
   projectOptimisticFeedInteractionAtom,
   homeFeedCache,
   stageNewTimelinePosts,
   applyPendingTimelinePosts,
-  resetTimelineNewPosts,
   type HomeFeedTab,
 } from "./feed-cache.ts";
 import {
@@ -229,7 +228,6 @@ async function loadHeadFeed(
     loadingAtom,
     loadErrorAtom,
     hasMoreAtom,
-    loadedAtAtom,
   } = homeFeedCache[kind];
   const bookmarkReadsAtom = unified
     ? unifiedBookmarkReadsAtom
@@ -283,19 +281,7 @@ async function loadHeadFeed(
       ? await fetchTimeline({ limit: 20, community })
       : await fetchFollowingTimeline({ limit: 20 });
     if (!ownsSuccess()) return;
-    set(
-      postsAtom,
-      reconcileHeadAcknowledgements(
-        reconcileBookmarkRead(get, bookmarkRead, page.posts, get(postsAtom))!,
-        get(postsAtom),
-        get(headWindowAtom)!,
-        get(deletedTimelinePostIdsAtom),
-      ),
-    );
-    set(cursorAtom, page.nextCursor);
-    set(hasMoreAtom, page.hasMore);
-    set(loadedAtAtom, Date.now());
-    if (unified) resetTimelineNewPosts(get, set);
+    publishAcceptedHomeFeedHead(get, set, kind, page, bookmarkRead);
   } catch (e) {
     if (!ownsFailure()) return;
     console.error(
