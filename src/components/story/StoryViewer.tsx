@@ -48,8 +48,6 @@ export function StoryViewer(props: StoryViewerProps) {
     width: 0,
     height: 0,
   });
-  const [showDeleteConfirm, setShowDeleteConfirm] = createSignal(false);
-  const [showInsights, setShowInsights] = createSignal(false);
   const [isMuted, setIsMuted] = createSignal(true);
   // equals: false so the same message twice in a row (two replies within
   // the 2s window) restarts the timer instead of expiring with the first.
@@ -146,9 +144,6 @@ export function StoryViewer(props: StoryViewerProps) {
     currentStory,
     goNext,
     goToPreviousStory,
-    showDeletePrompt: showDeleteConfirm,
-    showInsights,
-    onStoryReset: () => setShowDeleteConfirm(false),
   });
 
   const { handleVote, handleLike, handleShare } = useStorySocialActions({
@@ -191,17 +186,6 @@ export function StoryViewer(props: StoryViewerProps) {
     }
   };
 
-  // Handle delete story. The prompt pauses playback: otherwise the story ran
-  // out behind it, the viewer moved on and the prompt vanished unanswered.
-  const handleDeleteStory = () => {
-    playback.setPaused(true);
-    setShowDeleteConfirm(true);
-  };
-  const cancelDelete = () => {
-    setShowDeleteConfirm(false);
-    playback.setPaused(false);
-  };
-
   // Confirm delete story
   const confirmDelete = async () => {
     const story = currentStory();
@@ -216,8 +200,7 @@ export function StoryViewer(props: StoryViewerProps) {
       console.error("Failed to delete story:", e);
       setToastMessage(t("common.error"));
     } finally {
-      setShowDeleteConfirm(false);
-      playback.setPaused(false);
+      playback.closeDeletePrompt();
     }
   };
 
@@ -281,7 +264,7 @@ export function StoryViewer(props: StoryViewerProps) {
             isMuted={isMuted()}
             isOwnStory={Boolean(isOwnStory())}
             onToggleMute={() => setIsMuted(!isMuted())}
-            onDelete={handleDeleteStory}
+            onDelete={playback.openDeletePrompt}
             onClose={props.onClose}
           />
 
@@ -406,8 +389,7 @@ export function StoryViewer(props: StoryViewerProps) {
               class="absolute bottom-5 left-4 z-30 flex min-h-11 md:min-h-0 items-center gap-2 rounded-full bg-black/50 px-4 py-2.5 md:py-2 text-sm text-white backdrop-blur-sm"
               onClick={(e) => {
                 e.stopPropagation();
-                playback.setPaused(true);
-                setShowInsights(true);
+                playback.openInsights();
               }}
             >
               <svg
@@ -435,20 +417,17 @@ export function StoryViewer(props: StoryViewerProps) {
           />
 
           <StoryInsightsSheet
-            open={showInsights()}
+            open={playback.showInsights()}
             story={currentStory()!}
             locale={language()}
-            onClose={() => {
-              setShowInsights(false);
-              playback.setPaused(false);
-            }}
+            onClose={playback.closeInsights}
           />
         </div>
 
         <StoryViewerDeleteDialog
-          open={showDeleteConfirm()}
+          open={playback.showDeletePrompt()}
           returnFocus={() => containerRef}
-          onCancel={cancelDelete}
+          onCancel={playback.closeDeletePrompt}
           onConfirm={confirmDelete}
         />
       </div>

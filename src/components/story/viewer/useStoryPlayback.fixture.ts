@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot } from "solid-js";
 import type { ActorStories } from "../../../types/index.ts";
 import { createStoryViewerPosition } from "./createStoryViewerPosition.ts";
 import { useStoryPlayback } from "./useStoryPlayback.ts";
@@ -84,25 +84,18 @@ function harness(initial = groups()) {
     });
     const { actorIndex, storyIndex, currentStory, goNext, goToPreviousStory } =
       position;
-    const [showDeletePrompt, setShowDeletePrompt] = createSignal(false);
-    const [showInsights, setShowInsights] = createSignal(false);
     const playback = useStoryPlayback({
       actorIndex,
       storyIndex,
       currentStory,
       goNext,
       goToPreviousStory,
-      showDeletePrompt,
-      showInsights,
-      onStoryReset: () => setShowDeletePrompt(false),
       clock: clock as never,
     });
     return {
       setActorStories: position.setLocalActorStories,
       actorIndex,
       storyIndex,
-      setShowDeletePrompt,
-      setShowInsights,
       currentStory,
       playback,
       get closeCalls() {
@@ -268,14 +261,14 @@ test("media error waits behind the delete prompt, then advances after the fallba
   ] as ActorStories[]);
   try {
     await flush();
-    h.view.setShowDeletePrompt(true);
+    h.view.playback.openDeletePrompt();
     h.view.playback.handleMediaError();
     await flush();
     expect(h.view.playback.mediaError()).toBe(true);
     h.clock.advance(1500);
     expect(h.view.storyIndex()).toBe(0);
 
-    h.view.setShowDeletePrompt(false);
+    h.view.playback.closeDeletePrompt();
     await flush();
     h.clock.advance(1499);
     expect(h.view.storyIndex()).toBe(0);
@@ -299,15 +292,19 @@ test("legacy pause boolean preserves overlapping reply, hold, delete, and insigh
     expect(h.view.playback.isPaused()).toBe(false);
 
     h.view.playback.handlePressStart();
-    h.view.playback.setPaused(true); // delete prompt opens during the hold
-    h.view.playback.setPaused(false); // cancel/finally clears the old boolean
+    h.view.playback.openDeletePrompt();
+    expect(h.view.playback.showDeletePrompt()).toBe(true);
+    h.view.playback.closeDeletePrompt();
+    expect(h.view.playback.showDeletePrompt()).toBe(false);
     expect(h.view.playback.isPaused()).toBe(false);
     listeners.dispatchEvent(new Event("pointerup"));
     expect(h.view.playback.isPaused()).toBe(false);
 
     h.view.playback.handlePressStart();
-    h.view.playback.setPaused(true); // insights opens during the hold
-    h.view.playback.setPaused(false); // insights close clears the old boolean
+    h.view.playback.openInsights();
+    expect(h.view.playback.showInsights()).toBe(true);
+    h.view.playback.closeInsights();
+    expect(h.view.playback.showInsights()).toBe(false);
     expect(h.view.playback.isPaused()).toBe(false);
     listeners.dispatchEvent(new Event("pointerup"));
     expect(h.view.playback.isPaused()).toBe(false);
