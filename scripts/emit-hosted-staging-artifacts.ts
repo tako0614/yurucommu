@@ -43,6 +43,7 @@ const SOURCE_FILES = [
   "scripts/yurucommu-worker-entry.ts",
   "scripts/yurucommu-worker-bindings.ts",
   "scripts/prepare-takoform-v1-source.ts",
+  "scripts/prepare-worker-artifact.ts",
   "scripts/generate-schema-bundle.ts",
   "deploy/product-resources.json",
   "deploy/takoform/migrations/schema-bundle.json",

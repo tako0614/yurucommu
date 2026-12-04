@@ -1,11 +1,15 @@
 #!/usr/bin/env bun
 
-import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readBundledD1Migrations } from "./bundled-d1-migrations.ts";
+import {
+  assertCopiedWorkerDigest,
+  assertWorkerArtifactSize,
+  sha256,
+} from "./prepare-worker-artifact.ts";
 import { APPLY_BUNDLED_MIGRATIONS_VAR } from "./yurucommu-d1-migrations.ts";
 
 /**
@@ -18,12 +22,7 @@ export const WORKER_INPUT_RELATIVE_PATH = "dist/yurucommu-worker.js";
 export const WORKER_OUTPUT_RELATIVE_PATH =
   "deploy/cloudflare/.generated/yurucommu-worker.js";
 
-const MAX_WORKER_BYTES = 8 * 1024 * 1024;
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
-
-function sha256(bytes: Uint8Array): string {
-  return "sha256:" + createHash("sha256").update(bytes).digest("hex");
-}
 
 export async function prepareCloudflareSource(
   options: {
@@ -41,9 +40,7 @@ export async function prepareCloudflareSource(
     options.workerInputRelativePath ?? WORKER_INPUT_RELATIVE_PATH,
   );
   const workerBytes = new Uint8Array(await readFile(workerInput));
-  if (workerBytes.length < 1 || workerBytes.length > MAX_WORKER_BYTES) {
-    throw new Error("worker artifact size is outside the accepted range");
-  }
+  assertWorkerArtifactSize(workerBytes);
   const workerText = new TextDecoder().decode(workerBytes);
   const migrations = await readBundledD1Migrations(repositoryRoot);
   if (!workerText.includes(APPLY_BUNDLED_MIGRATIONS_VAR)) {
@@ -62,9 +59,10 @@ export async function prepareCloudflareSource(
   const workerOutput = join(repositoryRoot, WORKER_OUTPUT_RELATIVE_PATH);
   await mkdir(resolve(workerOutput, ".."), { recursive: true });
   await copyFile(workerInput, workerOutput);
-  if (sha256(new Uint8Array(await readFile(workerOutput))) !== workerSha256) {
-    throw new Error("prepared Worker artifact digest mismatch");
-  }
+  assertCopiedWorkerDigest(
+    new Uint8Array(await readFile(workerOutput)),
+    workerSha256,
+  );
   return {
     workerBytes: workerBytes.length,
     workerSha256,

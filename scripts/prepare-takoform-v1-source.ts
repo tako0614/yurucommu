@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 
-import { createHash } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -12,6 +11,12 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  assertCopiedWorkerDigest,
+  assertWorkerArtifactSize,
+  sha256,
+} from "./prepare-worker-artifact.ts";
+
 export const WORKER_INPUT_RELATIVE_PATH = "dist/yurucommu-worker.js";
 export const SCHEMA_BUNDLE_RELATIVE_PATH =
   "deploy/takoform/migrations/schema-bundle.json";
@@ -19,7 +24,6 @@ export const WORKER_OUTPUT_RELATIVE_PATH =
   "deploy/takoform/.generated/yurucommu-worker.js";
 export const MIGRATION_OUTPUT_RELATIVE_PATH = "deploy/takoform/migrations/sql";
 
-const MAX_WORKER_BYTES = 8 * 1024 * 1024;
 const MIGRATION_NAME_RE = /^[0-9]{4}_[A-Za-z0-9_-]+\.sql$/u;
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 
@@ -41,10 +45,6 @@ export type PrepareTakoformV1SourceOptions = {
   /** Validate tracked SQL in place; only the untracked Worker copy is prepared. */
   readonly checkMigrations?: boolean;
 };
-
-function sha256(bytes: Uint8Array): string {
-  return "sha256:" + createHash("sha256").update(bytes).digest("hex");
-}
 
 function exactKeys(value: object, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
@@ -117,9 +117,7 @@ export async function prepareTakoformV1Source(
   );
 
   const workerBytes = new Uint8Array(await readFile(workerInput));
-  if (workerBytes.length < 1 || workerBytes.length > MAX_WORKER_BYTES) {
-    throw new Error("worker artifact size is outside the accepted range");
-  }
+  assertWorkerArtifactSize(workerBytes);
   const workerSha256 = sha256(workerBytes);
 
   const workerOutput = join(repositoryRoot, WORKER_OUTPUT_RELATIVE_PATH);
@@ -148,12 +146,10 @@ export async function prepareTakoformV1Source(
   }
   await mkdir(resolve(workerOutput, ".."), { recursive: true });
   await copyFile(workerInput, workerOutput);
-  const copiedWorkerSha256 = sha256(
+  assertCopiedWorkerDigest(
     new Uint8Array(await readFile(workerOutput)),
+    workerSha256,
   );
-  if (copiedWorkerSha256 !== workerSha256) {
-    throw new Error("prepared Worker artifact digest mismatch");
-  }
   if (!options.checkMigrations) {
     for (const entry of bundle.entries) {
       await writeFile(join(migrationOutput, entry.name), entry.sql, {
