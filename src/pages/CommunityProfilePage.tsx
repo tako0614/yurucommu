@@ -26,6 +26,10 @@ import { useCommunityJoinRequests } from "../components/community/useCommunityJo
 import { useCommunityProfileData } from "../components/community/useCommunityProfileData.ts";
 import { useCommunityMembership } from "../components/community/useCommunityMembership.ts";
 import type { CommunityDetail, CommunityMember } from "../lib/api.ts";
+import {
+  createCommunityProfileTabs,
+  type CommunityProfileTab,
+} from "./createCommunityProfileTabs.ts";
 
 export function CommunityProfilePage() {
   const actor = useRequiredActor();
@@ -42,9 +46,6 @@ export function CommunityProfilePage() {
   });
   const [members, setMembers] = createSignal<CommunityMember[]>([]);
   const [loading, setLoading] = createSignal(true);
-  const [activeTab, setActiveTab] = createSignal<
-    "about" | "members" | "settings"
-  >("about");
   const {
     joining,
     invitePromptOpen,
@@ -152,44 +153,25 @@ export function CommunityProfilePage() {
     clearInvites,
     t,
   });
-  // Tab switch or back navigation staged behind ConfirmSheet when the settings
-  // tab holds unsaved changes.
-  const [pendingSettingsLeave, setPendingSettingsLeave] = createSignal<
-    "about" | "members" | "back" | null
-  >(null);
-
-  const requestTabChange = (next: "about" | "members" | "settings") => {
-    if (next === activeTab()) return;
-    if (activeTab() === "settings" && isSettingsDirty()) {
-      if (next !== "settings") setPendingSettingsLeave(next);
-      return;
-    }
-    setActiveTab(next);
-  };
-
-  const requestBack = () => {
-    if (activeTab() === "settings" && isSettingsDirty()) {
-      setPendingSettingsLeave("back");
-      return;
-    }
-    navigate(-1);
-  };
-
   let tabsRef: HTMLDivElement | undefined;
-  const confirmLeaveSettings = () => {
-    const target = pendingSettingsLeave();
-    setPendingSettingsLeave(null);
-    resetCommunitySettings();
-    if (target === "back") {
-      navigate(-1);
-    } else if (target) {
-      setActiveTab(target);
-      queueMicrotask(() => {
-        const idx = target === "about" ? 0 : 1;
-        tabsRef?.querySelectorAll<HTMLElement>('[role="tab"]')[idx]?.focus();
-      });
-    }
-  };
+  const {
+    activeTab,
+    needsDiscardConfirmation,
+    requestTabChange,
+    requestBack,
+    discardConfirmationOpen,
+    confirmLeaveSettings,
+    cancelLeaveSettings,
+    resetForRouteChange: resetTabsForRouteChange,
+  } = createCommunityProfileTabs({
+    isSettingsDirty,
+    discardSettings: resetCommunitySettings,
+    goBack: () => navigate(-1),
+    focusTab: (target) => {
+      const idx = target === "about" ? 0 : 1;
+      tabsRef?.querySelectorAll<HTMLElement>('[role="tab"]')[idx]?.focus();
+    },
+  });
 
   // Esc / backdrop handling for the invite-code prompt sheet.
   let invitePromptRef: HTMLFormElement | undefined;
@@ -213,8 +195,7 @@ export function CommunityProfilePage() {
         setCommunity(null);
         setMembers([]);
         clearJoinRequests();
-        setActiveTab("about");
-        setPendingSettingsLeave(null);
+        resetTabsForRouteChange();
         clearForRouteChange();
         setError(null);
         clearInviteCodeForRouteChange();
@@ -302,12 +283,12 @@ export function CommunityProfilePage() {
             aria-label={t("community.tabsLabel")}
             onKeyDown={(e) => {
               if (e.altKey || e.ctrlKey || e.metaKey) return;
-              const tabs: Array<"about" | "members" | "settings"> = canManage()
+              const tabs: CommunityProfileTab[] = canManage()
                 ? ["about", "members", "settings"]
                 : ["about", "members"];
               const cur = tabs.indexOf(activeTab());
               const currentIndex = cur < 0 ? 0 : cur;
-              if (activeTab() === "settings" && isSettingsDirty()) {
+              if (needsDiscardConfirmation()) {
                 if (e.isComposing || e.keyCode === 229) return;
                 let nextIndex: number | null = null;
                 if (e.key === "ArrowRight" || e.key === "ArrowDown") {
@@ -508,14 +489,14 @@ export function CommunityProfilePage() {
         onCancel={cancelMemberRemoval}
       />
       <ConfirmSheet
-        open={pendingSettingsLeave() !== null}
+        open={discardConfirmationOpen()}
         title={t("community.discardTitle")}
         body={t("community.discardBody")}
         confirmLabel={t("community.discardChanges")}
         cancelLabel={t("posts.keepEditing")}
         destructive
         onConfirm={confirmLeaveSettings}
-        onCancel={() => setPendingSettingsLeave(null)}
+        onCancel={cancelLeaveSettings}
       />
       <Show when={invitePromptOpen()}>
         <Portal>
