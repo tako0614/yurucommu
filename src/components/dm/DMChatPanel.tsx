@@ -1,14 +1,7 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { Actor, DMMessage } from "../../types/index.ts";
-import {
-  CommunityMessage,
-  DMContact,
-  sendCommunityMessage,
-  sendUserDMMessage,
-} from "../../lib/api.ts";
-import { ApiError } from "../../lib/api.ts";
-import { classifyWriteFailure } from "../../lib/write-outcome.ts";
+import type { CommunityMessage, DMContact } from "../../lib/api.ts";
 import { formatTime } from "../../lib/datetime.ts";
 import { useI18n } from "../../lib/i18n.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
@@ -20,6 +13,7 @@ import { formatMessageDay, messageDayKey } from "./message-day.ts";
 import { useDMTypingPresence } from "./useDMTypingPresence.ts";
 import { useCommunityMessageDeletion } from "./useCommunityMessageDeletion.ts";
 import { useDMConversationHistory } from "./useDMConversationHistory.ts";
+import { createDMMessageComposer } from "./createDMMessageComposer.ts";
 
 interface DMChatPanelProps {
   contact: DMContact;
@@ -46,9 +40,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
     () => props.contact,
     () => props.onRead?.(),
   );
-  const [input, setInput] = createSignal("");
-  const [sending, setSending] = createSignal(false);
-  const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
   let messagesEndRef!: HTMLDivElement;
   let scrollContainerRef!: HTMLDivElement;
   // Scroll-tracking: remember the previous last-message id and count so the
@@ -58,6 +49,19 @@ export function DMChatPanel(props: DMChatPanelProps) {
   let prevCount = 0;
   let didInitialScroll = false;
   const { t, language } = useI18n();
+  const {
+    input,
+    setInput,
+    errorMessage,
+    setErrorMessage,
+    sendDisabled,
+    submit,
+  } = createDMMessageComposer({
+    contact: () => props.contact,
+    captureActiveWrite,
+    onUserMessageSent: () => props.onUserMessageSent,
+    t,
+  });
 
   const deletion = useCommunityMessageDeletion({
     messages,
@@ -121,75 +125,6 @@ export function DMChatPanel(props: DMChatPanelProps) {
   });
 
   const { isTyping, sendTyping } = useDMTypingPresence(() => props.contact);
-
-  const handleSend = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const text = input().trim();
-    if (!text || sending()) return;
-    const write = captureActiveWrite();
-    if (!write) return;
-
-    setSending(true);
-    setErrorMessage(null);
-    // Clear the input at SEND time, not on completion: the input stays editable
-    // while the request is in flight, and a completion-time setInput("") would
-    // wipe whatever the user typed during the await.
-    setInput("");
-    // Bind to the target conversation: the panel isn't remounted on a thread
-    // switch, so an A→B switch mid-send must not inject A's bubble into B.
-    const sentApId = props.contact.ap_id;
-    const sentType = props.contact.type;
-    const notifyUserMessageSent = props.onUserMessageSent;
-    let userMessageSent = false;
-    const stillOnConversation = write.isCurrent;
-    try {
-      if (sentType === "community") {
-        const newMsg = await sendCommunityMessage(sentApId, text);
-        // Dedupe by id: a concurrent poll may have already merged this message.
-        if (stillOnConversation()) {
-          write.acknowledge(newMsg);
-        }
-      } else {
-        const { message } = await sendUserDMMessage(sentApId, text);
-        userMessageSent = true;
-        if (stillOnConversation()) {
-          write.acknowledge(message);
-        }
-      }
-    } catch (e) {
-      console.error("Failed to send message:", e);
-      // A community whose post_policy is mods/owners lets ordinary members READ
-      // + type but returns 403 with a meaningful body on send; surface it instead
-      // of a generic error so the user understands posting is restricted. Guard
-      // on the conversation too: if the user switched threads mid-send, this
-      // conversation-specific error must not surface under the new thread.
-      if (stillOnConversation()) {
-        setErrorMessage(
-          classifyWriteFailure(e) === "unconfirmed"
-            ? t("dm.sendUnconfirmed")
-            : e instanceof ApiError && e.status === 403
-              ? e.message
-              : t("dm.sendRejected"),
-        );
-        // Retain rejected/unconfirmed drafts without overwriting text typed
-        // during the request. An unconfirmed send may already be in history.
-        setInput((cur) => (cur.trim() === "" ? text : cur));
-      }
-    } finally {
-      setSending(false);
-    }
-    // Acceptance belongs to the acknowledged DM, even if its panel was closed
-    // or another conversation is now visible. Parent cleanup fences its reads.
-    // A UI refresh exception must never turn this successful send into a
-    // rejected/unconfirmed send or restore the sent draft.
-    if (userMessageSent) {
-      try {
-        notifyUserMessageSent?.();
-      } catch (e) {
-        console.error("Failed to refresh DM requests after sending:", e);
-      }
-    }
-  };
 
   const handleInputChange = (
     e: InputEvent & { currentTarget: HTMLTextAreaElement },
@@ -504,7 +439,7 @@ export function DMChatPanel(props: DMChatPanelProps) {
         <div ref={messagesEndRef!} />
       </div>
 
-      <form onSubmit={handleSend} class="p-4 border-t border-neutral-800">
+      <form onSubmit={submit} class="p-4 border-t border-neutral-800">
         <Show when={errorMessage()}>
           <div
             role="alert"
@@ -527,7 +462,7 @@ export function DMChatPanel(props: DMChatPanelProps) {
           />
           <button
             type="submit"
-            disabled={!input().trim() || sending()}
+            disabled={sendDisabled()}
             aria-label={t("dm.send")}
             class="flex min-h-11 min-w-11 md:h-[42px] md:min-h-0 md:min-w-0 items-center justify-center shrink-0 px-4 py-2 bg-accent disabled:bg-neutral-700 disabled:cursor-not-allowed text-white rounded-full font-medium transition-colors"
           >
