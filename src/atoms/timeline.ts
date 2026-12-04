@@ -1,5 +1,5 @@
 import { atom, type Getter, type Setter } from "jotai/vanilla";
-import { feedItemKey, type Post } from "../types/index.ts";
+import type { Post } from "../types/index.ts";
 import { tAtom } from "../i18n/state.ts";
 import { fetchTimeline } from "../lib/api.ts";
 import { fetchFollowingTimeline } from "../lib/following-timeline.ts";
@@ -22,14 +22,14 @@ import { observedIdentityMarkerAtom } from "./identity-scoped-state.ts";
 import {
   timelinePostsAtom,
   pendingNewPostsAtom,
-  newestSeenKeyAtom,
   MAX_TIMELINE_POSTS,
   deletedTimelinePostIdsAtom,
-  postKey,
-  bumpNewestSeen,
   reconcileHeadAcknowledgements,
   projectOptimisticFeedInteractionAtom,
   homeFeedCache,
+  stageNewTimelinePosts,
+  applyPendingTimelinePosts,
+  resetTimelineNewPosts,
   type HomeFeedTab,
 } from "./feed-cache.ts";
 import {
@@ -146,47 +146,7 @@ export const checkNewPostsAtom = atom(null, async (get, set) => {
       ...get(timelinePostsAtom),
       ...get(pendingNewPostsAtom),
     ])!;
-    if (head.length === 0) return;
-
-    // Keyed by feed-ENTRY identity (feedItemKey): a boost entry shares the
-    // boosted post's ap_id, so an ap_id set would wrongly swallow a new boost
-    // of an already-shown post (and vice versa).
-    const knownIds = new Set([
-      ...get(timelinePostsAtom).map(feedItemKey),
-      ...get(pendingNewPostsAtom).map(feedItemKey),
-    ]);
-    const watermark = get(newestSeenKeyAtom);
-    // A head post is genuinely new only if it is BOTH unseen AND strictly newer
-    // than the watermark. The watermark gate is what keeps an evicted-then-
-    // refetched head post (no longer in knownIds, but not actually new) from
-    // being re-staged as "new".
-    const fresh = head.filter(
-      (p) =>
-        !get(deletedTimelinePostIdsAtom).has(p.ap_id) &&
-        !knownIds.has(feedItemKey(p)) &&
-        (watermark === null || postKey(p) > watermark),
-    );
-    if (fresh.length === 0) return;
-
-    set(pendingNewPostsAtom, (prev) => {
-      const prevIds = new Set(prev.map(feedItemKey));
-      const merged = [
-        ...fresh.filter((p) => !prevIds.has(feedItemKey(p))),
-        ...prev,
-      ];
-      // Concurrent polls can return partially different head windows. Keep
-      // their union in server key order even if the older snapshot settles
-      // last; the first applied entry also owns the watermark advancement.
-      merged.sort((left, right) =>
-        postKey(left) > postKey(right)
-          ? -1
-          : postKey(left) < postKey(right)
-            ? 1
-            : 0,
-      );
-      // Bound the staged buffer so a busy timeline can't grow it unbounded.
-      return merged.slice(0, 100);
-    });
+    stageNewTimelinePosts(get, set, head);
   } catch (e) {
     if (!ownsBookmarkRead(get, bookmarkRead)) return;
     console.error("Failed to check for new posts:", e);
@@ -195,20 +155,7 @@ export const checkNewPostsAtom = atom(null, async (get, set) => {
   }
 });
 
-// Prepend staged posts to the visible timeline and clear the indicator.
-export const applyNewPostsAtom = atom(null, (get, set) => {
-  const pending = get(pendingNewPostsAtom);
-  if (pending.length === 0) return;
-  const current = get(timelinePostsAtom);
-  // Feed-ENTRY identity, so a staged boost is not dropped just because the
-  // boosted post is already visible (they are distinct feed entries).
-  const currentIds = new Set(current.map(feedItemKey));
-  const deduped = pending.filter((p) => !currentIds.has(feedItemKey(p)));
-  set(timelinePostsAtom, [...deduped, ...current]);
-  set(pendingNewPostsAtom, []);
-  // The applied posts are now incorporated at the head; advance the watermark.
-  bumpNewestSeen(get, set, deduped[0]);
-});
+export const applyNewPostsAtom = atom(null, applyPendingTimelinePosts);
 
 // --- Actions ---
 
@@ -348,18 +295,7 @@ async function loadHeadFeed(
     set(cursorAtom, page.nextCursor);
     set(hasMoreAtom, page.hasMore);
     set(loadedAtAtom, Date.now());
-    if (unified) {
-      // A supplemental ACK can sit behind a newer server row, so the freshest
-      // surviving key rather than ACK position is the unified head.
-      set(pendingNewPostsAtom, []);
-      set(
-        newestSeenKeyAtom,
-        get(postsAtom).reduce<string | null>((newest, post) => {
-          const key = postKey(post);
-          return newest === null || key > newest ? key : newest;
-        }, null),
-      );
-    }
+    if (unified) resetTimelineNewPosts(get, set);
   } catch (e) {
     if (!ownsFailure()) return;
     console.error(
