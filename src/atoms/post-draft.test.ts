@@ -1,22 +1,32 @@
 import { expect, test } from "bun:test";
 import { createStore } from "jotai/vanilla";
 import {
-  createPostDraftAtoms,
-  readStoredPostDraft,
+  createScopedPostDraftAtoms,
+  postDraftNamespace,
   type PostDraft,
+  type PostDraftScope,
 } from "./post-draft.ts";
 
-const CONTENT_KEY = "compose.draft.content";
-const SUMMARY_KEY = "compose.draft.summary";
-const VISIBILITY_KEY = "compose.draft.visibility";
+const scope: PostDraftScope = {
+  origin: "https://draft.example.test",
+  actorApId: "https://draft.example.test/users/alice",
+  instanceId: null,
+  hostedUserId: null,
+};
+const namespace = postDraftNamespace(scope);
+const CONTENT_KEY = `${namespace}.content`;
+const SUMMARY_KEY = `${namespace}.summary`;
+const VISIBILITY_KEY = `${namespace}.visibility`;
 const json = (value: unknown): string => JSON.stringify(value) as string;
 
 class MemoryStorage {
   readonly values = new Map<string, string>();
   writes = 0;
+  failReads = false;
   failOnWrite: number | null = null;
 
   getItem(key: string): string | null {
+    if (this.failReads) throw new Error("storage read denied");
     return this.values.get(key) ?? null;
   }
 
@@ -74,12 +84,10 @@ const defaultDraft: PostDraft = {
 function setup() {
   const storage = new MemoryStorage();
   const events = new TrackingEvents();
-  const atoms = createPostDraftAtoms(
+  const atoms = createScopedPostDraftAtoms(
+    () => scope,
     () => storage,
-    events as unknown as Pick<
-      Window,
-      "addEventListener" | "removeEventListener"
-    >,
+    events,
   );
   const store = createStore();
   return { storage, events, atoms, store };
@@ -93,7 +101,7 @@ function putDraft(storage: MemoryStorage, draft: PostDraft): void {
 
 function readDraft(
   store: ReturnType<typeof createStore>,
-  atoms: ReturnType<typeof createPostDraftAtoms>,
+  atoms: ReturnType<typeof createScopedPostDraftAtoms>,
 ): PostDraft {
   return {
     content: store.get(atoms.contentAtom),
@@ -102,20 +110,16 @@ function readDraft(
   };
 }
 
-function rawDraft(storage: MemoryStorage): PostDraft | null {
-  return readStoredPostDraft(storage);
-}
-
 test("stored draft defaults missing keys and restores a valid restricted visibility", () => {
-  const storage = new MemoryStorage();
-  expect(readStoredPostDraft(storage)).toEqual(defaultDraft);
+  const { storage, atoms, store } = setup();
+  expect(atoms.read(store.get)).toEqual(defaultDraft);
 
   putDraft(storage, {
     content: "saved text",
     summary: "content warning",
     visibility: "followers",
   });
-  expect(readStoredPostDraft(storage)).toEqual({
+  expect(atoms.read(store.get)).toEqual({
     content: "saved text",
     summary: "content warning",
     visibility: "followers",
@@ -123,9 +127,9 @@ test("stored draft defaults missing keys and restores a valid restricted visibil
 });
 
 test("malformed JSON, invalid field types, and unknown visibility refuse the whole saved draft", () => {
-  const storage = new MemoryStorage();
+  const { storage, atoms, store } = setup();
   storage.values.set(CONTENT_KEY, "not-json");
-  expect(readStoredPostDraft(storage)).toBeNull();
+  expect(atoms.read(store.get)).toBeNull();
 
   for (const [key, value] of [
     [CONTENT_KEY, json(42)],
@@ -134,17 +138,14 @@ test("malformed JSON, invalid field types, and unknown visibility refuse the who
   ] as const) {
     storage.values.clear();
     storage.values.set(key, value);
-    expect(readStoredPostDraft(storage)).toBeNull();
+    expect(atoms.read(store.get)).toBeNull();
   }
 });
 
 test("storage read failures return null instead of replacing the draft with defaults", () => {
-  const throwingStorage = {
-    getItem: () => {
-      throw new Error("storage denied");
-    },
-  };
-  expect(readStoredPostDraft(throwingStorage)).toBeNull();
+  const { storage, atoms, store } = setup();
+  storage.failReads = true;
+  expect(atoms.read(store.get)).toBeNull();
 });
 
 test("mount preserves valid saved warning and private audience beside malformed content", () => {
@@ -286,7 +287,7 @@ test("a failed field write preserves newer memory and blocks stale refresh until
   ).not.toThrow();
   const newer: PostDraft = { ...persisted, content: "new in-memory body" };
   expect(readDraft(store, atoms)).toEqual(newer);
-  expect(rawDraft(storage)).toEqual(persisted);
+  expect(atoms.read(store.get)).toEqual(persisted);
   expect(store.get(atoms.writeFailedAtom)).toBe(true);
 
   expect(store.set(atoms.refreshAtom)).toBeNull();
@@ -296,7 +297,7 @@ test("a failed field write preserves newer memory and blocks stale refresh until
     newValue: null,
   });
   expect(readDraft(store, atoms)).toEqual(newer);
-  expect(rawDraft(storage)).toEqual(persisted);
+  expect(atoms.read(store.get)).toEqual(persisted);
 
   storage.failOnWrite = null;
   putDraft(storage, newer);
@@ -333,7 +334,7 @@ test("a second clear write failure keeps the whole prior draft despite partial s
   });
   expect(store.set(atoms.refreshAtom)).toBeNull();
   expect(readDraft(store, atoms)).toEqual(prior);
-  expect(rawDraft(storage)).toEqual({
+  expect(atoms.read(store.get)).toEqual({
     content: "",
     summary: "keep warning",
     visibility: "direct",
@@ -356,11 +357,16 @@ test("a successful clear persists the existing three keys and resets the full dr
   expect(store.set(atoms.clearAtom)).toBe(true);
 
   expect(readDraft(store, atoms)).toEqual(defaultDraft);
-  expect(rawDraft(storage)).toEqual(defaultDraft);
+  expect(atoms.read(store.get)).toEqual(defaultDraft);
   expect([...storage.values.keys()].sort()).toEqual(existingKeys);
-  expect(existingKeys).toEqual(
-    [CONTENT_KEY, SUMMARY_KEY, VISIBILITY_KEY].sort(),
-  );
+  const storedNamespace = `compose.draft.v2.${encodeURIComponent(
+    '["https://draft.example.test","https://draft.example.test/users/alice",null,null]',
+  )}`;
+  expect(existingKeys).toEqual([
+    `${storedNamespace}.content`,
+    `${storedNamespace}.summary`,
+    `${storedNamespace}.visibility`,
+  ]);
   expect(
     [...storage.values.entries()].sort(([left], [right]) =>
       left.localeCompare(right),
@@ -395,7 +401,7 @@ test("save refuses to pair private in-memory text with a public stored audience"
   expect(store.get(atoms.writeFailedAtom)).toBe(true);
   expect(store.set(atoms.saveAtom)).toBe(false);
   expect(storage.writes).toBe(writesBeforeSave);
-  expect(rawDraft(storage)).toEqual(raw);
+  expect(atoms.read(store.get)).toEqual(raw);
   expect(readDraft(store, atoms)).toEqual({ ...raw, visibility: "direct" });
 });
 
@@ -414,7 +420,7 @@ test("save refuses a recovery draft whose content warning differs from storage",
 
   expect(store.set(atoms.saveAtom)).toBe(false);
   expect(storage.writes).toBe(writesBeforeSave);
-  expect(rawDraft(storage)).toEqual(raw);
+  expect(atoms.read(store.get)).toEqual(raw);
   expect(readDraft(store, atoms)).toEqual({ ...raw, summary: "new warning" });
   expect(store.get(atoms.writeFailedAtom)).toBe(true);
 });
@@ -440,7 +446,7 @@ test("save repairs only the body when stored warning and audience still match", 
   expect(storage.values.get(CONTENT_KEY)).toBe(json(retained.content));
   expect(storage.values.get(SUMMARY_KEY)).toBe(json(retained.summary));
   expect(storage.values.get(VISIBILITY_KEY)).toBe(json(retained.visibility));
-  expect(rawDraft(storage)).toEqual(retained);
+  expect(atoms.read(store.get)).toEqual(retained);
   expect(readDraft(store, atoms)).toEqual(retained);
   expect(store.get(atoms.writeFailedAtom)).toBe(false);
 });
@@ -465,26 +471,32 @@ test("mount cannot replace faulted memory with older partially valid storage", (
 });
 
 test("namespaced storage events update only their own mounted draft", () => {
-  const storage = new MemoryStorage();
-  const events = new TrackingEvents();
-  const a = createPostDraftAtoms(() => storage, events, "scope-a");
-  const b = createPostDraftAtoms(() => storage, events, "scope-b");
-  const store = createStore();
+  const { storage, events, atoms: a, store } = setup();
+  const otherScope = {
+    ...scope,
+    actorApId: "https://draft.example.test/users/bob",
+  };
+  const otherContentKey = `${postDraftNamespace(otherScope)}.content`;
+  const b = createScopedPostDraftAtoms(
+    () => otherScope,
+    () => storage,
+    events,
+  );
   const stopA = store.sub(a.contentAtom, () => {});
   const stopB = store.sub(b.contentAtom, () => {});
   try {
     store.set(a.contentAtom, "A original");
     store.set(b.contentAtom, "B original");
-    storage.values.set("scope-a.content", json("A latest"));
+    storage.values.set(CONTENT_KEY, json("A latest"));
     events.storageEvent({
-      key: "scope-a.content",
+      key: CONTENT_KEY,
       storageArea: storage as unknown as Storage,
       newValue: json("stale event"),
     });
     expect(store.get(a.contentAtom)).toBe("A latest");
     expect(store.get(b.contentAtom)).toBe("B original");
-    expect(storage.values.get("scope-b.content")).toBe(json("B original"));
-    expect(storage.values.has(CONTENT_KEY)).toBe(false);
+    expect(storage.values.get(otherContentKey)).toBe(json("B original"));
+    expect(storage.values.has("compose.draft.content")).toBe(false);
   } finally {
     stopA();
     stopB();

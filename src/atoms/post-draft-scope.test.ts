@@ -185,10 +185,10 @@ test("another API origin cannot hydrate the same actor's saved draft", async () 
 });
 
 test("legacy bytes never auto-hydrate, move or disappear and can only be explicitly exported", async () => {
-  await withDrafts(({ values, composer, mount }) => {
+  await withDrafts(({ values, auth, composer, mount }) => {
     const legacy = {
       "compose.draft.content": JSON.stringify("unassigned secret"),
-      "compose.draft.summary": JSON.stringify("unassigned warning"),
+      "compose.draft.summary": ' "unassigned warning" ',
       "compose.draft.visibility": JSON.stringify("direct"),
     };
     Object.entries(legacy).forEach(([key, value]) => values.set(key, value));
@@ -201,14 +201,31 @@ test("legacy bytes never auto-hydrate, move or disappear and can only be explici
     });
     expect([...values]).toEqual(Object.entries(legacy));
     const backup = store.set(composer.exportLegacyPostDraftAtom);
-    expect(JSON.parse(backup!).fields).toEqual(legacy);
+    expect(backup).toBe(
+      JSON.stringify(
+        { format: "yurucommu-unassigned-draft-v1", fields: legacy },
+        null,
+        2,
+      ),
+    );
     expect([...values]).toEqual(Object.entries(legacy));
     values.set("compose.draft.content", "damaged-json");
     const damaged = store.set(composer.exportLegacyPostDraftAtom);
     expect(JSON.parse(damaged!).fields["compose.draft.content"]).toBe(
       "damaged-json",
     );
+    values.delete("compose.draft.summary");
+    const partial = store.set(composer.exportLegacyPostDraftAtom);
+    expect(JSON.parse(partial!).fields).toEqual({
+      "compose.draft.content": "damaged-json",
+      "compose.draft.summary": null,
+      "compose.draft.visibility": legacy["compose.draft.visibility"],
+    });
     expect(draftOf(store, composer)).toEqual(empty);
+    const partialBytes = [...values];
+    store.set(auth.actorAtom, null);
+    expect(store.set(composer.exportLegacyPostDraftAtom)).toBeNull();
+    expect([...values]).toEqual(partialBytes);
   });
 });
 
