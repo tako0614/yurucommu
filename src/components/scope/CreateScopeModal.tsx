@@ -1,166 +1,37 @@
-import { createSignal, Show } from "solid-js";
+import { Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { useNavigate } from "@solidjs/router";
-import { useSetAtom } from "solid-jotai";
 import { useI18n } from "../../lib/i18n.tsx";
 import { useDialog } from "../../lib/useDialog.ts";
-import { createCommunity } from "../../lib/api.ts";
-import { refreshScopesAtom } from "../../atoms/scope.ts";
-import { pushToast, toastsAtom } from "../../atoms/toast.ts";
+import { createCommunityForm } from "./createCommunityForm.ts";
 
 interface CreateScopeModalProps {
   open: boolean;
   onClose: () => void;
 }
 
-// Mirrors the backend validateCommunityName contract (routes.ts): 2–32 chars,
-// [a-zA-Z0-9_], plus the RESERVED_NAMES set. We mirror it client-side only to
-// gate the submit button and give inline feedback; the backend stays the
-// authority and its error surfaces as a toast.
-const NAME_PATTERN = /^[a-zA-Z0-9_]+$/;
-// Kept in sync with RESERVED_NAMES in src/backend/routes/communities/routes.ts.
-const RESERVED_NAMES = new Set([
-  "admin",
-  "administrator",
-  "system",
-  "root",
-  "moderator",
-  "mod",
-  "community",
-  "communities",
-  "group",
-  "groups",
-  "user",
-  "users",
-  "api",
-  "ap",
-  "activitypub",
-  "webfinger",
-  "well_known",
-  "settings",
-  "config",
-  "configuration",
-  "help",
-  "support",
-  "about",
-  "terms",
-  "privacy",
-  "legal",
-  "dmca",
-  "copyright",
-  "login",
-  "logout",
-  "register",
-  "signup",
-  "signin",
-  "auth",
-  "null",
-  "undefined",
-  "true",
-  "false",
-  "test",
-  "demo",
-]);
-const isNameValid = (name: string) => {
-  const trimmed = name.trim();
-  return (
-    trimmed.length >= 2 &&
-    trimmed.length <= 32 &&
-    NAME_PATTERN.test(trimmed) &&
-    !trimmed.startsWith("_") &&
-    !trimmed.endsWith("_") &&
-    !/^\d+$/.test(trimmed) &&
-    !RESERVED_NAMES.has(trimmed.toLowerCase())
-  );
-};
-
-/**
- * First-run-friendly community composer and the first UI caller of
- * {@link createCommunity}. On success it refreshes the scope picker source and
- * selects the new community as the active home filter — the owner lands looking
- * at the room they just made (ready to seed it) rather than being dropped back
- * to a list. This is only a view filter; the individual stays the base.
- *
- * Rendered as a bottom sheet on mobile / centered card on desktop, matching the
- * shared overlay shell used by ConfirmSheet and ScopeSwitcherSheet.
- */
 export function CreateScopeModal(props: CreateScopeModalProps) {
   const { t } = useI18n();
-  const navigate = useNavigate();
-  const setToasts = useSetAtom(toastsAtom);
-  const refreshScopes = useSetAtom(refreshScopesAtom);
-
-  const [name, setName] = createSignal("");
-  const [displayName, setDisplayName] = createSignal("");
-  const [summary, setSummary] = createSignal("");
-  const [submitting, setSubmitting] = createSignal(false);
-
-  const reset = () => {
-    setName("");
-    setDisplayName("");
-    setSummary("");
-  };
-
+  const {
+    name,
+    setName,
+    displayName,
+    setDisplayName,
+    summary,
+    setSummary,
+    submitting,
+    nameInvalid,
+    isReserved,
+    canSubmit,
+    close,
+    handleSubmit,
+  } = createCommunityForm({ t, onClose: () => props.onClose() });
   let dialogRef: HTMLFormElement | undefined;
-
-  const close = () => {
-    if (submitting()) return;
-    reset();
-    props.onClose();
-  };
 
   useDialog({
     isOpen: () => props.open,
     onClose: close,
     container: () => dialogRef,
   });
-
-  const canSubmit = () => isNameValid(name()) && !submitting();
-
-  // Inline reserved-name feedback so the owner sees it before submit rather than
-  // as a raw backend toast.
-  const isReserved = () => {
-    const trimmed = name().trim().toLowerCase();
-    return trimmed.length > 0 && RESERVED_NAMES.has(trimmed);
-  };
-
-  const handleSubmit = async (e: Event) => {
-    e.preventDefault();
-    if (!canSubmit()) return;
-    setSubmitting(true);
-    try {
-      const community = await createCommunity({
-        name: name().trim(),
-        display_name: displayName().trim() || undefined,
-        summary: summary().trim() || undefined,
-      });
-      // Surface the new community as a selectable filter pill, then take the
-      // owner to the community's OWN surface (/groups/:name) — not by hijacking
-      // the global home filter, which would silently narrow their unified home.
-      await refreshScopes();
-      pushToast(
-        setToasts,
-        t("scope.created").replace(
-          "{name}",
-          community.display_name || community.name,
-        ),
-        { kind: "success" },
-      );
-      reset();
-      props.onClose();
-      navigate(`/groups/${encodeURIComponent(community.name)}`);
-    } catch (err) {
-      console.error("Failed to create community:", err);
-      // Strip a leading HTTP status prefix (e.g. "400: ...") so the toast shows
-      // the human-readable backend reason, not the raw status line.
-      const raw = err instanceof Error && err.message ? err.message : "";
-      const message =
-        raw.replace(/^\s*\d{3}:\s*/, "").trim() || t("scope.createFailed");
-      pushToast(setToasts, message, { kind: "error" });
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <Show when={props.open}>
@@ -237,9 +108,7 @@ export function CreateScopeModal(props: CreateScopeModalProps) {
                     spellcheck={false}
                     disabled={submitting()}
                     aria-describedby="create-scope-name-hint"
-                    aria-invalid={
-                      name().trim().length > 0 && !isNameValid(name())
-                    }
+                    aria-invalid={nameInvalid()}
                     class="w-full rounded-lg border border-neutral-800 bg-neutral-950 py-2 pr-3 pl-7 text-sm text-white outline-none placeholder-neutral-500 focus:border-[var(--accent)] disabled:opacity-50"
                   />
                 </div>
@@ -249,9 +118,7 @@ export function CreateScopeModal(props: CreateScopeModalProps) {
                     <p
                       id="create-scope-name-hint"
                       class={`mt-1 text-xs ${
-                        name().trim().length > 0 && !isNameValid(name())
-                          ? "text-amber-400"
-                          : "text-neutral-500"
+                        nameInvalid() ? "text-amber-400" : "text-neutral-500"
                       }`}
                     >
                       {t("scope.createNameHint")}
