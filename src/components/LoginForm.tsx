@@ -1,12 +1,6 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { JSX } from "solid-js";
-import { apiFetch } from "../lib/api.ts";
-import {
-  claimTakosumiOidcAutoStart,
-  shouldAutoStartTakosumiOidc,
-  type AuthConfig,
-  type OAuthProvider,
-} from "../lib/auth-config.ts";
+import { createLoginMethodDiscovery } from "./createLoginMethodDiscovery.ts";
 import { useI18n } from "../lib/i18n.tsx";
 
 interface LoginFormProps {
@@ -62,32 +56,14 @@ export function LoginForm(props: LoginFormProps) {
   const { t } = useI18n();
   const [password, setPassword] = createSignal("");
   const [submitting, setSubmitting] = createSignal(false);
-  const [authConfig, setAuthConfig] = createSignal<AuthConfig | null>(null);
-  const [loading, setLoading] = createSignal(true);
-  const [authConfigError, setAuthConfigError] = createSignal(false);
-
-  const loadAuthConfig = async () => {
-    setLoading(true);
-    setAuthConfigError(false);
-    try {
-      const res = await apiFetch("/api/auth/providers");
-      if (!res.ok) {
-        throw new Error(`Failed to load auth providers: ${res.status}`);
-      }
-      const data = (await res.json()) as AuthConfig;
-      if (shouldAutoStartTakosumiOidc(data) && claimTakosumiOidcAutoStart()) {
-        window.location.assign("/api/auth/login/takos");
-        return;
-      }
-      setAuthConfig(data);
-    } catch (err) {
-      console.error("Failed to load auth providers:", err);
-      setAuthConfig(null);
-      setAuthConfigError(true);
-    }
-    setLoading(false);
-  };
-  onMount(() => void loadAuthConfig());
+  const {
+    loading,
+    authConfigError,
+    loadAuthConfig,
+    hasOAuth,
+    hasPassword,
+    oauthProviders,
+  } = createLoginMethodDiscovery();
 
   const handleSubmit = async (e: SubmitEvent) => {
     e.preventDefault();
@@ -97,12 +73,6 @@ export function LoginForm(props: LoginFormProps) {
     await props.onLogin(password());
     setSubmitting(false);
   };
-
-  const hasOAuth = () => {
-    const config = authConfig();
-    return config && config.providers.length > 0;
-  };
-  const hasPassword = () => authConfig()?.password_enabled;
 
   return (
     <Show
@@ -146,7 +116,7 @@ export function LoginForm(props: LoginFormProps) {
               {/* OAuth Providers */}
               <Show when={hasOAuth()}>
                 <div class="space-y-3">
-                  <For each={authConfig()!.providers}>
+                  <For each={oauthProviders()}>
                     {(provider) => (
                       <a
                         href={`/api/auth/login/${provider.id}`}
