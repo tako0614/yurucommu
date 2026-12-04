@@ -1,17 +1,10 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Notification } from "../types/index.ts";
 import type { Translate } from "../lib/i18n.tsx";
-import {
-  acceptFollowRequest,
-  archiveAllNotifications,
-  archiveNotifications,
-  fetchNotifications,
-  markNotificationsRead,
-  rejectFollowRequest,
-  unarchiveNotifications,
-} from "../lib/api.ts";
+import { fetchNotifications, markNotificationsRead } from "../lib/api.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
 import { createNotificationListWindow } from "./notification-list-window.ts";
+import { createNotificationMutations } from "./createNotificationMutations.ts";
 
 export type NotificationFilter =
   "all" | "follow" | "like" | "announce" | "mention" | "reply";
@@ -77,15 +70,6 @@ export function useNotificationList(options: UseNotificationListOptions) {
   const [hasMoreOlder, setHasMoreOlder] = createSignal(false);
   const [nextCursor, setNextCursor] = createSignal<string | null>(null);
   const [loadingOlder, setLoadingOlder] = createSignal(false);
-  const [pendingAction, setPendingAction] = createSignal<
-    Record<string, boolean>
-  >({});
-  const [archivingAll, setArchivingAll] = createSignal(false);
-  const [archiving, setArchiving] = createSignal<Record<string, boolean>>({});
-  const notificationMutationPending = () =>
-    archivingAll() ||
-    Object.values(archiving()).some(Boolean) ||
-    Object.values(pendingAction()).some(Boolean);
   let listVersion = 0;
   let listScope: (() => boolean) | null = null;
 
@@ -100,114 +84,30 @@ export function useNotificationList(options: UseNotificationListOptions) {
     return listScope?.() && current() ? current : null;
   };
 
-  const handleArchiveToggle = async (notification: Notification) => {
-    const current = captureMutation();
-    if (
-      !current ||
-      archivingAll() ||
-      archiving()[notification.id] ||
-      pendingAction()[notification.id]
-    )
-      return;
-    const wasArchived = viewArchived();
-    listVersion++;
-    setArchiving((prev) => ({ ...prev, [notification.id]: true }));
-    listWindow.remove(notification);
-
-    try {
-      if (wasArchived) {
-        await unarchiveNotifications([notification.id]);
-      } else {
-        await archiveNotifications([notification.id]);
-      }
-      if (!current()) return;
-      // Archiving an unread item lowers the count.
-      void options.refreshUnread();
-      // An older page may have re-added the row while the write was pending.
-      listWindow.remove(notification);
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to (un)archive notification:", e);
-      options.onError(
-        options.t(
-          wasArchived
-            ? "notifications.unarchiveFailed"
-            : "notifications.archiveFailed",
-        ),
-      );
-      retryLoad();
-    } finally {
-      if (!current()) return;
-      setArchiving((prev) => {
-        const next = { ...prev };
-        delete next[notification.id];
-        return next;
-      });
-    }
-  };
-
   // The bulk endpoint archives every type, including rows hidden by a filter.
   const archiveAllAvailable = () =>
     !viewArchived() && filter() === "all" && notifications().length > 0;
 
-  const handleArchiveAll = async () => {
-    const current = captureMutation();
-    if (!current || notificationMutationPending() || !archiveAllAvailable())
-      return;
-    listVersion++;
-    setArchivingAll(true);
-
-    try {
-      await archiveAllNotifications();
-      if (!current()) return;
-      void options.refreshUnread();
-      listWindow.clear();
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to archive all notifications:", e);
-      options.onError(options.t("notifications.archiveAllFailed"));
-      retryLoad();
-    } finally {
-      if (current()) setArchivingAll(false);
-    }
-  };
-
-  const handleFollowRequest = async (
-    notification: Notification,
-    action: "accept" | "reject",
-  ) => {
-    const current = captureMutation();
-    if (
-      !current ||
-      viewArchived() ||
-      pendingAction()[notification.id] ||
-      archivingAll() ||
-      archiving()[notification.id]
-    )
-      return;
-    listVersion++;
-    setPendingAction((prev) => ({ ...prev, [notification.id]: true }));
-
-    try {
-      if (action === "accept") {
-        await acceptFollowRequest(notification.actor.ap_id);
-      } else {
-        await rejectFollowRequest(notification.actor.ap_id);
-      }
-      if (!current()) return;
+  const retryLoad = () => setReloadKey((key) => key + 1);
+  const {
+    pendingAction,
+    archiving,
+    notificationMutationPending,
+    handleArchiveToggle,
+    handleArchiveAll,
+    handleFollowRequest,
+    resetMutations,
+  } = createNotificationMutations({
+    captureMutation,
+    invalidateListReads: () => {
       listVersion++;
-      listWindow.remove(notification);
-      void options.refreshUnread();
-    } catch (e) {
-      if (!current()) return;
-      console.error("Failed to handle follow request:", e);
-      options.onError(options.t("common.error"));
-    } finally {
-      if (current()) {
-        setPendingAction((prev) => ({ ...prev, [notification.id]: false }));
-      }
-    }
-  };
+    },
+    viewArchived,
+    archiveAllAvailable,
+    listWindow,
+    retryLoad,
+    effects: options,
+  });
 
   createEffect(() => {
     const currentFilter = filter();
@@ -217,9 +117,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
 
     if (listScope && !listScope()) {
       scopeGeneration++;
-      setPendingAction({});
-      setArchiving({});
-      setArchivingAll(false);
+      resetMutations();
     }
     olderRequest++;
     setLoadingOlder(false);
@@ -278,8 +176,6 @@ export function useNotificationList(options: UseNotificationListOptions) {
       listVersion++;
     });
   });
-
-  const retryLoad = () => setReloadKey((key) => key + 1);
 
   const loadOlder = async () => {
     const current = captureCurrent();
