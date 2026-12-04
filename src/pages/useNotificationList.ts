@@ -11,6 +11,7 @@ import {
   unarchiveNotifications,
 } from "../lib/api.ts";
 import { captureConnectionEndpoints } from "../lib/connection-endpoints.ts";
+import { createNotificationListWindow } from "./notification-list-window.ts";
 
 export type NotificationFilter =
   "all" | "follow" | "like" | "announce" | "mention" | "reply";
@@ -31,17 +32,6 @@ type UseNotificationListOptions = {
   readNotifications?: typeof fetchNotifications;
   markRead?: typeof markNotificationsRead;
 };
-
-function mergeNotificationsById(
-  prev: Notification[],
-  next: Notification[],
-): Notification[] {
-  const prevById = new Map(prev.map((n) => [n.id, n]));
-  return next.map((n) => {
-    const old = prevById.get(n.id);
-    return old && JSON.stringify(old) === JSON.stringify(n) ? old : n;
-  });
-}
 
 export function useNotificationList(options: UseNotificationListOptions) {
   const { actor, authEpoch, hostedUser, logoutBusy, instance } = options.auth;
@@ -99,14 +89,11 @@ export function useNotificationList(options: UseNotificationListOptions) {
   let listVersion = 0;
   let listScope: (() => boolean) | null = null;
 
-  const clearList = () => {
-    setNotifications([]);
-    setHasMoreOlder(false);
-    setNextCursor(null);
-  };
-
-  const removeNotification = (notification: Notification) =>
-    setNotifications((prev) => prev.filter((n) => n.id !== notification.id));
+  const listWindow = createNotificationListWindow({
+    setNotifications,
+    setHasMoreOlder,
+    setNextCursor,
+  });
 
   const captureMutation = () => {
     const current = captureCurrent();
@@ -125,7 +112,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
     const wasArchived = viewArchived();
     listVersion++;
     setArchiving((prev) => ({ ...prev, [notification.id]: true }));
-    removeNotification(notification);
+    listWindow.remove(notification);
 
     try {
       if (wasArchived) {
@@ -137,7 +124,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       // Archiving an unread item lowers the count.
       void options.refreshUnread();
       // An older page may have re-added the row while the write was pending.
-      removeNotification(notification);
+      listWindow.remove(notification);
     } catch (e) {
       if (!current()) return;
       console.error("Failed to (un)archive notification:", e);
@@ -174,7 +161,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       await archiveAllNotifications();
       if (!current()) return;
       void options.refreshUnread();
-      clearList();
+      listWindow.clear();
     } catch (e) {
       if (!current()) return;
       console.error("Failed to archive all notifications:", e);
@@ -209,7 +196,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
       }
       if (!current()) return;
       listVersion++;
-      removeNotification(notification);
+      listWindow.remove(notification);
       void options.refreshUnread();
     } catch (e) {
       if (!current()) return;
@@ -236,7 +223,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
     }
     olderRequest++;
     setLoadingOlder(false);
-    clearList();
+    listWindow.clear();
     setLoadError(null);
     setLoading(true);
 
@@ -260,9 +247,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
           archived,
         });
         if (cancelled || !current()) return;
-        setNotifications(data);
-        setHasMoreOlder(hasMore);
-        setNextCursor(pageCursor);
+        listWindow.replacePage(data, hasMore, pageCursor);
 
         const unread = archived ? [] : data.filter((n) => !n.read);
         if (unread.length > 0) {
@@ -270,9 +255,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
             if (cancelled || !current()) return;
             await markRead(unread.map((n) => n.id));
             if (!cancelled && current()) {
-              setNotifications((prev) =>
-                prev.map((n) => (n.read ? n : { ...n, read: true })),
-              );
+              listWindow.applyReadReceipt();
               void options.refreshUnread();
             }
           } catch (markErr) {
@@ -328,13 +311,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
         reloadKey() !== key
       )
         return;
-      setNotifications((prev) => {
-        const ids = new Set(prev.map((n) => n.id));
-        const fresh = older.filter((n) => !ids.has(n.id));
-        return fresh.length > 0 ? [...prev, ...fresh] : prev;
-      });
-      setHasMoreOlder(hasMore);
-      setNextCursor(pageCursor);
+      listWindow.appendOlderPage(older, hasMore, pageCursor);
 
       const unread = archived ? [] : older.filter((n) => !n.read);
       if (unread.length > 0) {
@@ -350,11 +327,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
             reloadKey() === key
           ) {
             const marked = new Set(ids);
-            setNotifications((prev) =>
-              prev.map((n) =>
-                !n.read && marked.has(n.id) ? { ...n, read: true } : n,
-              ),
-            );
+            listWindow.applyReadReceipt(marked);
             void options.refreshUnread();
           }
         } catch (markErr) {
@@ -400,20 +373,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
         listVersion !== version
       )
         return;
-      setNotifications((prev) => {
-        const merged = mergeNotificationsById(prev, data);
-        const newIds = new Set(merged.map((n) => n.id));
-        const boundary = data[data.length - 1];
-        const older = boundary
-          ? prev.filter(
-              (n) =>
-                !newIds.has(n.id) &&
-                (n.created_at < boundary.created_at ||
-                  (n.created_at === boundary.created_at && n.id < boundary.id)),
-            )
-          : [];
-        return older.length > 0 ? [...merged, ...older] : merged;
-      });
+      listWindow.mergeHead(data);
 
       const unread = archived ? [] : data.filter((n) => !n.read);
       if (unread.length > 0) {
@@ -427,11 +387,7 @@ export function useNotificationList(options: UseNotificationListOptions) {
             listVersion === version
           ) {
             const marked = new Set(unread.map((n) => n.id));
-            setNotifications((prev) =>
-              prev.map((n) =>
-                n.read || !marked.has(n.id) ? n : { ...n, read: true },
-              ),
-            );
+            listWindow.applyReadReceipt(marked);
             void options.refreshUnread();
           }
         } catch (markErr) {
