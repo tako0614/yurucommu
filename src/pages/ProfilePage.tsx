@@ -11,7 +11,7 @@ import {
 import { useLocation, useParams } from "@solidjs/router";
 import { decodeApIdParam } from "../lib/routeApId.ts";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { Actor, Post } from "../types/index.ts";
+import { Post } from "../types/index.ts";
 import {
   blockUser,
   follow,
