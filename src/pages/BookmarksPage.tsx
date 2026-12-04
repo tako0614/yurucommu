@@ -1,11 +1,9 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { A } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { Post } from "../types/index.ts";
-import { useAtom, useAtomValue, useSetAtom } from "solid-jotai";
+import { useAtomValue } from "solid-jotai";
 import { actorAtom } from "../atoms/auth.ts";
-import { createBookmarksState } from "../atoms/bookmarks.ts";
-import { togglePostListLikeAtom, unbookmarkPostAtom } from "../atoms/posts.ts";
+import { createBookmarksPageState } from "./createBookmarksPageState.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { UserAvatar } from "../components/UserAvatar.tsx";
@@ -32,65 +30,22 @@ export function BookmarksPage() {
   const { t } = useI18n();
   useDocumentTitle(() => t("bookmarks.title"));
   const lightbox = useMediaLightbox();
-  const bookmarks = createBookmarksState();
-  const [posts, setPosts] = useAtom(bookmarks.posts);
-  const loading = useAtomValue(bookmarks.loading);
-  const hasMore = useAtomValue(bookmarks.hasMore);
-  const loadingMore = useAtomValue(bookmarks.loadingMore);
-  const loadError = useAtomValue(bookmarks.loadError);
-  const [error, setError] = useAtom(bookmarks.error);
-  const loadBookmarks = useSetAtom(bookmarks.load);
-  const loadMore = useSetAtom(bookmarks.loadMore);
-  const disposeBookmarks = useSetAtom(bookmarks.dispose);
-  const togglePostListLike = useSetAtom(togglePostListLikeAtom);
-  const unbookmarkPost = useSetAtom(unbookmarkPostAtom);
-  let disposed = false;
-  onCleanup(() => {
-    disposed = true;
-    disposeBookmarks();
-  });
-  const clearError = () => setError(null);
-
-  onMount(() => {
-    loadBookmarks();
-  });
-
-  const handleLike = async (post: Post) => {
-    try {
-      await togglePostListLike(post, setPosts);
-    } catch (e) {
-      console.error("Failed to toggle like:", e);
-      setError(t("common.error"));
-    }
-  };
-
-  // Unbookmark is staged behind the shared ConfirmSheet: it removes the row
-  // instantly and there is no undo affordance (the toast system has no action
-  // button), so a mis-tap would silently lose the bookmark.
-  const [pendingUnbookmark, setPendingUnbookmark] = createSignal<string | null>(
-    null,
-  );
-
-  // Guard against a double-tap firing two DELETEs for the same post.
-  const unbookmarkInFlight = new Set<string>();
-  const handleUnbookmark = async (postApId: string) => {
-    if (unbookmarkInFlight.has(postApId)) return;
-    const actorApId = currentActor()?.ap_id;
-    if (!actorApId) return;
-    unbookmarkInFlight.add(postApId);
-    try {
-      const confirmed = await unbookmarkPost(postApId);
-      if (!disposed && confirmed) {
-        setPosts((prev) => prev.filter((p) => p.ap_id !== postApId));
-      }
-    } catch (e) {
-      if (disposed || currentActor()?.ap_id !== actorApId) return;
-      console.error("Failed to unbookmark:", e);
-      setError(t("common.error"));
-    } finally {
-      unbookmarkInFlight.delete(postApId);
-    }
-  };
+  const {
+    posts,
+    loading,
+    hasMore,
+    loadingMore,
+    loadError,
+    error,
+    clearError,
+    loadBookmarks,
+    loadMore,
+    handleLike,
+    unbookmarkOpen,
+    stageUnbookmark,
+    confirmUnbookmark,
+    cancelUnbookmark,
+  } = createBookmarksPageState(() => currentActor()?.ap_id, t);
 
   return (
     <div class="flex flex-col h-full">
@@ -197,7 +152,7 @@ export function BookmarksPage() {
                             </Show>
                           </button>
                           <button
-                            onClick={() => setPendingUnbookmark(post.ap_id)}
+                            onClick={() => stageUnbookmark(post.ap_id)}
                             aria-label={t("bookmarks.remove")}
                             class="-my-2.5 -mx-1.5 flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2.5 py-2.5 md:-m-2 md:min-h-0 md:min-w-0 md:gap-2 md:p-2 text-accent transition-colors"
                             title={t("bookmarks.remove")}
@@ -234,17 +189,13 @@ export function BookmarksPage() {
         />
       </Show>
       <ConfirmSheet
-        open={pendingUnbookmark() !== null}
+        open={unbookmarkOpen()}
         title={t("confirm.removeBookmarkTitle")}
         body={t("confirm.removeBookmarkBody")}
         confirmLabel={t("bookmarks.remove")}
         destructive
-        onConfirm={() => {
-          const apId = pendingUnbookmark();
-          setPendingUnbookmark(null);
-          if (apId) void handleUnbookmark(apId);
-        }}
-        onCancel={() => setPendingUnbookmark(null)}
+        onConfirm={confirmUnbookmark}
+        onCancel={cancelUnbookmark}
       />
     </div>
   );
