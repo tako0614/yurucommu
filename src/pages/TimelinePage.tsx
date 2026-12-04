@@ -29,7 +29,6 @@ import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { FirstFeedEmptyState } from "../components/FirstFeedEmptyState.tsx";
 import { TimelinePostItem } from "../components/timeline/TimelinePostItem.tsx";
 import { FilteredPost } from "../components/timeline/FilteredPost.tsx";
-import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
 import { ReportSheet } from "../components/ReportSheet.tsx";
 import { PostSkeleton } from "../components/timeline/PostSkeleton.tsx";
 import { PluginSlot } from "../components/PluginSlot.tsx";
@@ -145,18 +144,7 @@ export function TimelinePage() {
         </Suspense>
       </Show>
 
-      {/* Edit-post modal. Keyed so re-opening on a different post re-mounts the
-          modal and re-initialises its content/CW signals from that post. */}
-      <Show when={state.editingPost()} keyed>
-        {(post) => (
-          <EditPostModal
-            post={post}
-            saving={state.savingEdit()}
-            onClose={() => state.setEditingPost(null)}
-            onSave={state.handleSaveEdit}
-          />
-        )}
-      </Show>
+      <state.EditDialog />
 
       <ReportSheet
         open={state.reportingPost() !== null}
@@ -325,7 +313,7 @@ export function TimelinePage() {
                         onDelete={state.handleDelete}
                         onMute={state.handleMute}
                         onBlock={state.handleBlock}
-                        onEdit={state.handleEdit}
+                        onEdit={state.openEdit}
                         onReport={state.handleReport}
                       />
                     </FilteredPost>

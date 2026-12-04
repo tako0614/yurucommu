@@ -35,7 +35,7 @@ import {
   type HomeFeedTab,
 } from "../atoms/feed-cache.ts";
 import { blockUser, muteUser, reportContent } from "../lib/api.ts";
-import { usePostEditor } from "../components/timeline/usePostEditor.ts";
+import { usePostEditor } from "../components/post-edit/usePostEditor.tsx";
 import type { ActorStories, Post } from "../types/index.ts";
 
 export function useTimelineState() {
@@ -309,9 +309,7 @@ export function useTimelineState() {
     }
   };
 
-  const { editingPost, setEditingPost, savingEdit, handleSaveEdit } =
-    usePostEditor((key) => t()(key), setToasts);
-  const handleEdit = (post: Post) => setEditingPost(post);
+  const { openEdit, EditDialog } = usePostEditor((key) => t()(key), setToasts);
 
   const handleMute = async (post: Post) => {
     try {
@@ -408,10 +406,7 @@ export function useTimelineState() {
     reportBusy,
     submitReport,
     cancelReport,
-    editingPost,
-    setEditingPost,
-    savingEdit,
-    handleEdit,
-    handleSaveEdit,
+    openEdit,
+    EditDialog,
   };
 }

@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { useSetAtom, useStore } from "solid-jotai";
 import {
   actorAtom,
@@ -18,6 +18,7 @@ import {
   type PostEditResult,
 } from "../../lib/post-edit-projection.ts";
 import type { Post } from "../../types/index.ts";
+import { EditPostModal } from "./EditPostModal.tsx";
 
 export function usePostEditor(
   t: Translate,
@@ -67,5 +68,19 @@ export function usePostEditor(
     }
   };
 
-  return { editingPost, setEditingPost, savingEdit, handleSaveEdit };
+  const openEdit = (post: Post) => setEditingPost(post);
+  const EditDialog = () => (
+    <Show when={editingPost()} keyed>
+      {(target) => (
+        <EditPostModal
+          post={target}
+          saving={savingEdit()}
+          onClose={() => setEditingPost(null)}
+          onSave={handleSaveEdit}
+        />
+      )}
+    </Show>
+  );
+
+  return { openEdit, EditDialog };
 }
