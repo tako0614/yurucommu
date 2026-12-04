@@ -1,12 +1,8 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { A, useNavigate, useSearchParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { Actor } from "../types/index.ts";
-import {
-  appendFollowListPage,
-  fetchFollowListPage,
-  type FollowListDirection,
-} from "./follow-list-page.ts";
+import { createFriendsListReadWindow } from "./createFriendsListReadWindow.ts";
+import type { FollowListDirection } from "./follow-list-page.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -71,28 +67,29 @@ export function FriendsListPage() {
   const actor = useRequiredActor();
   const { t } = useI18n();
   useDocumentTitle(() => t("friends.title"));
-  const [error, setError] = createSignal<string | null>(null);
-  const clearError = () => setError(null);
-  // Distinct from the dismissible `error` banner: a FATAL load failure that
-  // should replace the (otherwise misleading "0 / not following") list with a
-  // retry affordance instead of rendering as an empty state.
-  const [loadError, setLoadError] = createSignal<string | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialTab: FollowListDirection =
     searchParams.tab === "followers" ? "followers" : "following";
   const [activeTab, setActiveTab] =
     createSignal<FollowListDirection>(initialTab);
-  const [following, setFollowing] = createSignal<Actor[]>([]);
-  const [followers, setFollowers] = createSignal<Actor[]>([]);
-  const [followingHasMore, setFollowingHasMore] = createSignal(false);
-  const [followersHasMore, setFollowersHasMore] = createSignal(false);
-  // True follow totals from the API (the list itself is paginated, so the loaded
-  // array length understates the count until every page is fetched).
-  const [followingTotal, setFollowingTotal] = createSignal(0);
-  const [followersTotal, setFollowersTotal] = createSignal(0);
-  const [loadingMore, setLoadingMore] = createSignal(false);
-  const [loading, setLoading] = createSignal(true);
+  const {
+    error,
+    clearError,
+    loadError,
+    hasBlockingLoadError,
+    loadFriends,
+    loadMore,
+    loading,
+    loadingMore,
+    activeHasMore,
+    activeRows,
+    total,
+  } = createFriendsListReadWindow({
+    actorId: () => actor.ap_id,
+    activeTab,
+    loadFailedMessage: () => t("common.loadFailed"),
+  });
   const [searchQuery, setSearchQuery] = createSignal("");
   let searchInputRef: HTMLInputElement | undefined;
 
@@ -101,66 +98,13 @@ export function FriendsListPage() {
     loadFriends();
   });
 
-  const loadFriends = async () => {
-    // Only show loading if no cached data
-    if (following().length === 0 && followers().length === 0) setLoading(true);
-    setLoadError(null);
-    try {
-      const [followingData, followersData] = await Promise.all([
-        fetchFollowListPage("following", actor.ap_id, 0),
-        fetchFollowListPage("followers", actor.ap_id, 0),
-      ]);
-      setFollowing(followingData.actors);
-      setFollowers(followersData.actors);
-      setFollowingHasMore(followingData.hasMore);
-      setFollowersHasMore(followersData.hasMore);
-      setFollowingTotal(followingData.total);
-      setFollowersTotal(followersData.total);
-    } catch (e) {
-      console.error("Failed to load friends:", e);
-      setLoadError(t("common.loadFailed"));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const activeHasMore = () =>
-    activeTab() === "following" ? followingHasMore() : followersHasMore();
-
-  // Append the next page of the active tab (offset = current length), deduping
-  // by ap_id so a concurrent change at the page boundary can't double-insert.
-  const loadMore = async () => {
-    if (loadingMore() || !activeHasMore()) return;
-    const tab = activeTab();
-    setLoadingMore(true);
-    try {
-      const offset = (tab === "following" ? following() : followers()).length;
-      const page = await fetchFollowListPage(tab, actor.ap_id, offset);
-      const append = (prev: Actor[]) => appendFollowListPage(prev, page);
-      if (tab === "following") {
-        setFollowing(append);
-        setFollowingHasMore(page.hasMore);
-      } else {
-        setFollowers(append);
-        setFollowersHasMore(page.hasMore);
-      }
-    } catch (e) {
-      console.error("Failed to load more friends:", e);
-      setError(t("common.loadFailed"));
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
   const handleStartDM = (friendApId: string) => {
     navigate(`/dm?c=${encodeURIComponent(friendApId)}`);
   };
 
-  const currentList = () =>
-    activeTab() === "following" ? following() : followers();
   const filteredList = () => {
     const query = searchQuery();
-    const list = currentList();
+    const list = activeRows();
     return query
       ? list.filter(
           (f) =>
@@ -214,7 +158,7 @@ export function FriendsListPage() {
                 : "text-neutral-500 hover:bg-neutral-800/50"
             }`}
           >
-            {t("profile.following")} ({followingTotal()})
+            {t("profile.following")} ({total("following")})
             <Show when={activeTab() === "following"}>
               <div class="absolute bottom-0 left-1/2 -translate-x-1/2 w-16 h-1 bg-accent rounded-full" />
             </Show>
@@ -230,7 +174,7 @@ export function FriendsListPage() {
                 : "text-neutral-500 hover:bg-neutral-800/50"
             }`}
           >
-            {t("profile.followers")} ({followersTotal()})
+            {t("profile.followers")} ({total("followers")})
             <Show when={activeTab() === "followers"}>
               <div class="absolute bottom-0 left-1/2 -translate-x-1/2 w-16 h-1 bg-accent rounded-full" />
             </Show>
@@ -291,13 +235,7 @@ export function FriendsListPage() {
       {/* List */}
       <div class="flex-1 overflow-y-auto">
         <Show
-          when={
-            !(
-              loadError() &&
-              following().length === 0 &&
-              followers().length === 0
-            )
-          }
+          when={!hasBlockingLoadError()}
           fallback={
             <InlineErrorRetry
               message={loadError()!}
