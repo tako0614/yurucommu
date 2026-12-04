@@ -31,18 +31,11 @@ import {
   ShieldIcon,
 } from "../components/settings/SettingsIcons.tsx";
 import {
-  disableBrowserNotificationPush,
   deleteAccount,
-  enableBrowserNotificationPush,
-  getBrowserNotificationPushState,
-  refreshBrowserNotificationPush,
-  type BrowserNotificationPushConfig,
   type BrowserNotificationPushState,
 } from "../lib/api.ts";
-import {
-  clearYurucommuBrowserPushBeforeSignOut,
-  resolveYurucommuBrowserPushConfig,
-} from "../lib/browser-push.ts";
+import { clearYurucommuBrowserPushBeforeSignOut } from "../lib/browser-push.ts";
+import { createBrowserPushSettings } from "./createBrowserPushSettings.ts";
 
 export function SettingsPage() {
   const actor = useRequiredActor();
@@ -95,13 +88,24 @@ export function SettingsPage() {
   // True while the irreversible delete request is in flight, to show progress
   // and prevent a double-submit.
   const [deletingAccount, setDeletingAccount] = createSignal(false);
-  const [pushConfig, setPushConfig] =
-    createSignal<BrowserNotificationPushConfig | null>(null);
-  const [pushState, setPushState] =
-    createSignal<BrowserNotificationPushState>("unconfigured");
-  const [pushBusy, setPushBusy] = createSignal(false);
-  const [pushConfigResolved, setPushConfigResolved] = createSignal(false);
-  const [pushRegistrationError, setPushRegistrationError] = createSignal(false);
+  const {
+    pushState,
+    pushBusy,
+    pushConfigResolved,
+    pushRegistrationError,
+    initializePush,
+    handleTogglePush,
+  } = createBrowserPushSettings({
+    onChanged: (next) =>
+      pushToast(
+        setToasts,
+        t(
+          next === "enabled" ? "settings.pushEnabled" : "settings.pushDisabled",
+        ),
+      ),
+    onFailed: () =>
+      pushToast(setToasts, t("settings.pushFailed"), { kind: "error" }),
+  });
 
   // Account switching — share the same atoms as the AppMenu switcher so the
   // list and current selection never go stale across the two surfaces.
@@ -150,53 +154,8 @@ export function SettingsPage() {
 
   onMount(() => {
     setActiveSection("main");
-    void (async () => {
-      try {
-        const config = await resolveYurucommuBrowserPushConfig();
-        setPushConfig(config);
-        let state = await getBrowserNotificationPushState(config);
-        if (config && state === "enabled") {
-          state = await refreshBrowserNotificationPush(config);
-        }
-        setPushState(state);
-      } catch {
-        setPushRegistrationError(true);
-        setPushState("disabled");
-      } finally {
-        setPushConfigResolved(true);
-      }
-    })();
+    void initializePush();
   });
-
-  const handleTogglePush = async () => {
-    const config = pushConfig();
-    if (!config || pushBusy()) return;
-    setPushBusy(true);
-    setPushRegistrationError(false);
-    try {
-      const next =
-        pushState() === "enabled"
-          ? await disableBrowserNotificationPush(config)
-          : (await enableBrowserNotificationPush(config)).state;
-      setPushState(next);
-      if (next === "enabled" || next === "disabled") {
-        pushToast(
-          setToasts,
-          t(
-            next === "enabled"
-              ? "settings.pushEnabled"
-              : "settings.pushDisabled",
-          ),
-        );
-      }
-    } catch (e) {
-      console.error("Failed to update browser push:", e);
-      setPushRegistrationError(true);
-      pushToast(setToasts, t("settings.pushFailed"), { kind: "error" });
-    } finally {
-      setPushBusy(false);
-    }
-  };
 
   // Track the section only so updates to the lists do not trigger another read.
   createEffect(
