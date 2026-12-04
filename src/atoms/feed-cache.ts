@@ -10,7 +10,9 @@ import {
   preserveNewerPostEdit,
   type PostEditResult,
 } from "../lib/post-edit-projection.ts";
+import type { TimelinePage } from "../lib/api.ts";
 import { feedItemKey, type Post, type PostWithRepost } from "../types/index.ts";
+import { reconcileBookmarkRead, type BookmarkRead } from "./bookmark-reads.ts";
 import type { PostVisibility } from "./post-draft.ts";
 import { identityScopedAtom } from "./identity-scoped-state.ts";
 import { scopeQueryAtom } from "./scope.ts";
@@ -326,7 +328,7 @@ export function applyPendingTimelinePosts(get: Getter, set: Setter): void {
 
 // Reset the staged buffer after a full home load. A supplemental ACK can sit
 // behind a fresher server row, so find the newest surviving key.
-export function resetTimelineNewPosts(get: Getter, set: Setter): void {
+function resetTimelineNewPosts(get: Getter, set: Setter): void {
   set(pendingNewPostsAtom, []);
   set(
     newestSeenKeyAtom,
@@ -434,7 +436,7 @@ function acknowledgeFeedPost(
   });
 }
 
-export function reconcileHeadAcknowledgements(
+function reconcileHeadAcknowledgements(
   server: Post[],
   current: Post[],
   window: HeadWindow,
@@ -472,6 +474,32 @@ export function reconcileHeadAcknowledgements(
     merged.splice(position < 0 ? merged.length : position, 0, post);
   }
   return merged.slice(0, MAX_TIMELINE_POSTS);
+}
+
+// The reader still owns admission and cleanup. Publish its accepted page in
+// one store turn, including the window used for subsequent paging and resume.
+export function publishAcceptedHomeFeedHead(
+  get: Getter,
+  set: Setter,
+  kind: HomeFeedTab,
+  page: TimelinePage,
+  bookmarkRead: BookmarkRead,
+): void {
+  const { postsAtom, headWindowAtom, cursorAtom, hasMoreAtom, loadedAtAtom } =
+    homeFeedCache[kind];
+  set(
+    postsAtom,
+    reconcileHeadAcknowledgements(
+      reconcileBookmarkRead(get, bookmarkRead, page.posts, get(postsAtom))!,
+      get(postsAtom),
+      get(headWindowAtom)!,
+      get(deletedTimelinePostIdsAtom),
+    ),
+  );
+  set(cursorAtom, page.nextCursor);
+  set(hasMoreAtom, page.hasMore);
+  set(loadedAtAtom, Date.now());
+  if (kind === "all") resetTimelineNewPosts(get, set);
 }
 
 // A confirmed create is published into the two cached feeds before the caller
