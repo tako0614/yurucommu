@@ -41,19 +41,6 @@ function namespacedDraftKeys(namespace: string): DraftKeys {
   };
 }
 
-function compatibleDraftKeys(namespace?: string): DraftKeys {
-  return namespace ? namespacedDraftKeys(namespace) : legacyKeys;
-}
-
-// Preserve the three-field JSON format within an explicitly selected namespace.
-// The omitted namespace is only the low-level legacy reader/test seam.
-export function readStoredPostDraft(
-  storage: Pick<Storage, "getItem">,
-  namespace?: string,
-): PostDraft | null {
-  return decodeStoredPostDraft(storage, compatibleDraftKeys(namespace));
-}
-
 function decodeStoredPostDraft(
   storage: Pick<Storage, "getItem">,
   keys: DraftKeys,
@@ -85,26 +72,10 @@ type DraftEventSource = Pick<
   "addEventListener" | "removeEventListener"
 >;
 
-export function createPostDraftAtoms(
-  getStorage: () => DraftStorage = () => globalThis.localStorage,
-  events: DraftEventSource | undefined = typeof window === "undefined"
-    ? undefined
-    : window,
-  namespace?: string,
-) {
-  return createDraftAtoms(
-    getStorage,
-    events,
-    compatibleDraftKeys(namespace),
-    (storage) => readStoredPostDraft(storage, namespace),
-  );
-}
-
 function createDraftAtoms(
   getStorage: () => DraftStorage,
   events: DraftEventSource | undefined,
   keys: DraftKeys,
-  readDraft: (storage: Pick<Storage, "getItem">) => PostDraft | null,
 ) {
   const state = atom({ draft: { ...emptyDraft }, writeFailed: false });
   const equal = (a: PostDraft, b: PostDraft) =>
@@ -113,7 +84,7 @@ function createDraftAtoms(
     a.visibility === b.visibility;
   const read = (): PostDraft | null => {
     try {
-      return readDraft(getStorage());
+      return decodeStoredPostDraft(getStorage(), keys);
     } catch {
       return null;
     }
@@ -304,9 +275,10 @@ export function createScopedPostDraftAtoms(
     if (!namespace || namespace !== resolveNamespace(get)) return null;
     let draft = configurations.get(namespace);
     if (!draft) {
-      const keys = namespacedDraftKeys(namespace);
-      draft = createDraftAtoms(getStorage, events, keys, (storage) =>
-        decodeStoredPostDraft(storage, keys),
+      draft = createDraftAtoms(
+        getStorage,
+        events,
+        namespacedDraftKeys(namespace),
       );
       configurations.set(namespace, draft);
     }
