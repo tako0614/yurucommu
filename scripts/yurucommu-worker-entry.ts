@@ -19,11 +19,14 @@ import type {
   YurucommuWorkerBindings,
 } from "../scripts/yurucommu-worker-bindings.ts";
 import { PRODUCT_WIRE_IDENTITY } from "../src/product-identity.ts";
-import { createEmbeddedAssetsFetcher } from "../scripts/yurucommu-embedded-assets.ts";
 import {
   BundledMigrationError,
   type BundledD1Migration,
 } from "../src/worker/d1-migrations.ts";
+import {
+  createEmbeddedAssetsFetcher,
+  type EmbeddedAssets,
+} from "../src/worker/embedded-assets.ts";
 import { createWorkerSchemaPolicy } from "../src/worker/schema.ts";
 import { prepareYurucommuDeliveryEnv } from "../src/worker/delivery.ts";
 import type {
@@ -41,10 +44,7 @@ type DeliveryEvent = MessageBatch<DeliveryMessage> | EdgeQueueBatch;
 // serializes only assets and migrations; runtime policy lives in this module.
 export function createYurucommuWorkerEntry<
   WorkerBindings extends YurucommuWorkerBindings = YurucommuWorkerBindings,
->(
-  assets: Record<string, { contentType: string; body: string }>,
-  migrations: readonly BundledD1Migration[],
-) {
+>(assets: EmbeddedAssets, migrations: readonly BundledD1Migration[]) {
   const backendApp = createYurucommuBackendApp({
     singleOwner: true,
     discovery: PRODUCT_WIRE_IDENTITY,

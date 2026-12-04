@@ -1,6 +1,10 @@
 import { build, stop } from "esbuild";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import {
+  encodeEmbeddedAsset,
+  type EmbeddedAssets,
+} from "../src/worker/embedded-assets.ts";
 
 import {
   actorCandidateCorePlugin,
@@ -12,10 +16,7 @@ import { readCheckedSchemaBundle } from "./generate-schema-bundle.ts";
 import type { BundledD1Migration } from "./yurucommu-d1-migrations.ts";
 import { TAKOFORM_V2_WORKER_PATH } from "./yurucommu-worker-output.ts";
 
-type StaticAsset = {
-  contentType: string;
-  body: string;
-};
+export { contentTypeFor } from "../src/worker/embedded-assets.ts";
 
 const rootDir = new URL("../", import.meta.url);
 const distDir = new URL("../dist/", import.meta.url);
@@ -62,37 +63,6 @@ export function resolveWorkerEntryProfile(
   );
 }
 
-export function contentTypeFor(path: string): string {
-  if (path.endsWith(".html")) return "text/html; charset=utf-8";
-  if (path.endsWith(".css")) return "text/css; charset=utf-8";
-  if (path.endsWith(".js")) return "text/javascript; charset=utf-8";
-  if (path.endsWith(".json")) return "application/json; charset=utf-8";
-  // The media type the W3C Web App Manifest spec registers for manifests.
-  if (path.endsWith(".webmanifest")) return "application/manifest+json";
-  if (path.endsWith(".svg")) return "image/svg+xml";
-  if (path.endsWith(".png")) return "image/png";
-  if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
-  if (path.endsWith(".gif")) return "image/gif";
-  if (path.endsWith(".ico")) return "image/x-icon";
-  if (path.endsWith(".webp")) return "image/webp";
-  if (path.endsWith(".woff2")) return "font/woff2";
-  if (path.endsWith(".woff")) return "font/woff";
-  if (path.endsWith(".ttf")) return "font/ttf";
-  if (path.endsWith(".wasm")) return "application/wasm";
-  return "application/octet-stream";
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(
-      ...bytes.subarray(offset, offset + chunkSize),
-    );
-  }
-  return btoa(binary);
-}
-
 export function shouldEmbedClientAsset(relativePath: string): boolean {
   return (
     relativePath !== "yurucommu-worker.js" &&
@@ -106,7 +76,7 @@ export function shouldEmbedClientAsset(relativePath: string): boolean {
 
 async function collectAssets(
   dir: URL,
-  assets: Record<string, StaticAsset>,
+  assets: EmbeddedAssets,
   prefix = "",
 ): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -128,10 +98,7 @@ async function collectAssets(
       continue;
     }
     const bytes = await readFile(url);
-    assets[relativePath] = {
-      contentType: contentTypeFor(relativePath),
-      body: bytesToBase64(bytes),
-    };
+    assets[relativePath] = encodeEmbeddedAsset(relativePath, bytes);
   }
 }
 
@@ -149,7 +116,7 @@ async function run(command: string[]): Promise<void> {
 }
 
 export function createEntrySource(
-  assets: Record<string, StaticAsset>,
+  assets: EmbeddedAssets,
   profile: WorkerEntryProfile = "default",
   migrations: readonly BundledD1Migration[] = [],
   takoformV2 = false,
@@ -200,7 +167,7 @@ export async function main(takoformV2 = false): Promise<void> {
     "build:client",
     ...(takoformV2 ? ["--outDir", clientDir.pathname] : []),
   ]);
-  const assets: Record<string, StaticAsset> = {};
+  const assets: EmbeddedAssets = {};
   await collectAssets(clientDir, assets);
   await writeFile(
     entryFile,
@@ -233,7 +200,7 @@ export async function buildTakoformActorCandidate(): Promise<void> {
   );
   try {
     await run(["bun", "run", "build:client"]);
-    const assets: Record<string, StaticAsset> = {};
+    const assets: EmbeddedAssets = {};
     await collectAssets(distDir, assets);
     await writeFile(
       tempEntryFile,
