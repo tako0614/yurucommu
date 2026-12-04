@@ -1197,12 +1197,14 @@ describe("release Worker smoke", () => {
     );
   }
 
+  const queueDispatchAnchor =
+    "return handleYurucommuQueueBatch(queueBatch, runtimeEnv);";
   for (const [name, transform, error, target] of [
     [
       "acknowledged queue without an outbox effect",
       (source: string) =>
         source.replace(
-          "return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);",
+          queueDispatchAnchor,
           "for (const message of queueBatch.messages) message.ack(); return;",
         ),
       "queue-fanout did not persist",
@@ -1211,8 +1213,8 @@ describe("release Worker smoke", () => {
       "DLQ acknowledgment without its terminal outbox effect",
       (source: string) =>
         source.replace(
-          "return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);",
-          'if (queueBatch.queue.endsWith("-dlq")) { for (const message of queueBatch.messages) message.ack(); return; } return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);',
+          queueDispatchAnchor,
+          `if (queueBatch.queue.endsWith("-dlq")) { for (const message of queueBatch.messages) message.ack(); return; } ${queueDispatchAnchor}`,
         ),
       "queue-dlq did not persist",
     ],
@@ -1220,7 +1222,7 @@ describe("release Worker smoke", () => {
       "queue retry",
       (source: string) =>
         source.replace(
-          "return handleYurucommuQueueBatch(queueBatch, runtimeEnv as Env);",
+          queueDispatchAnchor,
           "for (const message of queueBatch.messages) message.retry(); return;",
         ),
       "queue-fanout was not explicitly acknowledged",
