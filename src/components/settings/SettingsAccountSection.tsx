@@ -2,7 +2,8 @@ import { createSignal, Index, onMount, Show } from "solid-js";
 import { useAtomValue } from "solid-jotai";
 import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
 import { ConfirmSheet } from "../ConfirmSheet.tsx";
-import { CloseIcon, PlusIcon } from "./SettingsIcons.tsx";
+import { CloseIcon } from "../icons/NavigationIcons.tsx";
+import { PlusIcon } from "./SettingsIcons.tsx";
 import {
   fetchAlsoKnownAs,
   moveAccount,

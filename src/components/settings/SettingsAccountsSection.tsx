@@ -5,7 +5,8 @@ import { currentApIdAtom } from "../../atoms/accounts.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { UserListSkeleton } from "../skeletons/PageSkeletons.tsx";
 import { isComposingKey } from "../../lib/ime.ts";
-import { CheckIcon, CloseIcon, PlusIcon } from "./SettingsIcons.tsx";
+import { CloseIcon } from "../icons/NavigationIcons.tsx";
+import { CheckIcon, PlusIcon } from "./SettingsIcons.tsx";
 import { SettingsSectionHeader } from "./SettingsSectionHeader.tsx";
 import type { Translate } from "../../lib/i18n.tsx";
 

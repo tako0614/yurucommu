@@ -49,23 +49,6 @@ export const CheckIcon = () => (
   </svg>
 );
 
-export const CloseIcon = () => (
-  <svg
-    class="w-5 h-5"
-    fill="none"
-    stroke="currentColor"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-  >
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M6 18L18 6M6 6l12 12"
-    />
-  </svg>
-);
-
 export const ShieldIcon = () => (
   <svg
     class="w-5 h-5"
@@ -96,23 +79,6 @@ export const MigrateIcon = () => (
       stroke-linejoin="round"
       stroke-width={2}
       d="M8 7h12m0 0l-4-4m4 4l-4 4M16 17H4m0 0l4 4m-4-4l4-4"
-    />
-  </svg>
-);
-
-export const BackIcon = () => (
-  <svg
-    class="w-5 h-5"
-    fill="none"
-    stroke="currentColor"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-  >
-    <path
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width={2}
-      d="M10 19l-7-7m0 0l7-7m-7 7h18"
     />
   </svg>
 );

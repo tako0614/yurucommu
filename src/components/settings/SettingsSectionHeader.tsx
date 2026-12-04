@@ -1,4 +1,4 @@
-import { BackIcon } from "./SettingsIcons.tsx";
+import { BackIcon } from "../icons/NavigationIcons.tsx";
 import { useI18n } from "../../lib/i18n.tsx";
 
 interface SettingsSectionHeaderProps {
