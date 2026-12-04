@@ -15,10 +15,48 @@ import { runSupervisedCommand } from "./native-smoke-supervisor.mjs";
 const repo = new URL("../", import.meta.url).pathname;
 const temporaryDirectories: string[] = [];
 
-async function buildGeneratedFixture(
-  transform?: (source: string) => string,
-  target: "runtime" | "manifest" = "runtime",
-) {
+type FixtureFault = {
+  anchor: string;
+  replacement: string;
+  target?: "runtime" | "manifest";
+};
+
+function replaceFixtureAnchor(source: string, fault: FixtureFault): string {
+  const { anchor, replacement, target = "runtime" } = fault;
+  const first = source.indexOf(anchor);
+  if (!anchor || first === -1 || source.indexOf(anchor, first + 1) !== -1) {
+    throw new Error(
+      `Fault injection requires one unique anchor in the ${target} source`,
+    );
+  }
+  const changed = source.replace(anchor, replacement);
+  if (changed === source) {
+    throw new Error(`Fault injection did not replace ${target} source`);
+  }
+  return changed;
+}
+
+test("generated Worker fault injection rejects ambiguous or unchanged anchors", () => {
+  const fault = { anchor: "handler", replacement: "disabled" };
+  expect(replaceFixtureAnchor("before handler after", fault)).toBe(
+    "before disabled after",
+  );
+  expect(() => replaceFixtureAnchor("without a match", fault)).toThrow(
+    "one unique anchor",
+  );
+  expect(() => replaceFixtureAnchor("handler then handler", fault)).toThrow(
+    "one unique anchor",
+  );
+  expect(() =>
+    replaceFixtureAnchor("handler", { ...fault, anchor: "" }),
+  ).toThrow("one unique anchor");
+  expect(() =>
+    replaceFixtureAnchor("handler", { ...fault, replacement: "$&" }),
+  ).toThrow("did not replace");
+});
+
+async function buildGeneratedFixture(fault?: FixtureFault) {
+  const target = fault?.target ?? "runtime";
   const directory = await mkdtemp(join(tmpdir(), "yurucommu-event-smoke-"));
   temporaryDirectories.push(directory);
   const artifactPath = join(directory, "worker.js");
@@ -41,15 +79,12 @@ async function buildGeneratedFixture(
   });
   let replacements = 0;
   const replaceExactly = (source: string) => {
-    const changed = transform!(source);
-    if (changed === source) {
-      throw new Error(`Fault injection did not replace ${target} source`);
-    }
+    const changed = replaceFixtureAnchor(source, fault!);
     replacements += 1;
     return changed;
   };
   const source =
-    transform && target === "manifest"
+    fault && target === "manifest"
       ? replaceExactly(generatedSource)
       : generatedSource;
   try {
@@ -67,7 +102,7 @@ async function buildGeneratedFixture(
       conditions: ["workerd", "worker", "browser"],
       external: ["cloudflare:*", "node:*"],
       plugins:
-        transform && target === "runtime"
+        fault && target === "runtime"
           ? [
               {
                 name: "fault-inject-authored-worker-entry",
@@ -86,7 +121,7 @@ async function buildGeneratedFixture(
             ]
           : [],
     });
-    if (transform && replacements !== 1) {
+    if (fault && replacements !== 1) {
       throw new Error(
         `Fault injection expected one ${target} replacement, got ${replacements}`,
       );
@@ -1180,9 +1215,9 @@ describe("release Worker smoke", () => {
       `rejects ${name}`,
       async () => {
         const result = runSmoke(
-          await buildGeneratedFixture((source) => {
-            expect(source).toContain(fetchAnchor);
-            return source.replace(fetchAnchor, injected + fetchAnchor);
+          await buildGeneratedFixture({
+            anchor: fetchAnchor,
+            replacement: injected + fetchAnchor,
           }),
           // Owner failures occur after both native setup lanes. Allow the
           // supervisor's 120s deadline and cleanup to finish before this
@@ -1199,62 +1234,48 @@ describe("release Worker smoke", () => {
 
   const queueDispatchAnchor =
     "return handleYurucommuQueueBatch(queueBatch, runtimeEnv);";
-  for (const [name, transform, error, target] of [
+  for (const [name, anchor, replacement, error, target] of [
     [
       "acknowledged queue without an outbox effect",
-      (source: string) =>
-        source.replace(
-          queueDispatchAnchor,
-          "for (const message of queueBatch.messages) message.ack(); return;",
-        ),
+      queueDispatchAnchor,
+      "for (const message of queueBatch.messages) message.ack(); return;",
       "queue-fanout did not persist",
     ],
     [
       "DLQ acknowledgment without its terminal outbox effect",
-      (source: string) =>
-        source.replace(
-          queueDispatchAnchor,
-          `if (queueBatch.queue.endsWith("-dlq")) { for (const message of queueBatch.messages) message.ack(); return; } ${queueDispatchAnchor}`,
-        ),
+      queueDispatchAnchor,
+      `if (queueBatch.queue.endsWith("-dlq")) { for (const message of queueBatch.messages) message.ack(); return; } ${queueDispatchAnchor}`,
       "queue-dlq did not persist",
     ],
     [
       "queue retry",
-      (source: string) =>
-        source.replace(
-          queueDispatchAnchor,
-          "for (const message of queueBatch.messages) message.retry(); return;",
-        ),
+      queueDispatchAnchor,
+      "for (const message of queueBatch.messages) message.retry(); return;",
       "queue-fanout was not explicitly acknowledged",
     ],
     [
       "missing scheduled handler",
-      (source: string) =>
-        source.replace("async scheduled(", "async disabledScheduled("),
+      "async scheduled(",
+      "async disabledScheduled(",
       "scheduled",
     ],
     [
       "scheduled handler without retention effects",
-      (source: string) =>
-        source.replace("await runRetention(runtimeEnv);", "void runtimeEnv;"),
+      "await runRetention(runtimeEnv);",
+      "void runtimeEnv;",
       "scheduled retention did not preserve",
     ],
     [
       "artifact that does not embed the web app manifest",
-      (source: string) => {
-        expect(source).toContain('"manifest.webmanifest": {');
-        return source.replace(
-          '"manifest.webmanifest": {',
-          '"not-the-manifest.webmanifest": {',
-        );
-      },
+      '"manifest.webmanifest": {',
+      '"not-the-manifest.webmanifest": {',
       "embedded web app manifest was not served",
       "manifest",
     ],
   ] as const) {
     test(`rejects ${name}`, async () => {
       const result = runSmoke(
-        await buildGeneratedFixture(transform, target ?? "runtime"),
+        await buildGeneratedFixture({ anchor, replacement, target }),
       );
       expect(result.exitCode).not.toBe(0);
       expect(result.stdout.toString()).toBe("");
