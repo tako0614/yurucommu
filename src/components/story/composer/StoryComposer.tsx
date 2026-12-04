@@ -55,6 +55,7 @@ import { useStoryVideo } from "./video/useStoryVideo.ts";
 import { useStoryTextEditor } from "./useStoryTextEditor.ts";
 import { useStoryPost } from "./useStoryPost.ts";
 import { useStoryImageUpload } from "./useStoryImageUpload.ts";
+import { createStoryComposerTools } from "./createStoryComposerTools.ts";
 
 interface StoryComposerProps {
   actorApId: string;
@@ -67,8 +68,6 @@ interface StoryComposerProps {
 // a larger client cap lets a user select + FFmpeg-process a video that the
 // upload then rejects with a 413, a slow late failure. Reject early instead.
 const MAX_VIDEO_SIZE = 40 * 1024 * 1024; // 40MB
-
-type ToolPanel = "sticker" | "background";
 
 export function StoryComposer(props: StoryComposerProps) {
   const { t } = useI18n();
@@ -137,12 +136,23 @@ export function StoryComposer(props: StoryComposerProps) {
 
   // Caption and audience state (Instagram-style)
   const [caption, setCaption] = createSignal("");
-  const [openPanel, setOpenPanel] = createSignal<ToolPanel | null>(null);
-  const stickerOpen = createMemo(() => openPanel() === "sticker");
-  const backgroundOpen = createMemo(() => openPanel() === "background");
-  const closePanel = (panel: ToolPanel) => {
-    setOpenPanel((current) => (current === panel ? null : current));
-  };
+  const {
+    stickerOpen,
+    backgroundOpen,
+    closePanel,
+    dismissPanel,
+    leaveDrawing,
+    dismissActiveTool,
+    prepareTextTool,
+    toggleSticker: handleToggleSticker,
+    toggleDraw: handleToggleDraw,
+    toggleBackground: handleToggleBackground,
+  } = createStoryComposerTools({
+    isDrawing: () => interactionState().mode === "draw",
+    setMode: (mode) => setMode(mode),
+    clearError: () => setError(null),
+    focusToolIfOutside: (tool) => focusToolIfOutside(tool),
+  });
 
   // Discard-confirm gate: a story in progress (placed layers / video / overlays
   // / caption) represents minutes of work, so Escape and the header close (X)
@@ -184,24 +194,9 @@ export function StoryComposer(props: StoryComposerProps) {
       if (!composerRootRef?.contains(document.activeElement))
         toolButton(tool)?.focus();
     });
-  const dismissPanel = (panel: ToolPanel) => {
-    closePanel(panel);
-    focusToolIfOutside(panel);
-  };
   const handleComposerEscape = () => {
     if (postActions.posting()) return;
-    const panel = openPanel();
-    if (panel) {
-      dismissPanel(panel);
-      return;
-    }
-    // Drawing is a mode with its own panel: Escape leaves it first, as the
-    // panels close first. It went straight to 「下書きを破棄しますか？」.
-    if (interactionState().mode === "draw") {
-      setMode("select");
-      focusToolIfOutside("draw");
-      return;
-    }
+    if (dismissActiveTool()) return;
     requestClose();
   };
   // Stays registered while the discard / recovery-close prompts are up (the
@@ -426,8 +421,7 @@ export function StoryComposer(props: StoryComposerProps) {
       error,
       (message) => {
         if (message && untrack(interactionState).mode === "draw") {
-          setMode("select");
-          focusToolIfOutside("draw");
+          leaveDrawing();
         }
       },
       { defer: true },
@@ -462,36 +456,8 @@ export function StoryComposer(props: StoryComposerProps) {
   // --- Tool rail handlers (single top-right rail, Instagram layout) ---
 
   const handleOpenText = () => {
-    setOpenPanel(null);
-    // Text is another tool: the new text stayed selected in drawing mode,
-    // with its toolbar under the docked drawing panel on a short screen.
-    setMode("select");
+    prepareTextTool();
     textEditor.handleAddText();
-  };
-
-  const handleToggleSticker = () => {
-    closePanel("background");
-    setOpenPanel((panel) => (panel === "sticker" ? null : "sticker"));
-    setMode("select");
-  };
-
-  const handleToggleDraw = () => {
-    setOpenPanel(null);
-    // A toggle, as its aria-pressed says: pressed again, drawing ends. (A tap
-    // does not move focus on Safari, so focus may still be in the panel.)
-    if (interactionState().mode === "draw") {
-      setMode("select");
-      focusToolIfOutside("draw");
-    } else {
-      setError(null);
-      setMode("draw");
-    }
-  };
-
-  const handleToggleBackground = () => {
-    closePanel("sticker");
-    setMode("select");
-    setOpenPanel((panel) => (panel === "background" ? null : "background"));
   };
 
   const handlePickImage = () => {
@@ -725,10 +691,7 @@ export function StoryComposer(props: StoryComposerProps) {
             onDrawingSettingsChange={setDrawingSettings}
             onClear={clearDrawing}
             onUndo={undoDrawing}
-            onDone={() => {
-              setMode("select");
-              focusToolIfOutside("draw");
-            }}
+            onDone={leaveDrawing}
           />
 
           {/* Hidden file inputs */}
