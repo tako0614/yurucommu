@@ -424,7 +424,7 @@ describe("DB, KV, and queue producers per lane", () => {
 describe("one composition for every deployment", () => {
   test("keeps no external-S3 seam and no second adapter file", async () => {
     const composition = await readFile(
-      new URL("yurucommu-worker-bindings.ts", import.meta.url),
+      new URL("../src/worker/runtime-bindings.ts", import.meta.url),
       "utf8",
     );
     for (const retired of [

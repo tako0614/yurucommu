@@ -516,6 +516,7 @@ describe("release surface status", () => {
     expect(worker?.covers).toContain("scripts/release-yurucommu-worker.mjs");
     expect(worker?.covers).toContain("scripts/media-deletion-schema.mjs");
     expect(worker?.covers).toContain("scripts/yurucommu-worker-bindings.ts");
+    expect(worker?.covers).toContain("src/worker/runtime-bindings.ts");
     expect(worker?.covers).toContain("scripts/yurucommu-worker-entry.ts");
     expect(worker?.triggers).toContain("authority");
     expect(worker?.obligations["independent-review"]).toContain("exact commit");
@@ -665,6 +666,7 @@ describe("release surface status", () => {
         "main.tf",
         "deploy/takoform/main.tf",
         "scripts/yurucommu-worker-entry.ts",
+        "src/worker/runtime-bindings.ts",
       ]),
     );
     expect(release?.obligations.provenance).toContain("unpushed");

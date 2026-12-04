@@ -13,11 +13,11 @@ import type {
 import {
   resolveYurucommuRuntimeLane,
   wrapYurucommuWorkerBindings,
-} from "../scripts/yurucommu-worker-bindings.ts";
+} from "../src/worker/runtime-bindings.ts";
 import type {
   YurucommuRuntimeEnv,
   YurucommuWorkerBindings,
-} from "../scripts/yurucommu-worker-bindings.ts";
+} from "../src/worker/runtime-bindings.ts";
 import { PRODUCT_WIRE_IDENTITY } from "../src/product-identity.ts";
 import {
   BundledMigrationError,
