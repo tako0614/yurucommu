@@ -11,12 +11,18 @@ import {
   applyAcknowledgedDetailInteraction,
   getCachedTimelinePost,
 } from "../atoms/feed-cache.ts";
+import {
+  beginPostBookmarkMutationAtom,
+  settlePostBookmarkMutationAtom,
+} from "../atoms/posts.ts";
 import { pushToast, type ToastWriter } from "../atoms/toast.ts";
 import {
+  bookmarkPost,
   fetchPost,
   likePost,
   repostPost,
   unlikePost,
+  unbookmarkPost,
   unrepostPost,
 } from "../lib/api.ts";
 import type { Language, Translate } from "../lib/i18n.tsx";
@@ -44,6 +50,8 @@ export function usePostDetailInteractionActions({
   t,
   setToasts,
 }: PostDetailInteractionActionsOptions) {
+  const beginBookmarkMutation = useSetAtom(beginPostBookmarkMutationAtom);
+  const settleBookmarkMutation = useSetAtom(settlePostBookmarkMutationAtom);
   const currentActor = useAtomValue(actorAtom);
   const currentInstance = useAtomValue(selectedInstanceIdAtom);
   const currentHostedUser = useAtomValue(hostedUserAtom);
@@ -230,7 +238,68 @@ export function usePostDetailInteractionActions({
     const handleLike = (targetPost: Post, isReply = false) =>
       toggleDetailInteraction("like", targetPost, isReply);
 
-    return { handleLike, handleRepost };
+    const handleBookmark = async () => {
+      const currentPost = post();
+      const actorApId = store.get(actorAtom)?.ap_id;
+      if (!currentPost || !actorApId) return;
+      const bookmarked = !currentPost.bookmarked;
+      const sameScope = captureInteractionScope(
+        `/api/posts/${encodeURIComponent(currentPost.ap_id)}/bookmark`,
+      );
+      if (!sameScope) {
+        reportInteractionError(
+          currentPost,
+          bookmarked ? "posts.bookmark" : "posts.removeBookmark",
+          "rejected",
+        );
+        return;
+      }
+      const projection = capturePostProjection(
+        currentPost.ap_id,
+        currentPost.ap_id,
+      );
+      const attempt = interactions.begin("bookmark", currentPost.ap_id);
+      if (!attempt) return;
+      const mutation = beginBookmarkMutation({
+        actorApId,
+        apId: currentPost.ap_id,
+        bookmarked,
+      });
+      if (!mutation) {
+        interactions.finish(attempt);
+        return;
+      }
+      let settled = false;
+      try {
+        if (bookmarked) await bookmarkPost(currentPost.ap_id);
+        else await unbookmarkPost(currentPost.ap_id);
+        if (!sameScope()) return;
+        const result = settleBookmarkMutation({ mutation, success: true });
+        settled = true;
+        if (!result.current || !result.applied) return;
+        if (!projection.patch((latest) => ({ ...latest, bookmarked }))) {
+          await interactions.notify({
+            kind: "bookmark",
+            targetId: currentPost.ap_id,
+            parentId: currentPost.ap_id,
+            sameScope,
+          });
+        }
+      } catch (e) {
+        if (!sameScope()) return;
+        console.error("Failed to toggle bookmark:", e);
+        reportInteractionError(
+          currentPost,
+          bookmarked ? "posts.bookmark" : "posts.removeBookmark",
+          classifyWriteFailure(e),
+        );
+      } finally {
+        if (!settled) settleBookmarkMutation({ mutation, success: false });
+        interactions.finish(attempt);
+      }
+    };
+
+    return { handleLike, handleRepost, handleBookmark };
   };
 
   return {
