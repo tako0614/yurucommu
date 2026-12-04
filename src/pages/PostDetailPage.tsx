@@ -1,33 +1,18 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { MediaAttachment, Post } from "../types/index.ts";
-import {
-  bookmarkPost,
-  fetchPost,
-  likePost,
-  repostPost,
-  unbookmarkPost,
-  unlikePost,
-  unrepostPost,
-} from "../lib/api.ts";
+import { bookmarkPost, unbookmarkPost } from "../lib/api.ts";
 import { EditPostModal } from "../components/timeline/EditPostModal.tsx";
 import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
-import {
-  capturePostDetailWriteScope,
-  usePostDetailReply,
-} from "./usePostDetailReply.ts";
+import { usePostDetailReply } from "./usePostDetailReply.ts";
 import { usePostDetailThread } from "./usePostDetailThread.ts";
-import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
-import {
-  actorAtom,
-  hostedUserAtom,
-  logoutBusyAtom,
-  selectedInstanceIdAtom,
-} from "../atoms/auth.ts";
+import { usePostDetailInteractionActions } from "./usePostDetailInteractionActions.ts";
+import { useSetAtom, useStore } from "solid-jotai";
+import { actorAtom } from "../atoms/auth.ts";
 import { pushToast, toastsAtom } from "../atoms/toast.ts";
 import {
   beginPostBookmarkMutationAtom,
@@ -35,9 +20,7 @@ import {
   settlePostBookmarkMutationAtom,
 } from "../atoms/posts.ts";
 import {
-  acknowledgeDetailInteractionAtom,
   acknowledgeFeedReplyAtom,
-  applyAcknowledgedDetailInteraction,
   getCachedTimelinePost,
 } from "../atoms/feed-cache.ts";
 import { ConfirmSheet } from "../components/ConfirmSheet.tsx";
@@ -56,7 +39,6 @@ import {
 import { InlineErrorBanner } from "../components/InlineErrorBanner.tsx";
 import { InlineErrorRetry } from "../components/InlineErrorRetry.tsx";
 import { classifyWriteFailure } from "../lib/write-outcome.ts";
-import { createPostDetailInteractions } from "../lib/post-detail-interactions.ts";
 import {
   mediaAttachmentUrl,
   MediaLightbox,
@@ -98,9 +80,6 @@ const EditIcon = () => (
 
 export function PostDetailPage() {
   const actor = useRequiredActor();
-  const currentActor = useAtomValue(actorAtom);
-  const currentInstance = useAtomValue(selectedInstanceIdAtom);
-  const currentHostedUser = useAtomValue(hostedUserAtom);
   const store = useStore();
   const beginBookmarkMutation = useSetAtom(beginPostBookmarkMutationAtom);
   const settleBookmarkMutation = useSetAtom(settlePostBookmarkMutationAtom);
@@ -108,9 +87,6 @@ export function PostDetailPage() {
   const navigate = useNavigate();
   const { t, language } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
-  const acknowledgeFeedInteraction = useSetAtom(
-    acknowledgeDetailInteractionAtom,
-  );
   const acknowledgeFeedReply = useSetAtom(acknowledgeFeedReplyAtom);
   const deletePost = useSetAtom(deletePostAtom);
   const [error, setError] = createSignal<string | null>(null);
@@ -121,21 +97,14 @@ export function PostDetailPage() {
     const author = p.author.name || p.author.preferred_username;
     return `${author} — ${t("postDetail.title")}`;
   });
-  const interactions = createPostDetailInteractions(store, () => [
-    currentActor()?.ap_id ?? null,
-    currentInstance(),
-    currentHostedUser()?.id ?? null,
-  ]);
-  const pendingInteraction = useAtomValue(interactions.pending);
-  let mounted = true;
-  let resolveDisposed: () => void = () => {};
-  const disposed = new Promise<void>((resolve) => {
-    resolveDisposed = resolve;
-  });
-  onCleanup(() => {
-    mounted = false;
-    resolveDisposed();
-  });
+  const {
+    interactions,
+    pendingInteraction,
+    isMounted,
+    observeThread,
+    captureInteractionScope,
+    reportInteractionError,
+  } = usePostDetailInteractionActions({ store, language, t, setToasts });
   // Reply composer textarea — the action-bar reply button focuses it.
   let replyInputRef: HTMLTextAreaElement | undefined;
   // Pending delete target, staged so the shared ConfirmSheet can gate it.
@@ -166,7 +135,7 @@ export function PostDetailPage() {
     removeReply,
   } = usePostDetailThread({
     routePostId: () => params.postId,
-    isMounted: () => mounted,
+    isMounted,
     getFeedPost: (apId) => getCachedTimelinePost(store.get, apId),
     beforeLoad: () => setPendingDelete(null),
     clearError,
@@ -210,163 +179,11 @@ export function PostDetailPage() {
     (p.visibility === "public" || p.visibility === "unlisted") &&
     !p.community_ap_id;
 
-  const captureInteractionScope = (path: string) => {
-    try {
-      const actorApId = store.get(actorAtom)?.ap_id;
-      if (!actorApId || store.get(logoutBusyAtom)) return null;
-      return capturePostDetailWriteScope(store, actorApId, path);
-    } catch {
-      return null;
-    }
-  };
-
-  const reportInteractionRefreshFailure = () =>
-    pushToast(
-      setToasts,
-      language() === "ja"
-        ? "操作は受け付けられましたが、最新の投稿を取得できません。投稿を開き直して確認してください。"
-        : "The action was accepted, but the post could not be refreshed. Reopen the post to check it.",
-      { kind: "error", timeout: 0 },
-    );
-  const reportFeedInteractionConflict = (id: string) =>
-    pushToast(
-      setToasts,
-      language() === "ja"
-        ? `操作は受け付けられました。表示が更新されているため、最新状態は元の投稿を開き直して確認してください。 (${id})`
-        : `The action was accepted. This post changed; reopen the original post to check its latest state. (${id})`,
-      { kind: "info", timeout: 0 },
-    );
-
-  onCleanup(
-    interactions.observe({
-      isMounted: () => mounted,
-      disposed,
-      findTarget: findInteractionTarget,
-      loadPost: fetchPost,
-      reportRefreshFailure: reportInteractionRefreshFailure,
-    }),
-  );
-
-  const reportInteractionError = (
-    target: Post,
-    action:
-      | "posts.like"
-      | "posts.unlike"
-      | "posts.repost"
-      | "posts.undoRepost"
-      | "posts.bookmark"
-      | "posts.removeBookmark"
-      | "common.delete",
-    failure: ReturnType<typeof classifyWriteFailure>,
-  ) => {
-    const username = target.author.username || target.author.preferred_username;
-    const context = username ? ` @${username}` : "";
-    const message =
-      failure === "unconfirmed"
-        ? language() === "ja"
-          ? "結果を確認できません。すでに反映されている可能性があります。再操作する前に元の投稿を確認してください。"
-          : "The result could not be confirmed. It may already have been applied. Check the original post before trying again."
-        : t("common.error");
-    pushToast(
-      setToasts,
-      `${t(action)}${context} (${target.ap_id}): ${message}`,
-      { kind: "error", ...(failure === "unconfirmed" ? { timeout: 0 } : {}) },
-    );
-  };
-
-  const toggleDetailInteraction = async (
-    kind: "like" | "repost",
-    targetPost: Post,
-    isReply = false,
-  ) => {
-    if (interactions.isPending(kind, targetPost.ap_id)) return;
-    const sameScope = captureInteractionScope(
-      `/api/posts/${encodeURIComponent(targetPost.ap_id)}/${kind}`,
-    );
-    const isLike = kind === "like";
-    const desiredState = () =>
-      !(isLike ? targetPost.liked : targetPost.reposted);
-    const actionLabel = (enabled: boolean) => {
-      if (isLike) return enabled ? "posts.like" : "posts.unlike";
-      return enabled ? "posts.repost" : "posts.undoRepost";
-    };
-    if (!sameScope) {
-      reportInteractionError(
-        targetPost,
-        actionLabel(desiredState()),
-        "rejected",
-      );
-      return;
-    }
-    const parentId = isLike ? post()?.ap_id : targetPost.ap_id;
-    const projection = capturePostProjection(
-      targetPost.ap_id,
-      parentId,
-      isReply ? "reply" : "main",
-    );
-    const enabled = desiredState();
-    const originalTimelinePost = getCachedTimelinePost(
-      store.get,
-      targetPost.ap_id,
-    );
-    const patch = (p: Post) =>
-      applyAcknowledgedDetailInteraction(p, kind, enabled);
-    const attempt = interactions.begin(kind, targetPost.ap_id);
-    if (!attempt) return;
-    try {
-      if (isLike) {
-        if (enabled) await likePost(targetPost.ap_id);
-        else await unlikePost(targetPost.ap_id);
-      } else {
-        if (enabled) await repostPost(targetPost.ap_id);
-        else await unrepostPost(targetPost.ap_id);
-      }
-      if (!sameScope()) return;
-      projection.patch(patch);
-      if (
-        acknowledgeFeedInteraction(
-          targetPost.ap_id,
-          kind,
-          originalTimelinePost,
-          enabled,
-        )
-      )
-        reportFeedInteractionConflict(targetPost.ap_id);
-      if (!projection.isVisible()) {
-        const refreshParentId = isLike
-          ? parentId || undefined
-          : targetPost.ap_id;
-        if (refreshParentId !== undefined)
-          await interactions.notify({
-            kind,
-            targetId: targetPost.ap_id,
-            parentId: refreshParentId,
-            sameScope,
-          });
-      }
-    } catch (e) {
-      if (!sameScope()) return;
-      console.error(
-        isLike ? "Failed to toggle like:" : "Failed to toggle repost:",
-        e,
-      );
-      reportInteractionError(
-        targetPost,
-        actionLabel(enabled),
-        classifyWriteFailure(e),
-      );
-    } finally {
-      interactions.finish(attempt);
-    }
-  };
-
-  const handleRepost = () => {
-    const currentPost = post();
-    if (currentPost) return toggleDetailInteraction("repost", currentPost);
-  };
-
-  const handleLike = (targetPost: Post, isReply = false) =>
-    toggleDetailInteraction("like", targetPost, isReply);
+  const { handleLike, handleRepost } = observeThread({
+    post,
+    capturePostProjection,
+    findInteractionTarget,
+  });
 
   const handleDelete = (targetPost: Post, isReply: boolean = false) => {
     const parent = post();
