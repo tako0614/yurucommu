@@ -1,18 +1,9 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  onCleanup,
-  onMount,
-  Show,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { A, useLocation, useNavigate } from "@solidjs/router";
 import { useAtomValue, useSetAtom, useStore } from "solid-jotai";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
-import { fetchTrendingHashtags } from "../lib/api.ts";
 import { searchIdentity } from "./searchIdentity.ts";
-import { createSearchCommunityDiscoverySection } from "./createSearchCommunityDiscoverySection.tsx";
+import { createSearchLanding } from "./createSearchLanding.tsx";
 import { createSearchLikeFollowActions } from "./searchLikeFollowActions.ts";
 import { createSearchResults, type SearchTab } from "./searchResults.ts";
 import { scopeCommunitiesAtom } from "../atoms/scope.ts";
@@ -82,9 +73,6 @@ export function SearchPage() {
   const searchScope = useAtomValue(searchIdentity.scopeAtom);
   const { t, language } = useI18n();
   const setToasts = useSetAtom(toastsAtom);
-  // The owner's joined communities (single source of truth for membership).
-  // Changes here (a join elsewhere in the app) mean the discover list is stale,
-  // so it drives a re-fetch.
   const scopeCommunities = useAtomValue(scopeCommunitiesAtom);
   const lightbox = useMediaLightbox();
   const [error, setError] = createSignal<string | null>(null);
@@ -113,64 +101,18 @@ export function SearchPage() {
       ? `${query} — ${t("nav.search")}`
       : t("nav.search");
   });
-  const {
-    Panel: DiscoveryPanel,
-    communities,
-    refreshDiscoverCommunities,
-    updateDiscoveryScope,
-  } = createSearchCommunityDiscoverySection({
+  const { Landing, communities } = createSearchLanding({
     store,
     t,
     language,
     setToasts,
     instancesLoading,
+    searchScope,
+    scopeCommunities,
     emptyIcon: SearchEmptyIcon,
-  });
-  const [trendingHashtags, setTrendingHashtags] = createSignal<
-    { tag: string; count: number }[]
-  >([]);
-  const [trendingError, setTrendingError] = createSignal<string | null>(null);
-
-  createEffect(() => updateDiscoveryScope(searchScope(), instancesLoading()));
-
-  // Trending fetch failure is surfaced with a retry — a swallowed error made
-  // an outage indistinguishable from "nothing is trending".
-  const refreshTrendingHashtags = () => {
-    fetchTrendingHashtags(10)
-      .then((tags) => {
-        setTrendingHashtags(tags);
-        setTrendingError(null);
-      })
-      .catch((e) => {
-        console.error("Failed to fetch trending hashtags", e);
-        setTrendingError(t("common.loadFailed"));
-      });
-  };
-
-  onMount(() => {
-    refreshTrendingHashtags();
-    refreshDiscoverCommunities();
-    loadFollowing();
-
-    // Re-fetch when the tab regains focus so a join/leave that happened on
-    // another surface (or device) doesn't leave a stale discover list.
-    const onFocus = () => refreshDiscoverCommunities();
-    globalThis.addEventListener("focus", onFocus);
-    onCleanup(() => globalThis.removeEventListener("focus", onFocus));
-  });
-
-  // Re-fetch the discover list whenever joined-community membership changes
-  // (e.g. a join from the ScopeBar/picker), so already-joined communities drop
-  // out of discover without a manual reload. Skips the initial run since
-  // onMount already fetches.
-  let scopeHydrated = false;
-  createEffect(() => {
-    scopeCommunities();
-    if (!scopeHydrated) {
-      scopeHydrated = true;
-      return;
-    }
-    refreshDiscoverCommunities();
+    loadFollowing: () => loadFollowing(),
+    // Keep the explicit posts-tab intent even when the hashtag has no hits.
+    selectHashtag: (tag) => submitSearch(`#${tag}`, "posts"),
   });
 
   const {
@@ -375,67 +317,7 @@ export function SearchPage() {
           }
         >
           <Show when={!searching()} fallback={<PostSkeleton count={5} />}>
-            <Show
-              when={searched()}
-              fallback={
-                /* Default discovery surface (not searching): communities to
-                   join, then trending hashtags. */
-                <div>
-                  <DiscoveryPanel />
-
-                  {/* Trending hashtags when not searching */}
-                  <div class="px-4 py-4">
-                    <h2 class="text-lg font-bold text-white mb-4">
-                      {t("search.trending")}
-                    </h2>
-                    <Show
-                      when={trendingHashtags().length > 0}
-                      fallback={
-                        <Show
-                          when={!trendingError()}
-                          fallback={
-                            <InlineErrorRetry
-                              message={trendingError()!}
-                              retryLabel={t("common.retry")}
-                              onRetry={refreshTrendingHashtags}
-                            />
-                          }
-                        >
-                          <EmptyState
-                            icon={<SearchEmptyIcon />}
-                            title={t("search.empty")}
-                            hint={t("search.emptyHint")}
-                          />
-                        </Show>
-                      }
-                    >
-                      <div class="space-y-3">
-                        <For each={trendingHashtags()}>
-                          {({ tag, count }) => (
-                            <button
-                              onClick={() => {
-                                // Explicit posts-tab intent: keep it pinned even
-                                // if the search comes back empty.
-                                submitSearch(`#${tag}`, "posts");
-                              }}
-                              class="block w-full text-left px-3 py-2.5 rounded-lg hover:bg-neutral-800/60 transition-colors"
-                            >
-                              <div class="font-medium text-white">#{tag}</div>
-                              <div class="text-xs text-neutral-500 mt-0.5">
-                                {t("search.postCount").replace(
-                                  "{count}",
-                                  String(count),
-                                )}
-                              </div>
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                </div>
-              }
-            >
+            <Show when={searched()} fallback={<Landing />}>
               {/* Users tab */}
               <Show when={searchTab() === "users"}>
                 {/* Inward-first affordance: results above are from your own
