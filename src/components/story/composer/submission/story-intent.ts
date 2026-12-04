@@ -377,37 +377,15 @@ function storyFailure(error: unknown): "rejected" | "unconfirmed" {
     : "unconfirmed";
 }
 
-export function createStoryIntentCoordinator(
+// The persisted bytes, in-memory record, and recovery flags describe one
+// storage observation. Keep them together through failed saves and readbacks.
+function openStoryIntentPersistence(
   scope: StoryIntentScope,
+  resolvedScope: Required<StoryIntentScope>,
+  key: string,
   storage?: StoryIntentStorage,
 ) {
-  let endpoint: string;
-  try {
-    const candidate = new URL(scope.endpoint ?? `${scope.origin}/api/stories`);
-    if (
-      (candidate.protocol !== "https:" && candidate.protocol !== "http:") ||
-      candidate.origin !== scope.origin ||
-      candidate.username ||
-      candidate.password ||
-      candidate.hash ||
-      candidate.href !== (scope.endpoint ?? `${scope.origin}/api/stories`) ||
-      !candidate.pathname.startsWith("/")
-    )
-      throw new Error("Invalid Story endpoint");
-    endpoint = candidate.href;
-  } catch {
-    throw new Error("Story intent requires a canonical same-origin endpoint");
-  }
-  const resolvedScope: Required<StoryIntentScope> = { ...scope, endpoint };
-  if (
-    !["http:", "https:"].includes(new URL(scope.origin).protocol) ||
-    new URL(scope.origin).origin !== scope.origin ||
-    !localUrl(scope.principal, scope.origin) ||
-    !/^\/ap\/users\/[^/]+$/.test(new URL(scope.principal).pathname)
-  ) {
-    throw new Error("Story intent requires a canonical local principal");
-  }
-  const key = `yurucommu:story-intent:v1:${encodeURIComponent(scope.origin)}:${encodeURIComponent(scope.principal)}:${encodeURIComponent(endpoint)}`;
+  const { endpoint } = resolvedScope;
   let backing: StoryIntentStorage | undefined = storage;
   let inaccessible = false;
   if (!backing) {
@@ -423,7 +401,6 @@ export function createStoryIntentCoordinator(
   let corrupt = false;
   let conflict = false;
   let stageRecoverable = false;
-  let busy = false;
 
   const snapshot = (): StoryIntentSnapshot => ({
     record: record ? structuredClone(record) : null,
@@ -506,8 +483,7 @@ export function createStoryIntentCoordinator(
     payload: StoryCreatePayload,
     mediaExpiresAt?: string,
   ): StoryIntentSnapshot => {
-    if (busy || (record && record.status !== "ready") || (record && !failed))
-      return snapshot();
+    if (record && (record.status !== "ready" || !failed)) return snapshot();
     if (!failed && checkStorage() === "conflict") return snapshot();
     let captured: StoryCreatePayload;
     try {
@@ -567,8 +543,76 @@ export function createStoryIntentCoordinator(
     } else stageRecoverable = false;
     return snapshot();
   };
+
+  // A write that cannot be verified locally can still have a known outcome.
+  // Keep that evidence in memory without changing what storage last proved.
+  const persistOutcome = (
+    next: CurrentStoryIntentRecord,
+    retainOnFailure = () => next,
+  ): boolean => {
+    if (save(next)) return true;
+    record = retainOnFailure();
+    return false;
+  };
+
+  return {
+    get record() {
+      return record;
+    },
+    get failed() {
+      return failed;
+    },
+    matchesStorage: () => checkStorage() === "unchanged",
+    snapshot,
+    read,
+    stage,
+    save,
+    persistOutcome,
+    remove,
+  };
+}
+
+export function createStoryIntentCoordinator(
+  scope: StoryIntentScope,
+  storage?: StoryIntentStorage,
+) {
+  let endpoint: string;
+  try {
+    const candidate = new URL(scope.endpoint ?? `${scope.origin}/api/stories`);
+    if (
+      (candidate.protocol !== "https:" && candidate.protocol !== "http:") ||
+      candidate.origin !== scope.origin ||
+      candidate.username ||
+      candidate.password ||
+      candidate.hash ||
+      candidate.href !== (scope.endpoint ?? `${scope.origin}/api/stories`) ||
+      !candidate.pathname.startsWith("/")
+    )
+      throw new Error("Invalid Story endpoint");
+    endpoint = candidate.href;
+  } catch {
+    throw new Error("Story intent requires a canonical same-origin endpoint");
+  }
+  const resolvedScope: Required<StoryIntentScope> = { ...scope, endpoint };
+  if (
+    !["http:", "https:"].includes(new URL(scope.origin).protocol) ||
+    new URL(scope.origin).origin !== scope.origin ||
+    !localUrl(scope.principal, scope.origin) ||
+    !/^\/ap\/users\/[^/]+$/.test(new URL(scope.principal).pathname)
+  ) {
+    throw new Error("Story intent requires a canonical local principal");
+  }
+  const key = `yurucommu:story-intent:v1:${encodeURIComponent(scope.origin)}:${encodeURIComponent(scope.principal)}:${encodeURIComponent(endpoint)}`;
+  const persisted = openStoryIntentPersistence(
+    scope,
+    resolvedScope,
+    key,
+    storage,
+  );
+  let busy = false;
+
   const blocked = (): StoryIntentOutcome => ({
-    ...snapshot(),
+    ...persisted.snapshot(),
     kind: "blocked",
   });
 
@@ -580,16 +624,16 @@ export function createStoryIntentCoordinator(
   ): StoryIntentSnapshot => {
     if (
       busy ||
-      failed ||
-      !record ||
-      checkStorage() !== "unchanged" ||
-      canonical(record) !== canonical(expected) ||
-      !canRenewStoryMedia(record, now) ||
-      attachment.r2_key === record.payload.attachment.r2_key
+      persisted.failed ||
+      !persisted.record ||
+      !persisted.matchesStorage() ||
+      canonical(persisted.record) !== canonical(expected) ||
+      !canRenewStoryMedia(persisted.record, now) ||
+      attachment.r2_key === persisted.record.payload.attachment.r2_key
     )
-      return snapshot();
+      return persisted.snapshot();
     const payload: StoryCreatePayload = {
-      ...structuredClone(record.payload),
+      ...structuredClone(persisted.record.payload),
       attachment: {
         url: attachment.url,
         r2_key: attachment.r2_key,
@@ -601,13 +645,13 @@ export function createStoryIntentCoordinator(
       (mediaExpiresAt !== undefined && !validMediaDeadline(mediaExpiresAt)) ||
       (mediaExpiresAt !== undefined && Date.parse(mediaExpiresAt) <= now)
     )
-      return snapshot();
+      return persisted.snapshot();
     const renewed: CurrentStoryIntentRecord = {
       version: 1,
       intentId: crypto.randomUUID(),
-      origin: record.origin,
-      principal: record.principal,
-      endpoint: record.endpoint,
+      origin: persisted.record.origin,
+      principal: persisted.record.principal,
+      endpoint: persisted.record.endpoint,
       status: "ready",
       payload,
       writeHistory: "no-unknown",
@@ -615,8 +659,8 @@ export function createStoryIntentCoordinator(
     };
     // Upload has already completed; one guarded storage write adopts refs.
     // No Story POST occurs here. Failed persistence keeps the old record locked.
-    save(renewed);
-    return snapshot();
+    persisted.save(renewed);
+    return persisted.snapshot();
   };
   // `create` must be the direct Story SDK write. Post-ACK UI work belongs
   // outside this callback so an unrelated ApiError cannot be a rejection.
@@ -626,24 +670,24 @@ export function createStoryIntentCoordinator(
   ): Promise<StoryIntentOutcome> => {
     if (
       busy ||
-      failed ||
-      !record ||
-      checkStorage() !== "unchanged" ||
-      storyMediaExpired(record)
+      persisted.failed ||
+      !persisted.record ||
+      !persisted.matchesStorage() ||
+      storyMediaExpired(persisted.record)
     )
       return blocked();
     if (
       retry
-        ? !["unconfirmed", "rejected"].includes(record.status)
-        : record.status !== "ready"
+        ? !["unconfirmed", "rejected"].includes(persisted.record.status)
+        : persisted.record.status !== "ready"
     ) {
       return blocked();
     }
     busy = true;
     try {
-      const hadUnknown = record.writeHistory === "has-unknown";
+      const hadUnknown = persisted.record.writeHistory === "has-unknown";
       const pending: CurrentStoryIntentRecord = {
-        ...record,
+        ...persisted.record,
         status: "pending",
         writeHistory: hadUnknown ? "has-unknown" : "no-unknown",
       };
@@ -652,10 +696,7 @@ export function createStoryIntentCoordinator(
         status: "unconfirmed",
         writeHistory: "has-unknown",
       });
-      if (!save(pending)) {
-        record = makeUnconfirmed();
-        return blocked();
-      }
+      if (!persisted.persistOutcome(pending, makeUnconfirmed)) return blocked();
       let response: unknown;
       try {
         response = await create(structuredClone(pending.payload));
@@ -672,29 +713,27 @@ export function createStoryIntentCoordinator(
                   ? { failureCode: "MEDIA_EXPIRED" as const }
                   : {}),
               };
-        if (!save(next)) record = makeUnconfirmed();
-        return { ...snapshot(), kind: failed ? "unconfirmed" : kind, error };
+        persisted.persistOutcome(next, makeUnconfirmed);
+        return {
+          ...persisted.snapshot(),
+          kind: persisted.failed ? "unconfirmed" : kind,
+          error,
+        };
       }
       if (!acknowledgesStory(response, scope, pending.payload)) {
         const next = makeUnconfirmed();
-        if (!save(next)) record = next;
-        return { ...snapshot(), kind: "unconfirmed" };
+        persisted.persistOutcome(next);
+        return { ...persisted.snapshot(), kind: "unconfirmed" };
       }
       const confirmed: CurrentStoryIntentRecord = {
         ...pending,
         status: "confirmed",
         serverId: response.ap_id,
       };
-      if (save(confirmed)) {
-        // The response is confirmed even if local cleanup is denied.
-        remove();
-      } else {
-        // The server ACK is already conclusive for this tab. A local storage
-        // fault must not turn it into a retryable unknown in memory.
-        record = confirmed;
-      }
+      // Keep a confirmed ACK even if persistence or cleanup is denied.
+      if (persisted.persistOutcome(confirmed)) persisted.remove();
       return {
-        ...snapshot(),
+        ...persisted.snapshot(),
         kind: "confirmed",
         record: structuredClone(confirmed),
       };
@@ -703,17 +742,18 @@ export function createStoryIntentCoordinator(
     }
   };
   const dismiss = (): StoryIntentSnapshot => {
-    if (!busy && record) remove();
-    return snapshot();
+    if (!busy && persisted.record) persisted.remove();
+    return persisted.snapshot();
   };
   const clearConfirmed = (): StoryIntentSnapshot => {
-    if (!busy && record?.status === "confirmed") remove();
-    return snapshot();
+    if (!busy && persisted.record?.status === "confirmed") persisted.remove();
+    return persisted.snapshot();
   };
   return {
     key,
-    read,
-    stage,
+    read: persisted.read,
+    stage: (payload: StoryCreatePayload, mediaExpiresAt?: string) =>
+      busy ? persisted.snapshot() : persisted.stage(payload, mediaExpiresAt),
     replaceExpiredAttachment,
     submit: (create: (payload: StoryCreatePayload) => Promise<unknown>) =>
       attempt(create, false),
