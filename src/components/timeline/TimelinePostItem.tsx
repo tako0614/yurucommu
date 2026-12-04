@@ -3,6 +3,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 import type { Post, PostWithRepost } from "../../types/index.ts";
 import { formatRelativeTime } from "../../lib/datetime.ts";
 import { useI18n } from "../../lib/i18n.tsx";
+import { isRepostable } from "../../lib/post-repost-eligibility.ts";
 import { UserAvatar } from "../UserAvatar.tsx";
 import { PostContent } from "../PostContent.tsx";
 import { shouldOpenPostFromBodyClick } from "../post-body-navigation.ts";
@@ -34,17 +35,6 @@ interface TimelinePostItemProps {
   onBlock?: (post: Post) => void;
   onEdit?: (post: Post) => void;
   onReport?: (post: Post) => void;
-}
-
-// A repost is an Announce to Public, so only a publicly-reachable post may be
-// boosted — mirrors the backend gate (POST /:id/repost rejects followers-only /
-// direct / community-scoped posts). Hide the button for everything else so we
-// never invite a boost the server will reject.
-function isRepostable(post: Post): boolean {
-  return (
-    (post.visibility === "public" || post.visibility === "unlisted") &&
-    !post.community_ap_id
-  );
 }
 
 // Window (ms) inside which a second tap on the media counts as a double-tap.

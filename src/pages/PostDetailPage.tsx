@@ -7,6 +7,7 @@ import { usePostEditor } from "../components/timeline/usePostEditor.ts";
 import { PostVisibilityIndicator } from "../components/timeline/PostVisibilityIndicator.tsx";
 import { useI18n } from "../lib/i18n.tsx";
 import { applyPostEdit } from "../lib/post-edit-projection.ts";
+import { isRepostable } from "../lib/post-repost-eligibility.ts";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
 import { usePostDetailReply } from "./usePostDetailReply.ts";
 import { usePostDetailThread } from "./usePostDetailThread.ts";
@@ -165,12 +166,6 @@ export function PostDetailPage() {
     t,
     setToasts,
   });
-
-  // A repost is an Announce to Public, so only a publicly-reachable post may be
-  // boosted — mirrors the backend gate and TimelinePostItem's isRepostable.
-  const isRepostable = (p: Post): boolean =>
-    (p.visibility === "public" || p.visibility === "unlisted") &&
-    !p.community_ap_id;
 
   const { handleLike, handleRepost, handleBookmark } = observeThread({
     post,
