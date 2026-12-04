@@ -1,4 +1,43 @@
 type EmbeddedAsset = { contentType: string; body: string };
+export type EmbeddedAssets = Record<string, EmbeddedAsset>;
+
+export function contentTypeFor(path: string): string {
+  if (path.endsWith(".html")) return "text/html; charset=utf-8";
+  if (path.endsWith(".css")) return "text/css; charset=utf-8";
+  if (path.endsWith(".js")) return "text/javascript; charset=utf-8";
+  if (path.endsWith(".json")) return "application/json; charset=utf-8";
+  // The media type the W3C Web App Manifest spec registers for manifests.
+  if (path.endsWith(".webmanifest")) return "application/manifest+json";
+  if (path.endsWith(".svg")) return "image/svg+xml";
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+  if (path.endsWith(".gif")) return "image/gif";
+  if (path.endsWith(".ico")) return "image/x-icon";
+  if (path.endsWith(".webp")) return "image/webp";
+  if (path.endsWith(".woff2")) return "font/woff2";
+  if (path.endsWith(".woff")) return "font/woff";
+  if (path.endsWith(".ttf")) return "font/ttf";
+  if (path.endsWith(".wasm")) return "application/wasm";
+  return "application/octet-stream";
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(offset, offset + chunkSize),
+    );
+  }
+  return btoa(binary);
+}
+
+export function encodeEmbeddedAsset(
+  path: string,
+  bytes: Uint8Array,
+): EmbeddedAsset {
+  return { contentType: contentTypeFor(path), body: bytesToBase64(bytes) };
+}
 
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value);
@@ -41,12 +80,10 @@ function cacheControlFor(assetPath: string): string {
   return "public, max-age=3600";
 }
 
-export function createEmbeddedAssetsFetcher(
-  assets: Record<string, EmbeddedAsset>,
-) {
+export function createEmbeddedAssetsFetcher(assets: EmbeddedAssets) {
   // Request-path lookups must use only own entries. A plain object literal
   // would answer /constructor or /__proto__ with an Object.prototype member.
-  const embeddedAssets: Record<string, EmbeddedAsset> = Object.assign(
+  const embeddedAssets: EmbeddedAssets = Object.assign(
     Object.create(null),
     assets,
   );
