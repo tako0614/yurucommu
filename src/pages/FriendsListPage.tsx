@@ -2,7 +2,11 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { A, useNavigate, useSearchParams } from "@solidjs/router";
 import { useRequiredActor } from "../hooks/useRequiredActor.ts";
 import { Actor } from "../types/index.ts";
-import { fetchFollowers, fetchFollowing } from "../lib/api.ts";
+import {
+  appendFollowListPage,
+  fetchFollowListPage,
+  type FollowListDirection,
+} from "./follow-list-page.ts";
 import { handleTablistKeydown } from "../lib/tablistNav.ts";
 import { useI18n } from "../lib/i18n.tsx";
 import { useDocumentTitle } from "../lib/useDocumentTitle.ts";
@@ -63,8 +67,6 @@ const SearchIcon = () => (
   </svg>
 );
 
-type TabType = "following" | "followers";
-
 export function FriendsListPage() {
   const actor = useRequiredActor();
   const { t } = useI18n();
@@ -77,10 +79,10 @@ export function FriendsListPage() {
   const [loadError, setLoadError] = createSignal<string | null>(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialTab: TabType =
+  const initialTab: FollowListDirection =
     searchParams.tab === "followers" ? "followers" : "following";
-  const [activeTab, setActiveTab] = createSignal<TabType>(initialTab);
-  const FRIENDS_PAGE = 50;
+  const [activeTab, setActiveTab] =
+    createSignal<FollowListDirection>(initialTab);
   const [following, setFollowing] = createSignal<Actor[]>([]);
   const [followers, setFollowers] = createSignal<Actor[]>([]);
   const [followingHasMore, setFollowingHasMore] = createSignal(false);
@@ -105,8 +107,8 @@ export function FriendsListPage() {
     setLoadError(null);
     try {
       const [followingData, followersData] = await Promise.all([
-        fetchFollowing(actor.ap_id, { limit: FRIENDS_PAGE, offset: 0 }),
-        fetchFollowers(actor.ap_id, { limit: FRIENDS_PAGE, offset: 0 }),
+        fetchFollowListPage("following", actor.ap_id, 0),
+        fetchFollowListPage("followers", actor.ap_id, 0),
       ]);
       setFollowing(followingData.actors);
       setFollowers(followersData.actors);
@@ -133,15 +135,8 @@ export function FriendsListPage() {
     setLoadingMore(true);
     try {
       const offset = (tab === "following" ? following() : followers()).length;
-      const fetcher = tab === "following" ? fetchFollowing : fetchFollowers;
-      const page = await fetcher(actor.ap_id, {
-        limit: FRIENDS_PAGE,
-        offset,
-      });
-      const append = (prev: Actor[]) => {
-        const seen = new Set(prev.map((a) => a.ap_id));
-        return [...prev, ...page.actors.filter((a) => !seen.has(a.ap_id))];
-      };
+      const page = await fetchFollowListPage(tab, actor.ap_id, offset);
+      const append = (prev: Actor[]) => appendFollowListPage(prev, page);
       if (tab === "following") {
         setFollowing(append);
         setFollowingHasMore(page.hasMore);

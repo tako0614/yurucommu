@@ -1,10 +1,11 @@
 import { createSignal, type Accessor } from "solid-js";
-import { fetchFollowers, fetchFollowing } from "../lib/api.ts";
+import {
+  appendFollowListPage,
+  fetchFollowListPage,
+  type FollowListDirection,
+} from "./follow-list-page.ts";
 import type { Translate } from "../lib/i18n.tsx";
 import type { Actor } from "../types/index.ts";
-
-const FOLLOW_MODAL_PAGE = 50;
-type FollowListType = "followers" | "following";
 
 export function createProfileFollowList(
   targetActorId: Accessor<string>,
@@ -12,7 +13,7 @@ export function createProfileFollowList(
   t: Translate,
 ) {
   const [showFollowModal, setShowFollowModal] =
-    createSignal<FollowListType | null>(null);
+    createSignal<FollowListDirection | null>(null);
   const [followModalActors, setFollowModalActors] = createSignal<Actor[]>([]);
   const [followModalLoading, setFollowModalLoading] = createSignal(false);
   const [followModalHasMore, setFollowModalHasMore] = createSignal(false);
@@ -42,7 +43,7 @@ export function createProfileFollowList(
     setFollowModalError(null);
   };
 
-  const beginRequest = (type: FollowListType) => {
+  const beginRequest = (type: FollowListDirection) => {
     const target = targetActorId();
     const profileGen = profileGeneration();
     const gen = ++followModalGen;
@@ -56,7 +57,7 @@ export function createProfileFollowList(
     };
   };
 
-  const openFollowModal = async (type: FollowListType) => {
+  const openFollowModal = async (type: FollowListDirection) => {
     const { target, isCurrent } = beginRequest(type);
     setShowFollowModal(type);
     setFollowModalLoading(true);
@@ -65,11 +66,7 @@ export function createProfileFollowList(
     setFollowModalHasMore(false);
     setFollowModalError(null);
     try {
-      const fetcher = type === "followers" ? fetchFollowers : fetchFollowing;
-      const data = await fetcher(target, {
-        limit: FOLLOW_MODAL_PAGE,
-        offset: 0,
-      });
+      const data = await fetchFollowListPage(type, target, 0);
       if (!isCurrent()) return;
       setFollowModalActors(data.actors);
       setFollowModalHasMore(data.hasMore);
@@ -98,16 +95,13 @@ export function createProfileFollowList(
     const { target, isCurrent } = beginRequest(type);
     setFollowModalLoadingMore(true);
     try {
-      const fetcher = type === "followers" ? fetchFollowers : fetchFollowing;
-      const data = await fetcher(target, {
-        limit: FOLLOW_MODAL_PAGE,
-        offset: followModalActors().length,
-      });
+      const data = await fetchFollowListPage(
+        type,
+        target,
+        followModalActors().length,
+      );
       if (!isCurrent()) return;
-      setFollowModalActors((prev) => {
-        const seen = new Set(prev.map((a) => a.ap_id));
-        return [...prev, ...data.actors.filter((a) => !seen.has(a.ap_id))];
-      });
+      setFollowModalActors((prev) => appendFollowListPage(prev, data));
       setFollowModalHasMore(data.hasMore);
     } catch (e) {
       if (!isCurrent()) return;
